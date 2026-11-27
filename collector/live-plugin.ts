@@ -6,11 +6,16 @@ import { dirname, join } from "node:path";
 import type { Plugin } from "vite";
 import type { Snapshot } from "../src/model.ts";
 import { assemble, type GithubData, type LocalData } from "./assemble.ts";
+import type { GhJob, GhRun } from "./github.ts";
 import { collectGithub, emptyCache } from "./github-state.ts";
 
 const WINDOW_HOURS = 30;
-/** Webhooks arrive in bursts (a push fires dozens of job events); one refresh per burst keeps API use to a handful of calls. */
-const WEBHOOK_DEBOUNCE_MS = 4_000;
+/** PR, queue and review events need a re-read; one per burst keeps API use to a handful of calls. */
+const WEBHOOK_DEBOUNCE_MS = 1_500;
+/** Proxies drop idle streams; a comment line this often keeps the board's SSE connection open. */
+const HEARTBEAT_MS = 20_000;
+/** Only ci.yml's runs are on the board. */
+const CI_WORKFLOW_PATH = ".github/workflows/ci.yml";
 /** A safety net for a missed delivery; webhooks carry the real-time updates. */
 const POLL_MS = 5 * 60_000;
 const MAX_BODY_BYTES = 25 * 1024 * 1024;
@@ -117,13 +122,48 @@ export function livePlugin(): Plugin {
       .catch((e: unknown) => console.error("[inflight] GitHub refresh failed:", e))
       .finally(() => (refreshing = null)));
 
+  const scheduleRefresh = () => {
+    clearTimeout(debounce);
+    debounce = setTimeout(() => void refreshGithub(), WEBHOOK_DEBOUNCE_MS);
+  };
+
+  /**
+   * Job and run events carry the job or run itself, so they patch the board at once with no API call;
+   * anything else (PRs, the queue, reviews, deploys) schedules a debounced re-read.
+   */
+  const applyEvent = (event: string, payload: Record<string, unknown>): boolean => {
+    if (!github) return false;
+    if (event === "workflow_job") {
+      const job = payload.workflow_job as (GhJob & { run_id: number }) | undefined;
+      const run = job && github.runs.find((r) => r.id === job.run_id);
+      if (!job || !run) return false;
+      const jobs = github.jobsByRun[run.id] ?? [];
+      const slim: GhJob = { name: job.name, html_url: job.html_url, status: job.status, conclusion: job.conclusion, started_at: job.started_at, completed_at: job.completed_at };
+      const i = jobs.findIndex((j) => j.html_url === job.html_url);
+      github.jobsByRun[run.id] = i >= 0 ? jobs.with(i, slim) : [...jobs, slim];
+      return true;
+    }
+    if (event === "workflow_run") {
+      const run = payload.workflow_run as (GhRun & { path?: string }) | undefined;
+      if (!run || run.path !== CI_WORKFLOW_PATH) return false;
+      const i = github.runs.findIndex((r) => r.id === run.id);
+      if (i < 0) return false;
+      const known = github.runs[i];
+      github.runs[i] = { ...known, status: run.status, conclusion: run.conclusion, updated_at: run.updated_at, run_started_at: run.run_started_at, run_attempt: run.run_attempt };
+      return run.status !== "completed";
+    }
+    return false;
+  };
+
   const onWebhook = async (req: IncomingMessage, res: ServerResponse) => {
     const body = await readBody(req);
     if (!secret) return json(res, 500, { error: "INFLIGHT_WEBHOOK_SECRET is not set" });
     if (!signatureOk(secret, body, req.headers["x-hub-signature-256"] as string | undefined)) return json(res, 401, { error: "bad signature" });
-    clearTimeout(debounce);
-    debounce = setTimeout(() => void refreshGithub(), WEBHOOK_DEBOUNCE_MS);
-    return json(res, 202, { queued: true, event: req.headers["x-github-event"] });
+    const event = String(req.headers["x-github-event"] ?? "");
+    const patched = applyEvent(event, JSON.parse(body.toString("utf8")) as Record<string, unknown>);
+    if (patched) publish();
+    else scheduleRefresh();
+    return json(res, 202, { event, patched });
   };
 
   return {
@@ -151,10 +191,14 @@ export function livePlugin(): Plugin {
             return json(res, 200, { ok: true });
           }
           if (url === "/api/stream" && req.method === "GET") {
-            res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+            res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" });
             res.write(": connected\n\n");
             clients.add(res);
-            req.on("close", () => clients.delete(res));
+            const beat = setInterval(() => res.write(": heartbeat\n\n"), HEARTBEAT_MS);
+            req.on("close", () => {
+              clearInterval(beat);
+              clients.delete(res);
+            });
             return;
           }
           if (url === "/api/local" && req.method === "POST") {

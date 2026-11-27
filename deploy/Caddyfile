@@ -1,0 +1,19 @@
+# inflight's tailnet-only HTTPS: the name resolves publicly, but to the home server's Tailscale IP, so only tailnet
+# devices can reach it. The certificate comes from Let's Encrypt over Cloudflare DNS (the server is not public).
+{
+	admin off
+	auto_https disable_redirects
+	storage file_system {env.HOME}/.local/share/caddy-inflight
+}
+
+# :443 on the tailnet address belongs to tailscaled (it forwards to Rex), so the board takes :5199.
+inflight.aryanranderiya.com:5199 {
+	bind {env.INFLIGHT_TAILNET_IP}
+	tls {
+		dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+	}
+	# Server-sent events must reach the browser the moment they are written.
+	reverse_proxy 127.0.0.1:5199 {
+		flush_interval -1
+	}
+}

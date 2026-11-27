@@ -1,0 +1,13 @@
+[Unit]
+Description=inflight HTTPS on the tailnet (inflight.aryanranderiya.com:5199)
+After=network-online.target tailscaled.service inflight-web.service
+
+[Service]
+EnvironmentFile=%h/.config/inflight/env
+Environment=HOME=%h
+ExecStart=%h/.local/bin/caddy-inflight run --config %h/Projects/inflight/deploy/Caddyfile --adapter caddyfile
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

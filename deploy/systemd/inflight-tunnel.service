@@ -1,0 +1,15 @@
+[Unit]
+Description=inflight webhook tunnel (Cloudflare quick tunnel; re-points the GitHub webhook on start)
+After=network-online.target inflight-web.service
+
+[Service]
+WorkingDirectory=%h/Projects/inflight
+EnvironmentFile=%h/.config/inflight/env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=CLOUDFLARED=%h/.local/bin/cloudflared
+ExecStart=%h/.local/bin/mise exec -- node collector/tunnel.ts
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
