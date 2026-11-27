@@ -1,0 +1,121 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Plugin } from "vite";
+import type { Snapshot } from "../src/model.ts";
+import { assemble, type GithubData, type LocalData } from "./assemble.ts";
+import { collectGithub, emptyCache } from "./github-state.ts";
+
+const WINDOW_HOURS = 30;
+/** Webhooks arrive in bursts (a push fires dozens of job events); one refresh per burst keeps API use to a handful of calls. */
+const WEBHOOK_DEBOUNCE_MS = 4_000;
+/** A safety net for a missed delivery; webhooks carry the real-time updates. */
+const POLL_MS = 5 * 60_000;
+const MAX_BODY_BYTES = 25 * 1024 * 1024;
+
+const EMPTY_LOCAL: LocalData = { collectedAt: new Date(0).toISOString(), sessions: [], branchesBySession: {}, prsBySession: {}, localEvents: [], branches: {} };
+
+function readBody(req: IncomingMessage): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size > MAX_BODY_BYTES) reject(new Error("body too large"));
+      else chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+function signatureOk(secret: string, body: Buffer, header: string | undefined): boolean {
+  if (!header?.startsWith("sha256=")) return false;
+  const expected = Buffer.from(`sha256=${createHmac("sha256", secret).update(body).digest("hex")}`);
+  const got = Buffer.from(header);
+  return expected.length === got.length && timingSafeEqual(expected, got);
+}
+
+const json = (res: ServerResponse, status: number, body: unknown) => {
+  res.statusCode = status;
+  res.setHeader("content-type", "application/json");
+  res.end(JSON.stringify(body));
+};
+
+/**
+ * The live board in the dev server: GitHub webhooks and the Mac uploader push in, the board streams out.
+ * GitHub data refreshes on each webhook burst (finished runs' jobs are cached, so a refresh costs a few calls);
+ * local data arrives every few seconds from the uploader.
+ */
+export function livePlugin(): Plugin {
+  const secret = process.env.INFLIGHT_WEBHOOK_SECRET;
+  const cache = emptyCache();
+  let github: GithubData | null = null;
+  let local: LocalData = EMPTY_LOCAL;
+  let snapshot: Snapshot | null = null;
+  let refreshing: Promise<void> | null = null;
+  let debounce: NodeJS.Timeout | undefined;
+  const clients = new Set<ServerResponse>();
+
+  const publish = () => {
+    if (!github) return;
+    snapshot = assemble(github, local);
+    const msg = `data: ${JSON.stringify({ generatedAt: snapshot.generatedAt })}\n\n`;
+    for (const c of clients) c.write(msg);
+  };
+  const refreshGithub = () =>
+    (refreshing ??= collectGithub(Date.now() - WINDOW_HOURS * 3600_000, cache)
+      .then((g) => {
+        github = g;
+        publish();
+      })
+      .catch((e: unknown) => console.error("[inflight] GitHub refresh failed:", e))
+      .finally(() => (refreshing = null)));
+
+  return {
+    name: "inflight-live",
+    configureServer(server) {
+      void refreshGithub();
+      const poll = setInterval(() => void refreshGithub(), POLL_MS);
+      server.httpServer?.on("close", () => clearInterval(poll));
+
+      server.middlewares.use(async (req, res, next) => {
+        const url = req.url?.split("?")[0];
+        try {
+          if (url === "/snapshot.json" && req.method === "GET") {
+            if (!snapshot) await refreshGithub();
+            return snapshot ? json(res, 200, snapshot) : json(res, 503, { error: "first GitHub refresh failed; see the server log" });
+          }
+          if (url === "/api/refresh" && req.method === "POST") {
+            await refreshGithub();
+            return json(res, 200, { ok: true });
+          }
+          if (url === "/api/stream" && req.method === "GET") {
+            res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+            res.write(": connected\n\n");
+            clients.add(res);
+            req.on("close", () => clients.delete(res));
+            return;
+          }
+          if (url === "/api/local" && req.method === "POST") {
+            local = JSON.parse((await readBody(req)).toString("utf8")) as LocalData;
+            publish();
+            // Tell the uploader which branches matter, so it only runs git where an open PR is.
+            const open = snapshot?.prs.filter((p) => p.state === "open").map((p) => p.branch) ?? null;
+            return json(res, 200, { branches: open });
+          }
+          if (url === "/api/github" && req.method === "POST") {
+            const body = await readBody(req);
+            if (!secret) return json(res, 500, { error: "INFLIGHT_WEBHOOK_SECRET is not set" });
+            if (!signatureOk(secret, body, req.headers["x-hub-signature-256"] as string | undefined)) return json(res, 401, { error: "bad signature" });
+            clearTimeout(debounce);
+            debounce = setTimeout(() => void refreshGithub(), WEBHOOK_DEBOUNCE_MS);
+            return json(res, 202, { queued: true, event: req.headers["x-github-event"] });
+          }
+        } catch (e) {
+          return json(res, 500, { error: String(e) });
+        }
+        next();
+      });
+    },
+  };
+}

@@ -1,0 +1,67 @@
+import type { StageMedians } from "../src/model.ts";
+import { DEPLOY_JOB, type GithubData, quantile, REPO } from "./assemble.ts";
+import { fetchPrs, type GhJob, type GhRun, listCiRuns, listJobs, listPrNumbers, pool } from "./github.ts";
+import { fetchWorkflow } from "./workflow.ts";
+
+const MEDIAN_DAYS = 7;
+const WORKFLOW_PATH = ".github/workflows/ci.yml";
+/** Stage medians and ci.yml change slowly; re-reading them once an hour keeps a webhook-driven refresh cheap. */
+const SLOW_DATA_TTL_MS = 60 * 60_000;
+
+/** What the server keeps between refreshes so each one only asks GitHub for what can have changed. */
+export interface GithubCache {
+  /** A finished run's jobs never change, so they are fetched once. */
+  jobs: Map<number, GhJob[]>;
+  stats: { at: number; value: { medians: StageMedians; p90: StageMedians } } | null;
+  workflow: { at: number; value: GithubData["workflow"] } | null;
+}
+
+export const emptyCache = (): GithubCache => ({ jobs: new Map(), stats: null, workflow: null });
+
+async function stageStats(jobsOf: (r: GhRun) => Promise<GhJob[]>): Promise<{ medians: StageMedians; p90: StageMedians }> {
+  const since = new Date(Date.now() - MEDIAN_DAYS * 86400_000).toISOString().slice(0, 10);
+  const runs = (await listCiRuns(REPO, since, "&status=success")).filter((r) => r.run_attempt === 1);
+  const secs = (r: GhRun) => (Date.parse(r.updated_at) - Date.parse(r.run_started_at)) / 1000;
+  const checks = runs.filter((r) => r.event === "pull_request").map(secs);
+  const queue = runs.filter((r) => r.event === "merge_group").map(secs);
+  const master = runs.filter((r) => r.event === "push" && r.head_branch === "master").slice(0, 25);
+  const split = await pool(master, 6, async (r) => {
+    const jobs = await jobsOf(r);
+    const deploy = jobs.find((j) => DEPLOY_JOB.test(j.name) && j.started_at && j.completed_at);
+    if (!deploy) return null;
+    return {
+      verify: (Date.parse(deploy.started_at!) - Date.parse(r.run_started_at)) / 1000,
+      deploy: (Date.parse(deploy.completed_at!) - Date.parse(deploy.started_at!)) / 1000,
+    };
+  });
+  const s = split.filter((x): x is { verify: number; deploy: number } => x !== null);
+  const at = (q: number): StageMedians => ({
+    checks: quantile(checks, q),
+    queue: quantile(queue, q),
+    verify: quantile(s.map((x) => x.verify), q),
+    deploy: quantile(s.map((x) => x.deploy), q),
+  });
+  return { medians: at(0.5), p90: at(0.9) };
+}
+
+
+export async function collectGithub(sinceMs: number, cache: GithubCache): Promise<GithubData> {
+  const since = new Date(sinceMs).toISOString();
+  const jobsOf = async (r: GhRun): Promise<GhJob[]> => {
+    const hit = cache.jobs.get(r.id);
+    if (hit) return hit;
+    const jobs = await listJobs(REPO, r.id);
+    if (r.status === "completed") cache.jobs.set(r.id, jobs);
+    return jobs;
+  };
+  const fresh = <T,>(entry: { at: number; value: T } | null) => (entry && Date.now() - entry.at < SLOW_DATA_TTL_MS ? entry.value : null);
+  const [numbers, runs, stats, workflow] = await Promise.all([
+    listPrNumbers(REPO, since.slice(0, 10)),
+    listCiRuns(REPO, since.slice(0, 19)),
+    fresh(cache.stats) ?? stageStats(jobsOf).then((value) => ((cache.stats = { at: Date.now(), value }), value)),
+    fresh(cache.workflow) ?? fetchWorkflow(REPO, WORKFLOW_PATH).then((value) => ((cache.workflow = { at: Date.now(), value }), value)),
+  ]);
+  const gql = await fetchPrs(REPO, numbers);
+  const jobsList = await pool(runs, 8, jobsOf);
+  return { sinceMs, gql, runs, jobsByRun: Object.fromEntries(runs.map((r, i) => [r.id, jobsList[i]])), stats, workflow };
+}

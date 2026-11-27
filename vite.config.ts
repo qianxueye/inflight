@@ -1,6 +1,6 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { refreshPlugin } from "./collector/refresh-plugin.ts";
+import { livePlugin } from "./collector/live-plugin.ts";
 import { defineConfig, lazyPlugins } from "vite-plus";
 
 // https://vite.dev/config/
@@ -29,5 +29,7 @@ export default defineConfig({
       },
     ],
   },
-  plugins: lazyPlugins(() => [react(), tailwindcss(), refreshPlugin()]),
+  // The board is reached through Tailscale serve, so the tailnet hostname must be allowed.
+  server: { allowedHosts: [".ts.net"] },
+  plugins: lazyPlugins(() => [react(), tailwindcss(), livePlugin()]),
 });

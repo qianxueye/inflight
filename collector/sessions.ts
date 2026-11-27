@@ -220,14 +220,39 @@ async function readTranscript(path: string, sessionId: string, sinceMs: number, 
   }
 }
 
+/** Parsed transcripts by path, reused until the file changes: the uploader re-reads only what an agent appended to. */
+const parsed = new Map<string, { mtimeMs: number; size: number; read: TranscriptRead }>();
+
+async function readFile(path: string, sessionId: string, sinceMs: number, subagent: boolean): Promise<TranscriptRead> {
+  const { mtimeMs, size } = statSync(path);
+  const hit = parsed.get(path);
+  if (hit && hit.mtimeMs === mtimeMs && hit.size === size) return hit.read;
+  const read = emptyRead();
+  await readTranscript(path, sessionId, sinceMs, read, subagent);
+  parsed.set(path, { mtimeMs, size, read });
+  return read;
+}
+
+/** A session's own transcript, with its subagents' branches, work and local checks folded in. */
 async function readSession(file: string, sessionId: string, sinceMs: number): Promise<TranscriptRead | null> {
-  const out = emptyRead();
-  await readTranscript(file, sessionId, sinceMs, out, false);
+  const main = await readFile(file, sessionId, sinceMs, false);
+  const out: TranscriptRead = {
+    ...main,
+    times: [...main.times],
+    timesByBranch: new Map([...main.timesByBranch].map(([b, t]) => [b, [...t]])),
+    branches: new Set(main.branches),
+    events: [...main.events],
+  };
   const subagents = join(file.replace(/\.jsonl$/, ""), "subagents");
   if (existsSync(subagents))
     for (const f of readdirSync(subagents).filter((x) => x.endsWith(".jsonl"))) {
       const path = join(subagents, f);
-      if (statSync(path).mtimeMs >= sinceMs) await readTranscript(path, sessionId, sinceMs, out, true);
+      if (statSync(path).mtimeMs < sinceMs) continue;
+      const sub = await readFile(path, sessionId, sinceMs, true);
+      out.times.push(...sub.times);
+      for (const [b, t] of sub.timesByBranch) out.timesByBranch.set(b, [...(out.timesByBranch.get(b) ?? []), ...t]);
+      for (const b of sub.branches) out.branches.add(b);
+      out.events.push(...sub.events);
     }
   return out.times.length ? out : null;
 }

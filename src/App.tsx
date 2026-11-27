@@ -10,6 +10,7 @@ import type { Snapshot } from "./model.ts";
 
 const SNAPSHOT_URL = "/snapshot.json";
 const REFRESH_URL = "/api/refresh";
+const STREAM_URL = "/api/stream";
 const FUTURE = 3 * HOUR;
 /** On load the board shows this much history, so a second display needs no scrolling. */
 const FIT_PAST = 7 * HOUR;
@@ -169,8 +170,18 @@ export default function App() {
   }, []);
   const refresh = useCallback(async () => {
     const r = await fetch(REFRESH_URL, { method: "POST" });
-    if (!r.ok) throw new Error(`refresh failed: ${((await r.json()) as { log: string }).log}`);
+    if (!r.ok) throw new Error(`refresh failed: ${r.status}`);
     setSnap(await loadSnapshot());
+  }, []);
+  // The server announces every new snapshot; the board reloads it the moment it exists.
+  useEffect(() => {
+    const stream = new EventSource(STREAM_URL);
+    stream.onmessage = () => {
+      loadSnapshot()
+        .then(setSnap)
+        .catch((e: unknown) => setError(String(e)));
+    };
+    return () => stream.close();
   }, []);
   if (error) return <div className="boot tone-danger">{error}</div>;
   if (!snap) return <div className="boot">Loading</div>;
