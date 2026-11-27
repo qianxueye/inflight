@@ -1,0 +1,329 @@
+// Builds public/demo-snapshot.json: every section of the board filled with a realistic state, using real merged PR
+// titles and a real snapshot's workflow, job timings and run templates so ETAs, progress and run graphs all work.
+// Usage: node scripts/make-demo.ts <real-snapshot.json>
+import { readFileSync, writeFileSync } from "node:fs";
+import type { Lane, Marker, NeedsYou, Outcome, Pr, Session, Snapshot, Span, StageKind } from "../src/model.ts";
+
+const source = process.argv[2];
+if (!source) throw new Error("usage: pnpm demo <snapshot.json>  (a real snapshot from pnpm collect)");
+const real = JSON.parse(readFileSync(source, "utf8")) as Snapshot;
+const NOW = Date.parse(real.generatedAt);
+const MIN = 60_000;
+const at = (minAgo: number) => new Date(NOW - minAgo * MIN).toISOString();
+
+/** The longest successful run of a stage in the real snapshot, used as the shape of every demo run of that stage. */
+function template(kind: StageKind): Span {
+  const spans = real.prs.flatMap((p) => p.spans.filter((s) => s.kind === kind && s.outcome === "success" && s.end && s.lanes?.length));
+  const best = spans.toSorted((a, b) => (b.lanes?.length ?? 0) - (a.lanes?.length ?? 0))[0];
+  if (!best) throw new Error(`no ${kind} run to copy`);
+  return best;
+}
+
+interface RunOpts {
+  /** Minutes it took; omit for a run still going. */
+  took?: number;
+  outcome?: Outcome;
+  failLane?: string;
+  label?: string;
+  behindPr?: number;
+}
+
+/** A run shaped like the real template, started `startMinAgo`, finished or cut off at now. */
+function run(kind: StageKind, startMinAgo: number, o: RunOpts = {}): Span {
+  const t = template(kind);
+  const t0 = Date.parse(t.start);
+  const scale = o.took ? (o.took * MIN) / (Date.parse(t.end!) - t0) : 1;
+  const start = NOW - startMinAgo * MIN;
+  const shift = (iso: string) => start + (Date.parse(iso) - t0) * scale;
+  const live = o.took === undefined;
+  const lanes: Lane[] = (t.lanes ?? []).flatMap((l) => {
+    const s = shift(l.start);
+    const e = l.end ? shift(l.end) : null;
+    if (live && s > NOW) return [];
+    const running = live && (e === null || e > NOW);
+    const failed = o.failLane !== undefined && l.name.startsWith(o.failLane);
+    return [
+      {
+        ...l,
+        start: new Date(s).toISOString(),
+        end: running ? null : new Date(e!).toISOString(),
+        outcome: running ? "running" : failed ? "failure" : l.outcome,
+      },
+    ];
+  });
+  const end = live ? null : new Date(start + o.took! * MIN).toISOString();
+  return {
+    kind,
+    start: new Date(start).toISOString(),
+    end,
+    outcome: live ? "running" : (o.outcome ?? "success"),
+    label: o.label ?? { checks: "PR checks", queue: "Merge queue", verify: "Master build", deploy: "Deploy" }[kind as "checks"],
+    url: t.url,
+    lanes,
+    skipped: t.skipped,
+    ...(o.behindPr ? { behindPr: o.behindPr } : {}),
+  };
+}
+
+const ready = (startMinAgo: number, endMinAgo: number | null): Span => ({
+  kind: "ready",
+  start: at(startMinAgo),
+  end: endMinAgo === null ? null : at(endMinAgo),
+  outcome: endMinAgo === null ? "running" : "success",
+  label: "Green, not queued",
+});
+
+const mark = (kind: Marker["kind"], minAgo: number, label: string, ok = true): Marker => ({ kind, at: at(minAgo), label, ok });
+
+const merged = real.prs.filter((p) => p.state === "merged");
+let titleIndex = 0;
+const nextTitle = () => merged[titleIndex++ % merged.length];
+
+interface PrSpec {
+  openedMinAgo: number;
+  spans: Span[];
+  markers?: Marker[];
+  state?: Pr["state"];
+  draft?: boolean;
+  mergedMinAgo?: number;
+  queue?: Pr["queue"];
+  needsYou?: NeedsYou[];
+  threads?: number;
+  sessions?: string[];
+  stackParent?: number | null;
+  stackChildren?: number[];
+}
+
+const prs: Pr[] = [];
+function pr(spec: PrSpec): Pr {
+  const src = nextTitle();
+  const p: Pr = {
+    number: src.number,
+    title: src.title,
+    url: src.url,
+    branch: `demo/${src.number}`,
+    base: "master",
+    state: spec.state ?? "open",
+    isDraft: spec.draft ?? false,
+    createdAt: at(spec.openedMinAgo),
+    mergedAt: spec.mergedMinAgo === undefined ? null : at(spec.mergedMinAgo),
+    additions: src.additions,
+    deletions: src.deletions,
+    changedFiles: src.changedFiles,
+    stackParent: spec.stackParent ?? null,
+    stackChildren: spec.stackChildren ?? [],
+    mergeState: "CLEAN",
+    unresolvedThreads: spec.threads ?? 0,
+    queue: spec.queue ?? null,
+    spans: spec.spans,
+    markers: [mark("opened", spec.openedMinAgo, "PR opened"), ...(spec.markers ?? [])].toSorted((a, b) => a.at.localeCompare(b.at)),
+    sessionIds: spec.sessions ?? [],
+    needsYou: spec.needsYou ?? [],
+    shippedBy: null,
+    local: null,
+  };
+  prs.push(p);
+  return p;
+}
+
+// Shipping: one deploying, one on master's build.
+pr({
+  openedMinAgo: 120,
+  state: "merged",
+  mergedMinAgo: 14,
+  sessions: ["s-conductor-1"],
+  spans: [run("checks", 110, { took: 16 }), ready(94, 40), run("queue", 40, { took: 26 }), run("verify", 14, { took: 9 }), run("deploy", 3)],
+  markers: [mark("enqueued", 40, "added to merge queue"), mark("merged", 14, "merged")],
+});
+pr({
+  openedMinAgo: 160,
+  state: "merged",
+  mergedMinAgo: 6,
+  sessions: ["s-claude-1"],
+  spans: [run("checks", 150, { took: 18 }), ready(132, 32), run("queue", 32, { took: 25 }), run("verify", 5)],
+  markers: [mark("enqueued", 32, "added to merge queue"), mark("merged", 6, "merged")],
+});
+
+// Merge queue: building, built green, waiting for a slot after an ejection.
+const q1 = pr({
+  openedMinAgo: 95,
+  queue: { position: 1, state: "AWAITING_CHECKS", etaSeconds: null },
+  sessions: ["s-conductor-1"],
+  spans: [run("checks", 85, { took: 17 }), ready(68, 12), run("queue", 11)],
+  markers: [mark("enqueued", 12, "added to merge queue")],
+});
+pr({
+  openedMinAgo: 80,
+  queue: { position: 2, state: "MERGEABLE", etaSeconds: null },
+  sessions: ["s-claude-1"],
+  spans: [run("checks", 70, { took: 15 }), ready(55, 30), run("queue", 29, { took: 22, behindPr: q1.number })],
+  markers: [mark("enqueued", 30, "added to merge queue")],
+});
+pr({
+  openedMinAgo: 210,
+  queue: { position: 3, state: "QUEUED", etaSeconds: null },
+  sessions: ["s-conductor-2"],
+  spans: [
+    run("checks", 200, { took: 16 }),
+    ready(184, 120),
+    run("queue", 120, { took: 21, outcome: "failure", failLane: "test-python" }),
+    run("checks", 90, { took: 15 }),
+    ready(75, 8),
+  ],
+  markers: [mark("enqueued", 120, "added to merge queue"), mark("ejected", 99, "ejected: failed checks", false), mark("enqueued", 8, "added to merge queue")],
+});
+
+// Green, not queued: a two-PR stack and one on its own.
+const base = pr({
+  openedMinAgo: 260,
+  needsYou: ["ready-to-merge"],
+  sessions: ["s-conductor-2"],
+  spans: [run("checks", 250, { took: 16 }), ready(234, null)],
+  stackChildren: [],
+});
+const child = pr({
+  openedMinAgo: 230,
+  needsYou: ["ready-to-merge"],
+  sessions: ["s-conductor-2"],
+  spans: [run("checks", 140, { took: 18 }), ready(122, null)],
+  stackParent: base.number,
+  threads: 1,
+});
+base.stackChildren.push(child.number);
+child.base = base.branch;
+pr({ openedMinAgo: 70, needsYou: ["ready-to-merge"], sessions: ["s-opencode-1"], spans: [run("checks", 60, { took: 14 }), ready(46, null)] });
+
+// Checks running: one on a PR, one on a draft.
+pr({ openedMinAgo: 40, sessions: ["s-claude-1"], spans: [run("checks", 9)] });
+pr({ openedMinAgo: 25, draft: true, sessions: ["s-opencode-1"], spans: [run("checks", 4)] });
+
+// Failing: nobody on it, and an ejection an agent is already fixing.
+pr({
+  openedMinAgo: 300,
+  needsYou: ["failed-unattended"],
+  spans: [run("checks", 290, { took: 14 }), run("checks", 50, { took: 13, outcome: "failure", failLane: "lint-python" })],
+});
+pr({
+  openedMinAgo: 180,
+  sessions: ["s-conductor-1"],
+  spans: [run("checks", 170, { took: 16 }), ready(154, 60), run("queue", 60, { took: 24, outcome: "failure", failLane: "mutation" })],
+  markers: [mark("enqueued", 60, "added to merge queue"), mark("ejected", 36, "ejected: failed checks", false)],
+});
+
+// In review, an agent mid-change, and a draft left alone.
+pr({ openedMinAgo: 150, needsYou: ["review-threads"], threads: 3, spans: [run("checks", 140, { took: 15, outcome: "failure", failLane: "ts-build-test" })] });
+pr({ openedMinAgo: 20, sessions: ["s-claude-1"], spans: [] });
+pr({ openedMinAgo: 400, draft: true, spans: [run("checks", 390, { took: 14 })] });
+
+// Shipped: five merges, two of them in one deploy.
+for (const [i, minAgo] of [40, 95, 95, 170, 240].entries()) {
+  const p = pr({
+    openedMinAgo: minAgo + 120,
+    state: "merged",
+    mergedMinAgo: minAgo + 14,
+    spans: [run("checks", minAgo + 110, { took: 15 }), ready(minAgo + 95, minAgo + 40), run("queue", minAgo + 40, { took: 26 }), run("verify", minAgo + 14, { took: 9 }), run("deploy", minAgo + 5, { took: 5 })],
+    markers: [mark("enqueued", minAgo + 40, "added to merge queue"), mark("merged", minAgo + 14, "merged"), mark("deployed", minAgo, "live in production")],
+  });
+  p.shippedBy = { runId: 9000 + (minAgo === 95 ? 95 : i), url: real.prs[0].url, withPrs: [], outcome: "success" };
+}
+const pairs = prs.filter((p) => p.shippedBy?.runId === 9095);
+for (const p of pairs) p.shippedBy!.withPrs = pairs.filter((q) => q !== p).map((q) => q.number);
+
+// Quiet: open and idle.
+pr({ openedMinAgo: 900, spans: [run("checks", 880, { took: 15 })] });
+
+const burst = (fromMinAgo: number, toMinAgo: number): [string, string] => [at(fromMinAgo), at(toMinAgo)];
+const prsOf = (id: string) => prs.filter((p) => p.sessionIds.includes(id));
+/** Agents work in short bursts: one when the PR opens, one midway, and one now if the session is still going. */
+function bursts(openedMinAgo: number, running: boolean): Array<[string, string]> {
+  const mid = openedMinAgo / 2;
+  const out: Array<[string, string]> = [burst(openedMinAgo, Math.max(openedMinAgo - 12, 1)), burst(mid, Math.max(mid - 6, 1))];
+  if (running) out.push(burst(Math.min(8, openedMinAgo), 0));
+  return out;
+}
+const session = (id: string, s: Omit<Session, "id" | "branchActivity" | "activity" | "branch">): Session => {
+  const mine = prsOf(id);
+  const opened = (p: Pr) => (NOW - Date.parse(p.createdAt)) / MIN;
+  const running = s.state === "running";
+  return {
+    id,
+    ...s,
+    branch: mine[0]?.branch ?? null,
+    activity: mine.flatMap((p, i) => bursts(opened(p), running && i === 0)),
+    branchActivity: Object.fromEntries(mine.map((p, i) => [p.branch, bursts(opened(p), running && i === 0)])),
+  };
+};
+const recent = (pairsOfText: Array<[Session["recent"][number]["role"], string, number]>) => pairsOfText.map(([role, text, minAgo]) => ({ role, text, at: at(minAgo) }));
+
+const sessions: Session[] = [
+  session("s-conductor-1", {
+    tool: "conductor",
+    title: "Bot images and deploy fixes",
+    folder: "tripoli",
+    state: "running",
+    model: "opus-5-5",
+    start: at(200),
+    end: at(0),
+    lastWords: { text: "The queue run is green on lint and unit tests; integration is still running. I'll merge as soon as it passes.", at: at(1) },
+    recent: recent([
+      ["user", "can you get this through the queue tonight?", 20],
+      ["agent", "Yes. **Checks passed** on the last push, so I added it to the queue. It is building on top of the entry ahead of it.", 18],
+      ["agent", "The queue run is green on lint and unit tests; integration is still running. I'll merge as soon as it passes.", 1],
+    ]),
+    activity_state: "tool",
+    costUsd: 38.42,
+    tokens: 134_000_000,
+    contextPct: 58,
+    url: "conductor://workspace",
+  }),
+  session("s-conductor-2", {
+    tool: "conductor",
+    title: "MCP token refresh",
+    folder: "minnetonka",
+    state: "idle",
+    model: "opus-5-5",
+    start: at(300),
+    end: at(25),
+    lastWords: { text: "Both PRs are green and stacked. Queue the bottom one and the top lands with it.", at: at(25) },
+    recent: recent([["agent", "Both PRs are green and stacked. Queue the bottom one and the top lands with it.", 25]]),
+    activity_state: "talking",
+    costUsd: 233.87,
+    tokens: 551_000_000,
+    contextPct: 86,
+    url: "conductor://workspace",
+  }),
+  session("s-claude-1", {
+    tool: "claude-code",
+    title: "Stream stall fallback",
+    folder: "gaia",
+    state: "running",
+    model: "opus-5-5",
+    start: at(160),
+    end: at(0),
+    lastWords: { text: "Writing the regression test for the 45-second stall now.", at: at(0) },
+    recent: recent([["agent", "Writing the regression test for the 45-second stall now.", 0]]),
+    activity_state: "talking",
+    costUsd: 12.1,
+    tokens: 41_000_000,
+    contextPct: 31,
+  }),
+  session("s-opencode-1", {
+    tool: "opencode",
+    title: "Chip styling after HeroUI v3",
+    folder: "gaia",
+    state: "idle",
+    model: "muse-spark-1.3",
+    start: at(70),
+    end: at(12),
+    lastWords: null,
+    recent: [],
+    activity_state: null,
+    costUsd: null,
+    tokens: null,
+    contextPct: null,
+  }),
+];
+
+const demo: Snapshot = { ...real, windowStart: at(30 * 60), prs, sessions };
+writeFileSync(new URL("../public/demo-snapshot.json", import.meta.url), JSON.stringify(demo));
+console.log(`${prs.length} demo PRs, ${sessions.length} sessions`);

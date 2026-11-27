@@ -10,7 +10,8 @@
     "preview": "vp preview",
     "collect": "node collector/snapshot.ts",
     "push": "node collector/push.ts",
-    "tunnel": "node collector/tunnel.ts"
+    "tunnel": "node collector/tunnel.ts",
+    "demo": "node scripts/make-demo.ts"
   },
   "dependencies": {
     "@heroui/react": "3.2.8",

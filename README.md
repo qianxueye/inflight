@@ -4,6 +4,16 @@ One timeline of every pull request on its way to production: which agent session
 
 Each row is a PR. The rail is the PR's life; stages sit on it, dashed segments are forecasts from recent runs, and the thin line underneath shows when a local agent (Conductor, Claude Code, OpenCode) was working that branch.
 
+![The board: every open PR grouped by where it is, from shipping to quiet](docs/board.png)
+
+Click a row for its path to production and the agent conversation behind it:
+
+![A PR's panel: queue position, the agent's last messages, and each stage with its timing](docs/panel.png)
+
+Click a run on the rail for its job graph, with the longest chain highlighted:
+
+![A merge-queue run as a job graph](docs/run-graph.png)
+
 ## Run it
 
 ```bash
@@ -20,6 +30,10 @@ pnpm dev
 - OpenCode's local database.
 
 The repository it watches is `REPO` in `collector/snapshot.ts`.
+
+## Demo
+
+`/?demo` loads `public/demo-snapshot.json` instead of the live stream: made-up states (deploying, queued, ejected, failing, stacked, drafts, shipped) on real merged PR titles. Rebuild it from a real snapshot with `pnpm demo public/snapshot.json`.
 
 ## Keys
 

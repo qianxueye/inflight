@@ -3,7 +3,7 @@ import { DetailPanel } from "./components/DetailPanel.tsx";
 import { RunSheet } from "./components/RunSheet.tsx";
 import { Timeline } from "./components/Timeline.tsx";
 import { TopBar } from "./components/TopBar.tsx";
-import { buildRows, deploys, type GroupBy, groupRows, type OrderBy, summarize } from "./lib/derive.ts";
+import { buildRows, deploys, fitWindow, type GroupBy, groupRows, type OrderBy, summarize } from "./lib/derive.ts";
 import { SnapshotContext } from "./lib/context.ts";
 import { refreshNow, useLive } from "./lib/live.ts";
 import { HOUR, makeScale, MINUTE, ms } from "./lib/time.ts";
@@ -11,13 +11,12 @@ import type { Snapshot } from "./model.ts";
 
 const FUTURE = 3 * HOUR;
 /** On load the board shows this much history, so a second display needs no scrolling. */
-const FIT_PAST = 7 * HOUR;
-const FIT_FUTURE = 1.5 * HOUR;
-const NOW_AT = FIT_PAST / (FIT_PAST + FIT_FUTURE);
 const MIN_PX_PER_MIN = 0.3;
 const MAX_PX_PER_MIN = 24;
 /** Trackpad pinch arrives as ctrl+wheel with small deltas; this turns them into a smooth scale factor. */
 const PINCH_SENSITIVITY = 0.012;
+/** Room kept right of the last expected time for the row's end label ("live in 17m", "lint-python needs a fix"). */
+const END_LABEL_PX = 210;
 
 const gutterWidth = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--gutter"));
 const clampZoom = (z: number) => Math.min(MAX_PX_PER_MIN, Math.max(MIN_PX_PER_MIN, z));
@@ -44,13 +43,15 @@ function Board({ snap, onRefresh }: { snap: Snapshot; onRefresh: () => Promise<v
   const ordered = useMemo(() => groups.flatMap((g) => (g.history ? [] : g.rows)), [groups]);
   const start = Math.floor(ms(snap.windowStart) / HOUR) * HOUR;
 
-  // First paint: fit the last few hours and the next one into whatever width this display has.
+  // First paint: fit the work in progress, from its oldest start to its last expected live time, to this display.
+  const fit = useMemo(() => fitWindow(rows, now), [rows, now]);
+  const nowAt = (now - fit.from) / (fit.to - fit.from);
   useLayoutEffect(() => {
     if (pxPerMin !== null || !scrollRef.current) return;
-    const track = scrollRef.current.clientWidth - gutterWidth();
-    setPxPerMin(clampZoom(track / ((FIT_PAST + FIT_FUTURE) / MINUTE)));
-    anchor.current = { t: now, offset: track * NOW_AT };
-  }, [pxPerMin, now]);
+    const track = scrollRef.current.clientWidth - gutterWidth() - END_LABEL_PX;
+    setPxPerMin(clampZoom(track / ((fit.to - fit.from) / MINUTE)));
+    anchor.current = { t: fit.from, offset: 0 };
+  }, [pxPerMin, fit]);
 
   const scale = useMemo(() => makeScale(start, now + FUTURE, pxPerMin ?? 1), [start, now, pxPerMin]);
 
@@ -89,8 +90,8 @@ function Board({ snap, onRefresh }: { snap: Snapshot; onRefresh: () => Promise<v
 
   const toNow = useCallback(() => {
     const el = scrollRef.current;
-    if (el) el.scrollLeft = scale.x(now) - (el.clientWidth - gutterWidth()) * NOW_AT;
-  }, [now, scale]);
+    if (el) el.scrollLeft = scale.x(now) - (el.clientWidth - gutterWidth() - END_LABEL_PX) * nowAt;
+  }, [now, scale, nowAt]);
 
   const jump = useCallback((pr: number | null) => {
     setSelected(pr);

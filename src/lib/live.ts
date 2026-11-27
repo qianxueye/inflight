@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from "react";
 import type { Snapshot } from "../model.ts";
 
-const SNAPSHOT_URL = "/snapshot.json";
+/** `?demo` shows the bundled demo snapshot (every section filled, for screenshots) with no live updates. */
+const DEMO = new URLSearchParams(location.search).has("demo");
+const SNAPSHOT_URL = DEMO ? "/demo-snapshot.json" : "/snapshot.json";
 const STREAM_URL = "/api/stream";
 const REFRESH_URL = "/api/refresh";
 
@@ -32,7 +34,8 @@ async function load(): Promise<void> {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  if (!stream) {
+  if (!stream && DEMO && !state.snap) void load();
+  if (!stream && !DEMO) {
     void load();
     stream = new EventSource(STREAM_URL);
     stream.onmessage = () => void load();

@@ -150,6 +150,7 @@
 }
 .history .fact {
   flex: none;
+  white-space: nowrap;
   min-width: 64px;
   text-align: right;
   font-size: 13px;

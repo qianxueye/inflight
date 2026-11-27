@@ -575,3 +575,21 @@ export function deploys(rows: Row[]): Deploy[] {
   }
   return [...byRun.values()].sort((a, b) => a.at - b.at);
 }
+
+/** At least this much past and future stays in view, so a quiet board still shows where now is. */
+const FIT_MIN_PAST = 60 * 60_000;
+const FIT_MIN_FUTURE = 20 * 60_000;
+/** A PR stuck open for days should not squeeze everything else into a sliver. */
+const FIT_MAX_PAST = 12 * 60 * 60_000;
+const FIT_MARGIN = 0.04;
+
+/** The time range the board opens on: from the oldest work still in progress to the last expected live time. */
+export function fitWindow(rows: Row[], now: number): { from: number; to: number } {
+  const active = rows.filter((r) => !isHistory(r));
+  const starts = active.map((r) => Math.min(ms(r.pr.createdAt), ...r.pr.spans.map((s) => ms(s.start))));
+  const ends = active.flatMap((r) => r.forecast.segments.map((s) => s.end));
+  const from = Math.max(now - FIT_MAX_PAST, Math.min(now - FIT_MIN_PAST, ...starts));
+  const to = Math.max(now + FIT_MIN_FUTURE, ...ends);
+  const pad = (to - from) * FIT_MARGIN;
+  return { from: from - pad, to: to + pad };
+}
