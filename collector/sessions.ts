@@ -134,6 +134,7 @@ interface TranscriptRead {
   events: LocalEvent[];
   lastWords: { text: string; at: string } | null;
   midTool: boolean;
+  recent: Array<{ role: "user" | "agent"; text: string; at: string }>;
 }
 
 /** Branches a command creates or pushes: agents open side worktrees and push branches they never check out here. */
@@ -147,6 +148,26 @@ function branchesIn(command: string): string[] {
   return BRANCH_IN_COMMAND.flatMap((re) => [...command.matchAll(re)].map((m) => m[1].replace(/^refs\/heads\//, "")));
 }
 
+/** How much conversation the panel shows, and how long one message may run before it is cut. */
+const RECENT_MESSAGES = 12;
+const MESSAGE_CHARS = 700;
+
+/** What a person or the agent actually said: typed text, never tool output, harness reminders or command wrappers. */
+function spokenText(type: unknown, content: unknown): string[] {
+  const texts =
+    typeof content === "string"
+      ? [content]
+      : Array.isArray(content)
+        ? (content as Array<Record<string, unknown>>).filter((b) => b.type === "text" && typeof b.text === "string").map((b) => b.text as string)
+        : [];
+  return type === "user" || type === "assistant" ? texts.map((t) => t.trim()).filter((t) => t && !t.startsWith("<")) : [];
+}
+
+function remember(out: TranscriptRead, role: "user" | "agent", text: string, at: string): void {
+  out.recent.push({ role, text: text.length > MESSAGE_CHARS ? `${text.slice(0, MESSAGE_CHARS)}…` : text, at });
+  if (out.recent.length > RECENT_MESSAGES) out.recent.shift();
+}
+
 const emptyRead = (): TranscriptRead => ({
   cwd: "",
   title: null,
@@ -158,6 +179,7 @@ const emptyRead = (): TranscriptRead => ({
   events: [],
   lastWords: null,
   midTool: false,
+  recent: [],
 });
 
 /** Reads one transcript into `out`; a subagent's file adds its branches and work to the session that spawned it. */
@@ -189,6 +211,7 @@ async function readTranscript(path: string, sessionId: string, sinceMs: number, 
       if (!subagent) out.lastBranch = branch;
     }
     const content = (d.message as { content?: unknown } | undefined)?.content;
+    if (!subagent) for (const text of spokenText(d.type, content)) remember(out, d.type === "user" ? "user" : "agent", text, d.timestamp as string);
     if (typeof content === "string" && d.type === "user" && !subagent) out.firstPrompt ??= content.slice(0, 120);
     if (!Array.isArray(content)) continue;
     for (const block of content as Array<Record<string, unknown>>) {
@@ -295,6 +318,7 @@ function readOpenCode(sinceMs: number): Session[] {
         activity: [[start, end]] as Array<[string, string]>,
         branchActivity: {} as Record<string, Array<[string, string]>>,
         lastWords: null,
+        recent: [],
         activity_state: null,
         costUsd: Number(r.cost) || null,
         tokens: Number(r.tokens_input) + Number(r.tokens_output) || null,
@@ -348,6 +372,7 @@ export async function collectSessions(sinceMs: number): Promise<SessionData> {
       branchActivity: Object.fromEntries([...t.timesByBranch].map(([b, ts]) => [b, bursts(ts)])),
       url: c ? `conductor://workspace?id=${c.workspaceId}&session=${c.id}` : undefined,
       lastWords: t.lastWords,
+      recent: t.recent,
       activity_state: t.midTool ? "tool" : t.lastWords ? "talking" : null,
       costUsd: c?.costUsd ?? null,
       tokens: c?.tokens ?? null,

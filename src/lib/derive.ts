@@ -4,7 +4,7 @@ import { GATE_JOB, MEDIAN_OF } from "./stage.ts";
 import { formatClock, formatDuration, formatEta, formatIn, ms } from "./time.ts";
 import { leadSession, workingOn } from "./tools.ts";
 
-export type Tone = "neutral" | "attention" | "ready" | "danger" | "live" | "queue" | "muted";
+export type Tone = "neutral" | "attention" | "ready" | "danger" | "live" | "queue" | "ship" | "muted";
 
 export type StatusKind =
   | "live"
@@ -205,9 +205,20 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
     const deploy = lastSpanOf(pr, ["deploy"]);
     if (deploy?.outcome === "success" && deploy.end)
       return { kind: "live", text: "Live", fact: formatClock(ms(deploy.end)), next: null, tone: "live" };
-    if (live?.kind === "deploy") return { kind: "deploying", text: "Deploying", fact: eta, next: eta, tone: "live" };
-    if (live?.kind === "verify") return { kind: "building", text: "Master build", fact: eta, next: eta, tone: "queue" };
-    if (awaitingMasterRun(pr, now)) return { kind: "building", text: "Master build starting", fact: eta, next: eta, tone: "queue" };
+    if (live?.kind === "deploy") return { kind: "deploying", text: "Deploying", fact: eta, next: eta, tone: "ship" };
+    if (live?.kind === "verify") {
+      // Name the job master is on, so "Master build" says what it is building.
+      const step = live.lanes?.filter((l) => !l.end).map((l) => l.name.split(" / ").at(-1)).at(-1);
+      return { kind: "building", text: "Master build", fact: step ? `on ${step}` : eta, next: eta, tone: "ship" };
+    }
+    if (awaitingMasterRun(pr, now))
+      return {
+        kind: "building",
+        text: "Merged",
+        fact: `${formatDuration(now - ms(pr.mergedAt!))} ago, master's run not started`,
+        next: eta,
+        tone: "ship",
+      };
     if (pr.shippedBy?.outcome === "failure") return { kind: "failed", text: "Master run failed", fact: null, next: "fix master", tone: "danger" };
     return { kind: "merged", text: "Merged", fact: "nothing to deploy", next: null, tone: "muted" };
   }
@@ -253,7 +264,7 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
       kind: lastCi.kind === "queue" ? "ejected" : "failed",
       text: lastCi.kind === "queue" ? "Ejected" : "Failed",
       fact: where,
-      next: agentOn ? "agent fixing" : `fix ${lanes[0] ?? "the run"}`,
+      next: agentOn ? "agent fixing" : `${lanes[0] ?? "the run"} needs a fix`,
       tone: agentOn ? "neutral" : "danger",
     };
   }
@@ -268,7 +279,7 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
       kind: "green",
       text: "Green",
       fact: wait ? `green for ${wait}` : null,
-      next: blocked ? `queue #${parent!.number}'s stack` : "add to queue",
+      next: blocked ? `lands with #${parent!.number}'s stack` : "ready for the queue",
       tone: "ready",
     };
   }
@@ -366,7 +377,7 @@ const SECTION_OF: Record<StatusKind, SectionKey> = {
 };
 
 const SECTIONS: Array<{ key: SectionKey; title: string; tone: Tone; icon: StatusKind; history: boolean }> = [
-  { key: "shipping", title: "Shipping", tone: "live", icon: "deploying", history: false },
+  { key: "shipping", title: "Shipping", tone: "ship", icon: "deploying", history: false },
   { key: "queue", title: "Merge queue", tone: "queue", icon: "queued", history: false },
   { key: "ready", title: "Green, not queued", tone: "ready", icon: "green", history: false },
   { key: "checks", title: "Checks running", tone: "neutral", icon: "checks", history: false },

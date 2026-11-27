@@ -32,6 +32,18 @@ export function Truncate({ text, className = "" }: { text: string; className?: s
   );
 }
 
+/** Text with every "#1234" turned into a link to that PR. */
+export function Linked({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(#\d+)/).map((part, i) => {
+        const m = /^#(\d+)$/.exec(part);
+        return m ? <PrLink key={i} n={Number(m[1])} /> : part;
+      })}
+    </>
+  );
+}
+
 /** Every PR number on the board opens that PR on GitHub. */
 export function PrLink({ n, className = "" }: { n: number; className?: string }) {
   const url = usePrUrl();

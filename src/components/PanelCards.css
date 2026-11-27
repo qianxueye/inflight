@@ -140,3 +140,46 @@
   gap: 2px;
   color: #e48a8d;
 }
+
+/* Recent conversation: the agent on the left, you on the right, scrollable, newest at the bottom. */
+.convo {
+  display: grid;
+  gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.msg {
+  display: grid;
+  gap: 4px;
+  max-width: 92%;
+  padding: 9px 11px;
+  border-radius: 12px;
+}
+.msg-agent {
+  justify-self: start;
+  background: var(--surface-2);
+}
+.msg-user {
+  justify-self: end;
+  background: color-mix(in srgb, var(--queue) 16%, var(--surface-2));
+}
+.msg-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.msg-who {
+  font-weight: 650;
+  color: var(--text-2);
+}
+.msg-at {
+  color: var(--text-4);
+}
+.msg-text {
+  color: var(--text);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

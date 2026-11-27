@@ -11,8 +11,8 @@ import {
   GitPullRequestIcon,
   Loading03Icon,
   Queue01Icon,
-  Rocket01Icon,
-  ServerStack01Icon,
+  CloudUploadIcon,
+  Globe02Icon,
 } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import type { ComponentType } from "react";
 import { siClaudecode } from "simple-icons";
@@ -27,9 +27,9 @@ interface IconProps {
 }
 
 const STATUS_ICON: Record<StatusKind, ComponentType<IconProps>> = {
-  live: Rocket01Icon,
-  deploying: Rocket01Icon,
-  building: ServerStack01Icon,
+  live: Globe02Icon,
+  deploying: CloudUploadIcon,
+  building: CloudUploadIcon,
   merged: GitMergeIcon,
   queued: Queue01Icon,
   checks: Loading03Icon,

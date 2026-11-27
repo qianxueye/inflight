@@ -1,4 +1,4 @@
-import { Button } from "@heroui/react";
+import { Button, ScrollShadow } from "@heroui/react";
 import {
   AlertCircleIcon,
   ArrowUpRight01Icon,
@@ -7,7 +7,7 @@ import {
   GitBranchIcon,
   PencilEdit02Icon,
 } from "@theexperiencecompany/gaia-icons/solid-rounded";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { formatDuration, ms } from "../lib/time.ts";
 import { TOOL_NAME, workingOn } from "../lib/tools.ts";
 import type { LocalBranch, Session } from "../model.ts";
@@ -40,11 +40,15 @@ export function AgentCard({ session, branch, now }: { session: Session; branch: 
           {state.text}
         </span>
       </div>
-      {session.lastWords && (
-        <Hint content={<TextTip text={session.lastWords.text} />} className="quote">
-          <span className="quote-text">{session.lastWords.text}</span>
-          <span className="quote-at num">said {formatDuration(now - ms(session.lastWords.at))} ago</span>
-        </Hint>
+      {session.recent.length > 0 ? (
+        <Conversation session={session} now={now} />
+      ) : (
+        session.lastWords && (
+          <Hint content={<TextTip text={session.lastWords.text} />} className="quote">
+            <span className="quote-text">{session.lastWords.text}</span>
+            <span className="quote-at num">said {formatDuration(now - ms(session.lastWords.at))} ago</span>
+          </Hint>
+        )
       )}
       <div className="card-meta num">
         <span>{TOOL_NAME[session.tool]}</span>
@@ -66,6 +70,27 @@ export function AgentCard({ session, branch, now }: { session: Session; branch: 
         </Button>
       )}
     </div>
+  );
+}
+
+/** The last few messages each way, newest at the bottom like the chat itself, scrolled there on open. */
+function Conversation({ session, now }: { session: Session; now: number }) {
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [session.recent]);
+  return (
+    <ScrollShadow className="convo" hideScrollBar={false}>
+      {session.recent.map((m) => (
+        <div key={`${m.at}-${m.role}`} className={`msg msg-${m.role}`}>
+          <div className="msg-head">
+            {m.role === "agent" ? <ToolIcon tool={session.tool} size={13} /> : null}
+            <span className="msg-who">{m.role === "agent" ? "Agent" : "You"}</span>
+            <span className="msg-at num">{formatDuration(now - ms(m.at))} ago</span>
+          </div>
+          <div className="msg-text">{m.text}</div>
+        </div>
+      ))}
+      <div ref={end} />
+    </ScrollShadow>
   );
 }
 

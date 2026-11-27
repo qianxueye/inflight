@@ -1,5 +1,5 @@
 import { Button, Dropdown, Label, Popover } from "@heroui/react";
-import { AlertCircleIcon, MinusSignIcon, PlusSignIcon, RefreshIcon, Rocket01Icon, SlidersHorizontalIcon } from "@theexperiencecompany/gaia-icons/solid-rounded";
+import { AlertCircleIcon, MinusSignIcon, PlusSignIcon, RefreshIcon, Globe02Icon, SlidersHorizontalIcon } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import { type Key, useState } from "react";
 import { GROUP_LABEL, type GroupBy, ORDER_LABEL, type OrderBy, type Summary } from "../lib/derive.ts";
 import { formatClock, formatIn } from "../lib/time.ts";
@@ -71,7 +71,7 @@ export function TopBar({ summary, now, group, order, onGroup, onOrder, onZoom, o
       </div>
 
       <div className="tb-block tb-next">
-        <Rocket01Icon size={16} />
+        <Globe02Icon size={16} />
         <span className="tb-label">Next live</span>
         {summary.next.length === 0 && <span className="tb-sub">nothing on its way</span>}
         {summary.next.slice(0, NEXT_SHOWN).map((n) => (

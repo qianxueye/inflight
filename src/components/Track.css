@@ -85,11 +85,11 @@
 /* The projection: one dashed rail from now to when the PR should be live, split where each stage hands over. */
 .projection {
   position: absolute;
-  top: calc(var(--rail-top) + 3px);
-  height: calc(var(--rail-h) - 6px);
+  top: var(--rail-top);
+  height: var(--rail-h);
   border-radius: 6px;
-  border: 1.5px dashed color-mix(in srgb, var(--queue) 60%, transparent);
-  background: color-mix(in srgb, var(--queue) 7%, transparent);
+  border: 1.5px dashed color-mix(in srgb, var(--ship) 55%, transparent);
+  background: color-mix(in srgb, var(--ship) 6%, transparent);
 }
 .projection.p-checks {
   border-color: color-mix(in srgb, var(--text-2) 50%, transparent);
@@ -100,7 +100,7 @@
   top: 2px;
   bottom: 2px;
   width: 1px;
-  background: color-mix(in srgb, var(--queue) 45%, transparent);
+  background: color-mix(in srgb, var(--ship) 40%, transparent);
 }
 .proj-end {
   position: absolute;
@@ -117,8 +117,8 @@
   pointer-events: none;
 }
 .proj-end.live {
-  background: rgba(82, 207, 145, 0.2);
-  color: var(--live);
+  background: rgba(0, 187, 255, 0.2);
+  color: var(--ship);
 }
 /* Running past its usual length: the live segment itself says so. */
 .seg.running-long {
@@ -218,4 +218,23 @@
   content: "";
   position: absolute;
   inset: -4px;
+}
+
+.agent-mark {
+  position: absolute;
+  top: calc(var(--rail-top) + var(--rail-h) + 2px);
+  translate: calc(-100% - 4px) 0;
+  display: grid;
+  place-items: center;
+  height: 12px;
+  pointer-events: none;
+}
+.shipped-note {
+  position: absolute;
+  top: calc(var(--rail-top) + var(--rail-h) / 2);
+  translate: 0 -50%;
+  color: var(--text-3);
+  font-size: 12.5px;
+  white-space: nowrap;
+  pointer-events: none;
 }

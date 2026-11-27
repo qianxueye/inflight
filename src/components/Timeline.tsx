@@ -1,5 +1,5 @@
 import { Disclosure } from "@heroui/react";
-import { Rocket01Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
+import { Globe02Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import { memo, type RefObject, useState } from "react";
 import type { Deploy, Group, Row } from "../lib/derive.ts";
 import { formatClock, formatDay, HOUR, type Scale, tickStep } from "../lib/time.ts";
@@ -46,7 +46,7 @@ function Axis({ scale, now, deploys }: { scale: Scale; now: number; deploys: Dep
           style={{ left: scale.x(d.at) }}
           onClick={() => window.open(d.url, "_blank", "noreferrer")}
         >
-          <Rocket01Icon size={12} />
+          <Globe02Icon size={12} />
         </Hint>
       ))}
       <div className="now-label num" style={{ left: scale.x(now) }}>

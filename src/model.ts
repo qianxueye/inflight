@@ -62,6 +62,8 @@ export interface Session {
   url?: string;
   /** The last thing the agent said in the chat, and when. */
   lastWords: { text: string; at: string } | null;
+  /** The last few messages each way, oldest first. */
+  recent: Array<{ role: "user" | "agent"; text: string; at: string }>;
   /** What the agent is doing at the end of its transcript: talking, mid-tool, or waiting for a reply. */
   activity_state: "talking" | "tool" | "waiting" | null;
   costUsd: number | null;

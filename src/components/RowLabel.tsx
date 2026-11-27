@@ -5,7 +5,7 @@ import type { Category, Progress } from "../lib/flow.ts";
 import { stackColor } from "../lib/stage.ts";
 import { workingOn } from "../lib/tools.ts";
 import { PrStateIcon, StatusIcon, ToolIcon } from "./icons.tsx";
-import { Hint, PrLink, Truncate } from "./Text.tsx";
+import { Hint, Linked, PrLink, Truncate } from "./Text.tsx";
 import "./RowLabel.css";
 
 interface Props {
@@ -78,9 +78,9 @@ function StageDetail({ row, showState }: { row: Row; showState: boolean }) {
   const live = status.kind === "checks" || status.kind === "building" || (status.kind === "queued" && progress && progress.left + progress.running > 0);
   if (live && progress) return <RunBar p={progress} />;
   if (status.kind === "failed" || status.kind === "ejected") return <span className="detail-line danger num">{status.fact}</span>;
-  if (status.kind === "queued" && status.fact) return <span className="detail-line num">{status.fact}</span>;
-  if (status.kind === "green" && status.next?.startsWith("queue #")) return <span className="detail-line num">{status.next}</span>;
-  if (showState && status.fact) return <span className="detail-line num">{status.fact}</span>;
+  if (status.kind === "queued" && status.fact) return <span className="detail-line num"><Linked text={status.fact} /></span>;
+  if (status.kind === "green" && status.next?.startsWith("lands with")) return <span className="detail-line num"><Linked text={status.next} /></span>;
+  if (showState && status.fact) return <span className="detail-line num"><Linked text={status.fact} /></span>;
   return null;
 }
 

@@ -8,7 +8,8 @@ import { workingOn } from "../lib/tools.ts";
 import type { Marker, Span } from "../model.ts";
 import { Hint } from "./Text.tsx";
 import { ActivityTip, ForecastTip, MarkerTip, SpanTip } from "./Tips.tsx";
-import { CheckmarkCircle02Icon, Rocket01Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
+import { CheckmarkCircle02Icon, Globe02Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
+import { ToolIcon } from "./icons.tsx";
 import "./Track.css";
 
 const LABEL_CHAR_PX = 6.8;
@@ -39,9 +40,22 @@ function labels(s: Span, now: number): string[] {
     const lane = failedLanes(s)[0];
     return [...(lane ? [`${lane} failed · ${dur}`, lane] : []), `failed · ${dur}`, "failed"];
   }
-  if (s.outcome === "cancelled") return ["superseded", ""];
+  if (s.outcome === "cancelled") return ["replaced by a newer push", "replaced", ""];
+  if (s.kind === "checks" && s.outcome === "success") return [`Checks passed ${dur}`, `passed ${dur}`, dur];
   if (s.behindPr !== undefined) return [`${name} behind #${s.behindPr} · ${dur}`, `${name} ${dur}`, dur];
   return [`${name} ${dur}`, dur];
+}
+
+/** For a landed PR: how long the queue held it and how long master took to put it live. */
+function shippedNote(row: Row): string | null {
+  const { pr } = row;
+  const queue = pr.spans.filter((s) => s.kind === "queue" && s.outcome === "success").at(-1);
+  const deploy = pr.spans.filter((s) => s.kind === "deploy" && s.outcome === "success").at(-1);
+  const parts = [
+    queue?.end ? `queue ${formatDuration(ms(queue.end) - ms(queue.start))}` : null,
+    deploy?.end && pr.mergedAt ? `live ${formatDuration(ms(deploy.end) - ms(pr.mergedAt))} after merge` : null,
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : null;
 }
 
 function extent(row: Row, now: number): [number, number] {
@@ -72,6 +86,7 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
   const stages = pr.spans.filter((s) => s.kind !== "local");
   const locals = pr.spans.filter((s) => s.kind === "local");
   const projEnd = forecast.segments.at(-1)?.end ?? null;
+  const shipped = pr.state === "merged" && !forecast.segments.length ? shippedNote(row) : null;
   const tailEnd = projEnd ?? (pr.state === "open" ? now : null);
 
   return (
@@ -113,7 +128,7 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
             ))}
           </Hint>
           <span className={`proj-end${forecast.landsAt ? " live" : ""}`} style={{ left: scale.x(projEnd) }}>
-            {forecast.landsAt ? <Rocket01Icon size={11} /> : <CheckmarkCircle02Icon size={11} />}
+            {forecast.landsAt ? <Globe02Icon size={12} /> : <CheckmarkCircle02Icon size={12} />}
           </span>
         </>
       )}
@@ -129,6 +144,23 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
           <Hint key={`${m.kind}-${m.at}`} content={<MarkerTip marker={m} />} className={`marker marker-${m.kind}`} style={{ left: scale.x(ms(m.at)) }} />
         ))}
 
+      {!history &&
+        (() => {
+          // The agent line is marked with the agent's own logo where it starts, so it reads as "this agent worked here".
+          const first = row.sessions
+            .flatMap((s) => (s.branchActivity[pr.branch] ?? []).map((b) => ({ s, at: ms(b[0]) })))
+            .sort((a, b) => a.at - b.at)[0];
+          return first ? (
+            <span className="agent-mark" style={{ left: scale.x(first.at) }}>
+              <ToolIcon tool={first.s.tool} size={12} />
+            </span>
+          ) : null;
+        })()}
+      {shipped && (
+        <div className="shipped-note num" style={{ left: scale.x(end) + NEXT_GAP_PX }}>
+          {shipped}
+        </div>
+      )}
       {!history &&
         row.sessions.flatMap((s) =>
           (s.branchActivity[pr.branch] ?? []).map((b) => {
