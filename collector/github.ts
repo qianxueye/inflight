@@ -145,3 +145,28 @@ export async function listPrNumbers(repo: string, sinceDate: string): Promise<nu
   ]);
   return [...new Set([...touched, ...open].map((x) => x.number))].sort((a, b) => b - a);
 }
+
+/** Every event the board reads: PRs and the queue, review threads, CI runs and their jobs, and deploys. */
+export const WEBHOOK_EVENTS = [
+  "pull_request",
+  "pull_request_review",
+  "pull_request_review_thread",
+  "merge_group",
+  "workflow_run",
+  "workflow_job",
+  "check_suite",
+  "deployment_status",
+  "push",
+];
+const WEBHOOK_MARKER = "/api/github";
+
+/** Create the board's webhook on the repo, or move the existing one to `url`; returns its id. */
+export async function ensureWebhook(repo: string, url: string, secret: string): Promise<number> {
+  const hooks = await getJson<Array<{ id: number; config: { url?: string } }>>(`repos/${repo}/hooks`);
+  const existing = hooks.find((h) => h.config.url?.endsWith(WEBHOOK_MARKER) && h.config.url.includes("trycloudflare.com"));
+  const body = JSON.stringify({ active: true, events: WEBHOOK_EVENTS, config: { url, content_type: "json", secret, insecure_ssl: "0" } });
+  const res = existing
+    ? await request(`repos/${repo}/hooks/${existing.id}`, { method: "PATCH", body })
+    : await request(`repos/${repo}/hooks`, { method: "POST", body: JSON.stringify({ name: "web", ...JSON.parse(body) }) });
+  return ((await res.json()) as { id: number }).id;
+}
