@@ -12,7 +12,9 @@ inflight.aryanranderiya.com:5443 {
 	tls {
 		dns cloudflare {env.CLOUDFLARE_API_TOKEN}
 	}
-	# Server-sent events must reach the browser the moment they are written.
+	# Compress everything but the event stream, which must reach the browser the moment it is written.
+	@compressible not path /api/stream
+	encode @compressible zstd gzip
 	reverse_proxy 127.0.0.1:5199 {
 		flush_interval -1
 	}

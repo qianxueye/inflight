@@ -1,5 +1,6 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import { iconImports } from "./collector/icon-imports.ts";
 import { livePlugin } from "./collector/live-plugin.ts";
 import { defineConfig, lazyPlugins } from "vite-plus";
 
@@ -31,5 +32,7 @@ export default defineConfig({
   },
   // The board is reached on the tailnet by its domain (and the ts.net name), so both hosts must be allowed.
   server: { allowedHosts: [".ts.net", "inflight.aryanranderiya.com"] },
-  plugins: lazyPlugins(() => [react(), tailwindcss(), livePlugin()]),
+  // The icon barrel is rewritten to per-icon files (see icon-imports.ts), so it is never pre-bundled whole.
+  optimizeDeps: { exclude: ["@theexperiencecompany/gaia-icons"] },
+  plugins: lazyPlugins(() => [iconImports(), react(), tailwindcss(), livePlugin()]),
 });
