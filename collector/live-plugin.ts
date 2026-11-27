@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Plugin } from "vite";
 import type { Snapshot } from "../src/model.ts";
 import { assemble, type GithubData, type LocalData } from "./assemble.ts";
@@ -11,6 +11,11 @@ const WEBHOOK_DEBOUNCE_MS = 4_000;
 /** A safety net for a missed delivery; webhooks carry the real-time updates. */
 const POLL_MS = 5 * 60_000;
 const MAX_BODY_BYTES = 25 * 1024 * 1024;
+/**
+ * GitHub delivers to a listener of its own that answers nothing but signed webhook posts, so the public tunnel
+ * (Tailscale Funnel) can point at it while the board itself stays on the tailnet.
+ */
+const WEBHOOK_PORT = Number(process.env.INFLIGHT_WEBHOOK_PORT ?? 5198);
 
 const EMPTY_LOCAL: LocalData = { collectedAt: new Date(0).toISOString(), sessions: [], branchesBySession: {}, prsBySession: {}, localEvents: [], branches: {} };
 
@@ -71,10 +76,26 @@ export function livePlugin(): Plugin {
       .catch((e: unknown) => console.error("[inflight] GitHub refresh failed:", e))
       .finally(() => (refreshing = null)));
 
+  const onWebhook = async (req: IncomingMessage, res: ServerResponse) => {
+    const body = await readBody(req);
+    if (!secret) return json(res, 500, { error: "INFLIGHT_WEBHOOK_SECRET is not set" });
+    if (!signatureOk(secret, body, req.headers["x-hub-signature-256"] as string | undefined)) return json(res, 401, { error: "bad signature" });
+    clearTimeout(debounce);
+    debounce = setTimeout(() => void refreshGithub(), WEBHOOK_DEBOUNCE_MS);
+    return json(res, 202, { queued: true, event: req.headers["x-github-event"] });
+  };
+
   return {
     name: "inflight-live",
     configureServer(server) {
       void refreshGithub();
+      const hooks = createServer((req, res) => {
+        if (req.method === "POST" && req.url?.split("?")[0] === "/api/github")
+          onWebhook(req, res).catch((e: unknown) => json(res, 500, { error: String(e) }));
+        else json(res, 404, { error: "not found" });
+      });
+      hooks.listen(WEBHOOK_PORT, "127.0.0.1");
+      server.httpServer?.on("close", () => hooks.close());
       const poll = setInterval(() => void refreshGithub(), POLL_MS);
       server.httpServer?.on("close", () => clearInterval(poll));
 
@@ -103,14 +124,7 @@ export function livePlugin(): Plugin {
             const open = snapshot?.prs.filter((p) => p.state === "open").map((p) => p.branch) ?? null;
             return json(res, 200, { branches: open });
           }
-          if (url === "/api/github" && req.method === "POST") {
-            const body = await readBody(req);
-            if (!secret) return json(res, 500, { error: "INFLIGHT_WEBHOOK_SECRET is not set" });
-            if (!signatureOk(secret, body, req.headers["x-hub-signature-256"] as string | undefined)) return json(res, 401, { error: "bad signature" });
-            clearTimeout(debounce);
-            debounce = setTimeout(() => void refreshGithub(), WEBHOOK_DEBOUNCE_MS);
-            return json(res, 202, { queued: true, event: req.headers["x-github-event"] });
-          }
+          if (url === "/api/github" && req.method === "POST") return await onWebhook(req, res);
         } catch (e) {
           return json(res, 500, { error: String(e) });
         }
