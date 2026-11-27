@@ -123,15 +123,17 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
             className="projection"
             style={{ left: scale.x(now), width: Math.max(6, scale.x(projEnd) - scale.x(now)) }}
           >
-            {forecast.segments
-              .filter((f) => f.end > f.start)
-              .map((f) => (
-                <span
-                  key={f.kind}
-                  className={`proj-part${f.overdue ? " overdue" : ""}`}
-                  style={{ left: scale.x(f.start) - scale.x(now), width: Math.max(3, scale.x(f.end) - scale.x(f.start)), color: STAGE_INK[f.kind] }}
-                />
-              ))}
+            {forecast.segments.flatMap((f) =>
+              f.end > f.start
+                ? [
+                    <span
+                      key={f.kind}
+                      className={`proj-part${f.overdue ? " overdue" : ""}`}
+                      style={{ left: scale.x(f.start) - scale.x(now), width: Math.max(3, scale.x(f.end) - scale.x(f.start)), color: STAGE_INK[f.kind] }}
+                    />,
+                  ]
+                : [],
+            )}
           </Hint>
           <span className={`proj-end${forecast.landsAt ? " live" : ""}`} style={{ left: scale.x(projEnd) }}>
             {forecast.landsAt ? <Globe02Icon size={12} /> : <CheckmarkCircle02Icon size={12} />}
@@ -144,11 +146,11 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
         </div>
       )}
 
-      {pr.markers
-        .filter((m) => BAR_MARKERS.has(m.kind))
-        .map((m) => (
-          <Hint key={`${m.kind}-${m.at}`} content={<MarkerTip marker={m} />} className={`marker marker-${m.kind}`} style={{ left: scale.x(ms(m.at)) }} />
-        ))}
+      {pr.markers.flatMap((m) =>
+        BAR_MARKERS.has(m.kind)
+          ? [<Hint key={`${m.kind}-${m.at}`} content={<MarkerTip marker={m} />} className={`marker marker-${m.kind}`} style={{ left: scale.x(ms(m.at)) }} />]
+          : [],
+      )}
 
       {!history &&
         (() => {
@@ -194,11 +196,11 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
           );
         })}
       {!history &&
-        pr.markers
-          .filter((m) => LOCAL_MARKERS.has(m.kind) && !m.ok && (m.durationMs ?? 0) <= LONG_LOCAL_MS)
-          .map((m) => (
-            <Hint key={`lm-${m.kind}-${m.at}`} content={<MarkerTip marker={m} />} className="tick" style={{ left: scale.x(ms(m.at)) }} />
-          ))}
+        pr.markers.flatMap((m) =>
+          LOCAL_MARKERS.has(m.kind) && !m.ok && (m.durationMs ?? 0) <= LONG_LOCAL_MS
+            ? [<Hint key={`lm-${m.kind}-${m.at}`} content={<MarkerTip marker={m} />} className="tick" style={{ left: scale.x(ms(m.at)) }} />]
+            : [],
+        )}
     </div>
   );
 });

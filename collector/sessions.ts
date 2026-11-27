@@ -158,9 +158,12 @@ function spokenText(type: unknown, content: unknown): string[] {
     typeof content === "string"
       ? [content]
       : Array.isArray(content)
-        ? (content as Array<Record<string, unknown>>).filter((b) => b.type === "text" && typeof b.text === "string").map((b) => b.text as string)
+        ? (content as Array<Record<string, unknown>>).flatMap((b) => (b.type === "text" && typeof b.text === "string" ? [b.text] : []))
         : [];
-  return type === "user" || type === "assistant" ? texts.map((t) => t.trim()).filter((t) => t && !t.startsWith("<")) : [];
+  return type === "user" || type === "assistant" ? texts.flatMap((t) => {
+        const trimmed = t.trim();
+        return trimmed && !trimmed.startsWith("<") ? [trimmed] : [];
+      }) : [];
 }
 
 function remember(out: TranscriptRead, role: "user" | "agent", text: string, at: string): void {
@@ -310,13 +313,13 @@ function readOpenCode(sinceMs: number): Session[] {
     )
     .all(sinceMs) as Array<Record<string, string | number | null>>;
   db.close();
-  return rows
-    .filter((r) => isGaiaPath(String(r.directory)))
-    .map((r) => {
-      const start = new Date(Number(r.time_created)).toISOString();
-      const end = new Date(Number(r.time_updated)).toISOString();
-      const model = modelId(r.model);
-      return {
+  return rows.flatMap((r) => {
+    if (!isGaiaPath(String(r.directory))) return [];
+    const start = new Date(Number(r.time_created)).toISOString();
+    const end = new Date(Number(r.time_updated)).toISOString();
+    const model = modelId(r.model);
+    return [
+      {
         id: String(r.id),
         tool: "opencode" as const,
         title: String(r.title || "Untitled"),
@@ -334,8 +337,9 @@ function readOpenCode(sinceMs: number): Session[] {
         costUsd: Number(r.cost) || null,
         tokens: Number(r.tokens_input) + Number(r.tokens_output) || null,
         contextPct: null,
-      };
-    });
+      },
+    ];
+  });
 }
 
 function conductorState(status: string): Session["state"] {
@@ -353,12 +357,10 @@ export async function collectSessions(sinceMs: number): Promise<SessionData> {
     localEvents: [],
   };
   const files = readdirSync(CLAUDE_PROJECTS, { withFileTypes: true })
-    .filter((d) => d.isDirectory())
     .flatMap((d) => {
+      if (!d.isDirectory()) return [];
       const full = join(CLAUDE_PROJECTS, d.name);
-      return readdirSync(full)
-        .filter((f) => f.endsWith(".jsonl"))
-        .map((f) => join(full, f));
+      return readdirSync(full).flatMap((f) => (f.endsWith(".jsonl") ? [join(full, f)] : []));
     });
   for (const file of files) {
     if (statSync(file).mtimeMs < sinceMs) continue;

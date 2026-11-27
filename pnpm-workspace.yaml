@@ -3,3 +3,17 @@ catalog:
   vite-plus: 1.8.0
 overrides:
   vite@*: "catalog:"
+minimumReleaseAge: 10080
+trustPolicy: no-downgrade
+minimumReleaseAgeExclude:
+  - "@heroui/*"
+  - "@types/estree"
+  - "@types/node"
+  - "@types/react"
+  - "@voidzero-dev/*"
+  - simple-icons
+  - tinybench
+  - tinyexec
+  - vite-plus
+trustPolicyExclude:
+  - tsrs@7.1.0-beta.tsrs4

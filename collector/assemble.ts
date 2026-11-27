@@ -38,14 +38,11 @@ export function outcome(status: string, conclusion: string | null): Outcome {
 
 function lanes(jobs: GhJob[]): Lane[] {
   return jobs
-    .filter((j) => j.conclusion !== "skipped" && j.started_at)
-    .map((j) => ({
-      name: j.name,
-      start: j.started_at as string,
-      end: j.completed_at,
-      outcome: outcome(j.status, j.conclusion),
-      url: j.html_url,
-    }))
+    .flatMap((j) =>
+      j.conclusion !== "skipped" && j.started_at
+        ? [{ name: j.name, start: j.started_at, end: j.completed_at, outcome: outcome(j.status, j.conclusion), url: j.html_url }]
+        : [],
+    )
     .sort((a, b) => a.start.localeCompare(b.start));
 }
 
@@ -70,7 +67,7 @@ function runSpan(kind: Span["kind"], run: GhRun, jobs: GhJob[], label: string): 
     label: run.run_attempt > 1 ? `${label} (attempt ${run.run_attempt})` : label,
     url: run.html_url,
     lanes: lanes(jobs),
-    skipped: jobs.filter((j) => j.conclusion === "skipped").map((j) => j.name),
+    skipped: jobs.flatMap((j) => (j.conclusion === "skipped" ? [j.name] : [])),
   };
 }
 
@@ -119,7 +116,7 @@ function buildPr(
 
   // Green checks waiting for someone to queue them is the one stretch that is on the founder.
   const greenChecks = spans.filter((s) => s.kind === "checks" && s.outcome === "success" && s.end);
-  const enqueues = markers.filter((m) => m.kind === "enqueued").map((m) => m.at).sort();
+  const enqueues = markers.flatMap((m) => (m.kind === "enqueued" ? [m.at] : [])).sort();
   let previousEnqueue = "";
   for (const at of enqueues) {
     const green = greenChecks.filter((s) => s.end! <= at).at(-1);
@@ -173,9 +170,9 @@ function buildPr(
     }
   }
 
-  const sessionIds = sessions.sessions
-    .filter((s) => sessions.branchesBySession[s.id]?.includes(g.headRefName) || sessions.prsBySession[s.id]?.includes(g.number))
-    .map((s) => s.id);
+  const sessionIds = sessions.sessions.flatMap((s) =>
+    sessions.branchesBySession[s.id]?.includes(g.headRefName) || sessions.prsBySession[s.id]?.includes(g.number) ? [s.id] : [],
+  );
   for (const e of sessions.localEvents) {
     if (e.branch !== g.headRefName) continue;
     markers.push({ kind: e.kind, at: e.at, label: e.label, ok: e.ok, durationMs: e.durationMs });
@@ -243,7 +240,7 @@ function linkShipping(built: Built[], runs: GhRun[]): void {
   for (const b of built) {
     const ship = shipper.get(b.pr.number);
     if (!ship) continue;
-    const withPrs = [...shipper].filter(([n, r]) => r.id === ship.id && n !== b.pr.number).map(([n]) => n);
+    const withPrs = [...shipper].flatMap(([n, r]) => (r.id === ship.id && n !== b.pr.number ? [n] : []));
     b.pr.shippedBy = { runId: ship.id, url: ship.html_url, withPrs, outcome: outcome(ship.status, ship.conclusion) };
   }
 }
@@ -298,10 +295,9 @@ export function assemble(gh: GithubData, local: LocalData): Snapshot {
   }
   const built = gh.gql.map((g) => buildPr(g, gh.runs, gh.jobsByRun, groupHeadToPr, local));
   linkShipping(built, gh.runs);
-  const prs = built
-    .map((b) => b.pr)
-    .filter((p) => !p.branch.startsWith(RELEASE_BRANCH_PREFIX))
-    .filter((p) => p.spans.length > 0 || p.markers.some((m) => m.at >= since) || p.sessionIds.length > 0);
+  const prs = built.flatMap(({ pr: p }) =>
+    !p.branch.startsWith(RELEASE_BRANCH_PREFIX) && (p.spans.length > 0 || p.markers.some((m) => m.at >= since) || p.sessionIds.length > 0) ? [p] : [],
+  );
   linkStacks(prs);
   for (const p of prs) if (p.state === "open") p.local = local.branches[p.branch] ?? null;
   dropMergedQueueParents(prs);

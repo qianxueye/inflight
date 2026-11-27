@@ -59,7 +59,10 @@ const Node = memo(function Node({ n, now, x, y, upstreamFailed, dim, onFocus }: 
   const scaleMax = Math.max(took ?? 0, usual ?? 0, 1);
   const slow = took !== null && usual !== null && took > usual * 1.25 && usual > 30_000;
   // A job that failed only because a job it waits on failed says so, instead of naming itself.
-  const ownFailures = n.failed.map((j) => j.name.replace(`${n.label} / `, "").replace(`${n.label} `, "")).filter((name) => name !== n.label);
+  const ownFailures = n.failed.flatMap((j) => {
+    const name = j.name.replace(`${n.label} / `, "").replace(`${n.label} `, "");
+    return name !== n.label ? [name] : [];
+  });
   const failedNames = ownFailures.length ? ownFailures : upstreamFailed;
   const sub =
     n.status === "pending"
@@ -144,14 +147,14 @@ export function RunSheet({ pr, span, snap, now, onClose }: Props) {
   const height = PAD * 2 + Math.max(...flow.nodes.map((n) => n.order + 1)) * (NODE_H + GAP_Y);
   const failedAncestors = (id: string): string[] => {
     const seen = new Set<string>();
-    const stack = flow.edges.filter((e) => e.to === id).map((e) => e.from);
+    const stack = flow.edges.flatMap((e) => (e.to === id ? [e.from] : []));
     while (stack.length) {
       const p = stack.pop()!;
       if (seen.has(p)) continue;
       seen.add(p);
-      stack.push(...flow.edges.filter((e) => e.to === p).map((e) => e.from));
+      stack.push(...flow.edges.flatMap((e) => (e.to === p ? [e.from] : [])));
     }
-    return flow.nodes.filter((x) => seen.has(x.id) && x.status === "failure").map((x) => x.label);
+    return flow.nodes.flatMap((x) => (seen.has(x.id) && x.status === "failure" ? [x.label] : []));
   };
   const wall = (span.end ? ms(span.end) : now) - ms(span.start);
   const hold = flow.holdingUp;

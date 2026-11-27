@@ -116,11 +116,13 @@ const awaitingMasterRun = (pr: Pr, now: number): boolean =>
   now - ms(pr.mergedAt) < MASTER_RUN_GRACE_MS &&
   !pr.spans.some((s) => s.kind === "verify" || s.kind === "deploy");
 
-export const lastSpanOf = (pr: Pr, kinds: StageKind[]): Span | undefined =>
-  pr.spans.findLast((s) => kinds.includes(s.kind));
+export const lastSpanOf = (pr: Pr, kinds: StageKind[]): Span | undefined => {
+  const wanted = new Set(kinds);
+  return pr.spans.findLast((s) => wanted.has(s.kind));
+};
 
 export const failedLanes = (span: Span | undefined): string[] =>
-  (span?.lanes ?? []).filter((l) => l.outcome === "failure" && l.name !== GATE_JOB).map((l) => l.name.split(" / ").at(-1)!);
+  (span?.lanes ?? []).flatMap((l) => (l.outcome === "failure" && l.name !== GATE_JOB ? [l.name.split(" / ").at(-1)!] : []));
 
 /** Forecast for one PR from its own run's job graph; queue order is applied afterwards across all entries. */
 export function forecast(pr: Pr, now: number, snap: Snapshot): Forecast {
@@ -213,7 +215,7 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
     if (live?.kind === "deploy") return { kind: "deploying", text: "Deploying", fact: eta, next: eta, tone: "ship" };
     if (live?.kind === "verify") {
       // Name the job master is on, so "Master build" says what it is building.
-      const step = live.lanes?.filter((l) => !l.end).map((l) => l.name.split(" / ").at(-1)).at(-1);
+      const step = live.lanes?.flatMap((l) => (l.end ? [] : [l.name.split(" / ").at(-1)])).at(-1);
       return { kind: "building", text: "Master build", fact: step ? `on ${step}` : eta, next: eta, tone: "ship" };
     }
     if (awaitingMasterRun(pr, now))
@@ -474,13 +476,13 @@ function comparator(order: OrderBy): (a: Row, b: Row) => number {
 const sorted = (rows: Row[], order: OrderBy) => keepStacksTogether(rows.toSorted(comparator(order)));
 
 function stageGroups(rows: Row[], now: number, order: OrderBy): Group[] {
-  return SECTIONS.map((s) => {
+  return SECTIONS.flatMap((s) => {
     const list = sorted(
       rows.filter((r) => sectionOf(r) === s.key),
       order,
     );
-    return { ...s, rows: list, summary: sectionSummary(s.key, list, now) };
-  }).filter((g) => g.rows.length);
+    return list.length ? [{ ...s, rows: list, summary: sectionSummary(s.key, list, now) }] : [];
+  });
 }
 
 function conversationGroups(rows: Row[], order: OrderBy): Group[] {
@@ -531,7 +533,10 @@ export interface Summary {
 
 export function summarize(rows: Row[]): Summary {
   const inSection = (k: SectionKey) => rows.filter((r) => sectionOf(r) === k);
-  const deploys = rows.map((r) => lastSpanOf(r.pr, ["deploy"])).filter((d) => d?.outcome === "success" && d.end);
+  const deploys = rows.flatMap((r) => {
+    const d = lastSpanOf(r.pr, ["deploy"]);
+    return d?.outcome === "success" && d.end ? [d] : [];
+  });
   return {
     needYou: {
       ready: inSection("ready").length,
@@ -539,11 +544,12 @@ export function summarize(rows: Row[]): Summary {
       review: inSection("review").length,
     },
     next: rows
-      .filter((r) => r.forecast.landsAt)
-      .map((r) => ({ pr: r.pr.number, at: r.forecast.landsAt!, position: r.pr.queue?.position ?? Number.MAX_SAFE_INTEGER }))
+      .flatMap((r) =>
+        r.forecast.landsAt ? [{ pr: r.pr.number, at: r.forecast.landsAt, position: r.pr.queue?.position ?? Number.MAX_SAFE_INTEGER }] : [],
+      )
       .sort((a, b) => a.at - b.at || a.position - b.position),
     landed: inSection("landed").length,
-    lastDeploy: deploys.length ? Math.max(...deploys.map((d) => ms(d!.end!))) : null,
+    lastDeploy: deploys.length ? Math.max(...deploys.map((d) => ms(d.end!))) : null,
   };
 }
 

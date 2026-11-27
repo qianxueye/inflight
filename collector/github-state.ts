@@ -22,8 +22,8 @@ async function stageStats(jobsOf: (r: GhRun) => Promise<GhJob[]>): Promise<{ med
   const since = new Date(Date.now() - MEDIAN_DAYS * 86400_000).toISOString().slice(0, 10);
   const runs = (await listCiRuns(REPO, since, "&status=success")).filter((r) => r.run_attempt === 1);
   const secs = (r: GhRun) => (Date.parse(r.updated_at) - Date.parse(r.run_started_at)) / 1000;
-  const checks = runs.filter((r) => r.event === "pull_request").map(secs);
-  const queue = runs.filter((r) => r.event === "merge_group").map(secs);
+  const checks = runs.flatMap((r) => (r.event === "pull_request" ? [secs(r)] : []));
+  const queue = runs.flatMap((r) => (r.event === "merge_group" ? [secs(r)] : []));
   const master = runs.filter((r) => r.event === "push" && r.head_branch === "master").slice(0, 25);
   const split = await pool(master, 6, async (r) => {
     const jobs = await jobsOf(r);

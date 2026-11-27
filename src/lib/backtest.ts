@@ -7,9 +7,9 @@ export const CALIBRATED_STAGES: CalibratedStage[] = ["checks", "queue"];
 
 /** A finished run as it looked at `at`: later jobs not yet started, running ones not yet finished. */
 export function asOf(span: Span, at: number): Span {
-  const lanes = (span.lanes ?? [])
-    .filter((l) => Date.parse(l.start) <= at)
-    .map((l) => (l.end && Date.parse(l.end) <= at ? l : { ...l, end: null, outcome: "running" as const }));
+  const lanes = (span.lanes ?? []).flatMap((l) =>
+    Date.parse(l.start) <= at ? [l.end && Date.parse(l.end) <= at ? l : { ...l, end: null, outcome: "running" as const }] : [],
+  );
   return { ...span, end: null, outcome: "running", lanes };
 }
 
@@ -42,8 +42,7 @@ export function samples(snap: Pick<Snapshot, "prs" | "workflow" | "jobMedians">)
 export function calibration(all: Sample[]): Record<CalibratedStage, number> {
   const factor = (kind: CalibratedStage) => {
     const ratios = all
-      .filter((s) => s.kind === kind && s.estimated - s.at > 60_000)
-      .map((s) => (s.actual - s.at) / (s.estimated - s.at))
+      .flatMap((s) => (s.kind === kind && s.estimated - s.at > 60_000 ? [(s.actual - s.at) / (s.estimated - s.at)] : []))
       .sort((a, b) => a - b);
     return ratios.length ? ratios[Math.floor(ratios.length / 2)] : 1;
   };
@@ -54,8 +53,7 @@ export function calibration(all: Sample[]): Record<CalibratedStage, number> {
 export function errorBand(all: Sample[], k: Record<CalibratedStage, number>): Record<CalibratedStage, number> {
   const band = (kind: CalibratedStage) => {
     const abs = all
-      .filter((s) => s.kind === kind)
-      .map((s) => Math.abs(s.at + (s.estimated - s.at) * k[kind] - s.actual) / 1000)
+      .flatMap((s) => (s.kind === kind ? [Math.abs(s.at + (s.estimated - s.at) * k[kind] - s.actual) / 1000] : []))
       .sort((a, b) => a - b);
     return abs.length ? abs[Math.floor(abs.length * 0.9)] : 0;
   };

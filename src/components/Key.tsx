@@ -6,7 +6,7 @@ import { meaning } from "../lib/key.ts";
 import "./Key.css";
 
 /** The mark itself, drawn small in the same style it has on the timeline. */
-export function Swatch({ mark }: { mark: KeyMark }): ReactNode {
+function Swatch({ mark }: { mark: KeyMark }): ReactNode {
   if (mark.kind === "stage") {
     const failed = mark.outcome === "failure";
     const cancelled = mark.outcome === "cancelled";

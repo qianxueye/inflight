@@ -95,7 +95,7 @@ export function buildFlow(span: Span, workflow: WorkflowJob[], jobMedians: Recor
     alias.set(def.id, g);
     g.needs = [...new Set([...g.needs, ...def.needs])];
   }
-  const basesOf = new Map(groups.map((g) => [g.id, [...new Set([g.label, ...workflow.filter((d) => alias.get(d.id) === g).flatMap((d) => d.bases)])]]));
+  const basesOf = new Map(groups.map((g) => [g.id, [...new Set([g.label, ...workflow.flatMap((d) => (alias.get(d.id) === g ? d.bases : []))])]]));
   for (const lane of span.lanes ?? []) {
     let best: Group | null = null;
     let score = 0;
@@ -129,7 +129,7 @@ export function buildFlow(span: Span, workflow: WorkflowJob[], jobMedians: Recor
   const layer = new Map<string, number>();
   const depth = (id: string): number => {
     if (layer.has(id)) return layer.get(id)!;
-    const ps = reduced.filter(([, b]) => b === id).map(([a]) => a);
+    const ps = reduced.flatMap(([a, b]) => (b === id ? [a] : []));
     const d = ps.length ? Math.max(...ps.map(depth)) + 1 : 0;
     layer.set(id, d);
     return d;
@@ -165,7 +165,7 @@ export function buildFlow(span: Span, workflow: WorkflowJob[], jobMedians: Recor
   for (let l = 0; l < layers; l++) {
     const inLayer = nodes.filter((n) => n.layer === l);
     const weight = (n: FlowNode) => {
-      const ps = reduced.filter(([, b]) => b === n.id).map(([a]) => byId.get(a)!.order);
+      const ps = reduced.flatMap(([a, b]) => (b === n.id ? [byId.get(a)!.order] : []));
       return ps.length ? ps.reduce((x, y) => x + y, 0) / ps.length : 0;
     };
     inLayer.sort((a, b) => weight(a) - weight(b) || a.label.localeCompare(b.label)).forEach((n, i) => (n.order = i));
@@ -177,7 +177,10 @@ export function buildFlow(span: Span, workflow: WorkflowJob[], jobMedians: Recor
   const criticalEdges = new Set<string>();
   while (cur && cur.start !== null) {
     cur.critical = true;
-    const parents = reduced.filter(([, b]) => b === cur!.id).map(([a]) => byId.get(a)!).filter((p) => p.start !== null);
+    const parents = reduced.flatMap(([a, b]) => {
+      const p = b === cur!.id ? byId.get(a)! : null;
+      return p && p.start !== null ? [p] : [];
+    });
     const prev = parents.sort((a, b) => finishOf(b) - finishOf(a))[0];
     if (!prev) break;
     criticalEdges.add(`${prev.id}>${cur.id}`);
@@ -248,7 +251,7 @@ export interface Estimate {
 export function estimateEnd(flow: Flow, now: number): Estimate {
   const finish = new Map<string, number>();
   const overrunning: string[] = [];
-  const parents = (id: string) => flow.edges.filter((e) => e.to === id).map((e) => e.from);
+  const parents = (id: string) => flow.edges.flatMap((e) => (e.to === id ? [e.from] : []));
   const ordered = flow.nodes.toSorted((a, b) => a.layer - b.layer);
   for (const n of ordered) {
     const usual = n.usual !== null ? n.usual * 1000 : UNKNOWN_JOB_MS;

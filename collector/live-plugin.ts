@@ -205,7 +205,7 @@ export function livePlugin(): Plugin {
             local = JSON.parse((await readBody(req)).toString("utf8")) as LocalData;
             publish();
             // Tell the uploader which branches matter, so it only runs git where an open PR is.
-            const open = snapshot?.prs.filter((p) => p.state === "open").map((p) => p.branch) ?? null;
+            const open = snapshot?.prs.flatMap((p) => (p.state === "open" ? [p.branch] : [])) ?? null;
             return json(res, 200, { branches: open });
           }
           if (url === "/api/github" && req.method === "POST") return await onWebhook(req, res);
