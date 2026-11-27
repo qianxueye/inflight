@@ -12,6 +12,7 @@ import { formatDuration, ms } from "../lib/time.ts";
 import { TOOL_NAME, workingOn } from "../lib/tools.ts";
 import type { LocalBranch, Session } from "../model.ts";
 import { ToolIcon } from "./icons.tsx";
+import { tokens } from "../lib/text.ts";
 import { Hint, Truncate } from "./Text.tsx";
 import { TextTip } from "./Tips.tsx";
 import "./PanelCards.css";
@@ -73,6 +74,25 @@ export function AgentCard({ session, branch, now }: { session: Session; branch: 
   );
 }
 
+/** Chat text with its **bold** and `code` spans rendered, in the board's own type; no other markdown is interpreted. */
+function Prose({ text }: { text: string }) {
+  return (
+    <>
+      {tokens(text, /(\*\*[^*]+\*\*|`[^`]+`)/).map(({ part, at }) =>
+        part.startsWith("**") && part.endsWith("**") ? (
+          <strong key={at}>{part.slice(2, -2)}</strong>
+        ) : part.startsWith("`") && part.endsWith("`") && part.length > 1 ? (
+          <span key={at} className="code">
+            {part.slice(1, -1)}
+          </span>
+        ) : (
+          <span key={at}>{part}</span>
+        ),
+      )}
+    </>
+  );
+}
+
 /** The last few messages each way, newest at the bottom like the chat itself, scrolled there on open. */
 function Conversation({ session, now }: { session: Session; now: number }) {
   const list = useRef<HTMLDivElement>(null);
@@ -89,7 +109,9 @@ function Conversation({ session, now }: { session: Session; now: number }) {
             <span className="msg-who">{m.role === "agent" ? "Agent" : "You"}</span>
             <span className="msg-at num">{formatDuration(now - ms(m.at))} ago</span>
           </div>
-          <div className="msg-text">{m.text}</div>
+          <div className="msg-text">
+            <Prose text={m.text} />
+          </div>
         </div>
       ))}
     </ScrollShadow>

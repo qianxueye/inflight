@@ -11,7 +11,8 @@ export const REPO_ROOT = process.env.INFLIGHT_REPO_ROOT ?? join(homedir(), "Proj
 /** Sessions and worktree state from this Mac. `branches` limits the git work to branches that have an open PR. */
 export async function collectLocal(sinceMs: number, branches: string[] | null): Promise<LocalData> {
   const [sessions, worktrees] = await Promise.all([collectSessions(sinceMs), worktreesByBranch(REPO_ROOT)]);
-  const wanted = [...worktrees.keys()].filter((b) => !branches || branches.includes(b));
+  const open = branches ? new Set(branches) : null;
+  const wanted = [...worktrees.keys()].filter((b) => !open || open.has(b));
   const states = await pool(wanted, 4, (b) => localBranch(worktrees.get(b)!, b));
   return {
     collectedAt: new Date().toISOString(),

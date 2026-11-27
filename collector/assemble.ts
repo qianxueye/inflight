@@ -57,7 +57,7 @@ export function runEnd(run: GhRun, jobs: GhJob[]): string | null {
 
 export function quantile(values: number[], q: number): number {
   if (!values.length) return 0;
-  const s = [...values].sort((a, b) => a - b);
+  const s = values.toSorted((a, b) => a - b);
   return s[Math.min(s.length - 1, Math.floor(q * s.length))];
 }
 
@@ -137,7 +137,12 @@ function buildPr(
 
   let master: GhRun | null = null;
   if (g.mergeCommit && g.state === "MERGED") {
-    master = runs.find((r) => r.event === "push" && r.head_sha === g.mergeCommit!.oid) ?? null;
+    // The merge queue lands several PRs in one push and master builds only the newest commit, so a PR without a run
+    // of its own ships in the first master run that started at or after it merged.
+    const pushes = runs.filter((r) => r.event === "push" && r.head_branch === "master").sort((a, b) => a.created_at.localeCompare(b.created_at));
+    master =
+      pushes.find((r) => r.head_sha === g.mergeCommit!.oid) ??
+      (g.mergedAt ? (pushes.find((r) => r.created_at >= g.mergedAt!) ?? null) : null);
     if (master) {
       const mj = jobs(master);
       const deploy = mj.find((j) => DEPLOY_JOB.test(j.name) && j.started_at && j.conclusion !== "skipped");
@@ -188,7 +193,8 @@ function buildPr(
   const unresolved = g.reviewThreads.nodes.filter((t) => !t.isResolved && !t.isOutdated).length;
   const needsYou: NeedsYou[] = [];
   const open = g.state === "OPEN" && !g.isDraft;
-  const agentLive = sessions.sessions.some((s) => sessionIds.includes(s.id) && s.state === "running" && s.branch === g.headRefName);
+  const onPr = new Set(sessionIds);
+  const agentLive = sessions.sessions.some((s) => onPr.has(s.id) && s.state === "running" && s.branch === g.headRefName);
   if (waitingToQueue) needsYou.push("ready-to-merge");
   if (open && lastCi?.outcome === "failure" && !agentLive) needsYou.push("failed-unattended");
   if (open && unresolved > 0) needsYou.push("review-threads");

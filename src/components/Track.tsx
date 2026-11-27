@@ -120,12 +120,18 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
         <>
           <Hint
             content={<ForecastTip forecast={forecast} snap={snap} now={now} />}
-            className={`projection p-${forecast.segments[0].kind}`}
+            className="projection"
             style={{ left: scale.x(now), width: Math.max(6, scale.x(projEnd) - scale.x(now)) }}
           >
-            {forecast.segments.slice(1).map((f) => (
-              <span key={f.kind} className="proj-split" style={{ left: scale.x(f.start) - scale.x(now) }} />
-            ))}
+            {forecast.segments
+              .filter((f) => f.end > f.start)
+              .map((f) => (
+                <span
+                  key={f.kind}
+                  className={`proj-part${f.overdue ? " overdue" : ""}`}
+                  style={{ left: scale.x(f.start) - scale.x(now), width: Math.max(3, scale.x(f.end) - scale.x(f.start)), color: STAGE_INK[f.kind] }}
+                />
+              ))}
           </Hint>
           <span className={`proj-end${forecast.landsAt ? " live" : ""}`} style={{ left: scale.x(projEnd) }}>
             {forecast.landsAt ? <Globe02Icon size={12} /> : <CheckmarkCircle02Icon size={12} />}

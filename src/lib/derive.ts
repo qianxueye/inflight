@@ -115,7 +115,7 @@ const awaitingMasterRun = (pr: Pr, now: number): boolean =>
   !pr.spans.some((s) => s.kind === "verify" || s.kind === "deploy");
 
 export const lastSpanOf = (pr: Pr, kinds: StageKind[]): Span | undefined =>
-  pr.spans.filter((s) => kinds.includes(s.kind)).at(-1);
+  pr.spans.findLast((s) => kinds.includes(s.kind));
 
 export const failedLanes = (span: Span | undefined): string[] =>
   (span?.lanes ?? []).filter((l) => l.outcome === "failure" && l.name !== GATE_JOB).map((l) => l.name.split(" / ").at(-1)!);
@@ -466,7 +466,7 @@ function comparator(order: OrderBy): (a: Row, b: Row) => number {
   return (a, b) => PIPELINE.get(sectionOf(a))! - PIPELINE.get(sectionOf(b))! || SORT[sectionOf(a)](a, b);
 }
 
-const sorted = (rows: Row[], order: OrderBy) => keepStacksTogether([...rows].sort(comparator(order)));
+const sorted = (rows: Row[], order: OrderBy) => keepStacksTogether(rows.toSorted(comparator(order)));
 
 function stageGroups(rows: Row[], now: number, order: OrderBy): Group[] {
   return SECTIONS.map((s) => {

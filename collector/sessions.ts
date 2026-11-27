@@ -55,7 +55,7 @@ function isGaiaPath(path: string): boolean {
 }
 
 function bursts(times: number[]): Array<[string, string]> {
-  const sorted = [...times].sort((a, b) => a - b);
+  const sorted = times.toSorted((a, b) => a - b);
   const out: Array<[string, string]> = [];
   let start = sorted[0];
   let prev = sorted[0];
@@ -289,6 +289,17 @@ function currentBranch(dir: string): string | null {
   }
 }
 
+/** OpenCode stores the model as JSON like {"id": "..."}; anything else means no model is known. */
+function modelId(raw: unknown): string | null {
+  if (typeof raw !== "string" || !raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && "id" in parsed && typeof parsed.id === "string" ? parsed.id : null;
+  } catch {
+    return null; // a model column that is not JSON names no model
+  }
+}
+
 function readOpenCode(sinceMs: number): Session[] {
   if (!existsSync(OPENCODE_DB)) return [];
   const db = new DatabaseSync(OPENCODE_DB, { readOnly: true });
@@ -304,7 +315,7 @@ function readOpenCode(sinceMs: number): Session[] {
     .map((r) => {
       const start = new Date(Number(r.time_created)).toISOString();
       const end = new Date(Number(r.time_updated)).toISOString();
-      const model = r.model ? (JSON.parse(String(r.model)) as { id?: string }).id ?? null : null;
+      const model = modelId(r.model);
       return {
         id: String(r.id),
         tool: "opencode" as const,

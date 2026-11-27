@@ -9,7 +9,7 @@ export const TOOL_NAME: Record<Tool, string> = {
 
 /** The one session that best answers "who is on this": a live one, else the latest. */
 export function leadSession(sessions: Session[], branch: string): Session | undefined {
-  return [...sessions].sort(
+  return sessions.toSorted(
     (a, b) => Number(workingOn(b, branch)) - Number(workingOn(a, branch)) || b.end.localeCompare(a.end),
   )[0];
 }

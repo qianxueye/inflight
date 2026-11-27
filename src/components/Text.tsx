@@ -1,6 +1,7 @@
 import { Tooltip } from "@heroui/react";
 import { type ComponentProps, type PointerEvent, type ReactNode, useState } from "react";
 import { usePrUrl } from "../lib/context.ts";
+import { tokens } from "../lib/text.ts";
 import { TextTip } from "./Tips.tsx";
 
 type TriggerProps = Omit<ComponentProps<typeof Tooltip.Trigger>, "children">;
@@ -36,9 +37,9 @@ export function Truncate({ text, className = "" }: { text: string; className?: s
 export function Linked({ text }: { text: string }) {
   return (
     <>
-      {text.split(/(#\d+)/).map((part, i) => {
+      {tokens(text, /(#\d+)/).map(({ part, at }) => {
         const m = /^#(\d+)$/.exec(part);
-        return m ? <PrLink key={i} n={Number(m[1])} /> : part;
+        return m ? <PrLink key={at} n={Number(m[1])} /> : <span key={at}>{part}</span>;
       })}
     </>
   );

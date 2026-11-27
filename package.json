@@ -8,7 +8,9 @@
     "build": "tsc -b && vp build",
     "lint": "vp lint",
     "preview": "vp preview",
-    "collect": "node collector/snapshot.ts"
+    "collect": "node collector/snapshot.ts",
+    "push": "node collector/push.ts",
+    "tunnel": "node collector/tunnel.ts"
   },
   "dependencies": {
     "@heroui/react": "3.2.8",

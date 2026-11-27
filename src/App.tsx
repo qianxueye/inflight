@@ -1,16 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DetailPanel } from "./components/DetailPanel.tsx";
 import { RunSheet } from "./components/RunSheet.tsx";
 import { Timeline } from "./components/Timeline.tsx";
 import { TopBar } from "./components/TopBar.tsx";
 import { buildRows, deploys, type GroupBy, groupRows, type OrderBy, summarize } from "./lib/derive.ts";
 import { SnapshotContext } from "./lib/context.ts";
+import { refreshNow, useLive } from "./lib/live.ts";
 import { HOUR, makeScale, MINUTE, ms } from "./lib/time.ts";
 import type { Snapshot } from "./model.ts";
 
-const SNAPSHOT_URL = "/snapshot.json";
-const REFRESH_URL = "/api/refresh";
-const STREAM_URL = "/api/stream";
 const FUTURE = 3 * HOUR;
 /** On load the board shows this much history, so a second display needs no scrolling. */
 const FIT_PAST = 7 * HOUR;
@@ -76,17 +74,18 @@ function Board({ snap, onRefresh }: { snap: Snapshot; onRefresh: () => Promise<v
     [pxPerMin, scale],
   );
 
+  const onWheel = useEffectEvent((e: WheelEvent) => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    zoomAt(Math.exp(-e.deltaY * PINCH_SENSITIVITY), e.clientX);
+  });
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
-      e.preventDefault();
-      zoomAt(Math.exp(-e.deltaY * PINCH_SENSITIVITY), e.clientX);
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, [zoomAt]);
+    const listener = (e: WheelEvent) => onWheel(e);
+    el.addEventListener("wheel", listener, { passive: false });
+    return () => el.removeEventListener("wheel", listener);
+  }, []);
 
   const toNow = useCallback(() => {
     const el = scrollRef.current;
@@ -100,8 +99,7 @@ function Board({ snap, onRefresh }: { snap: Snapshot; onRefresh: () => Promise<v
   const toggle = useCallback((pr: number) => setSelected((cur) => (cur === pr ? null : pr)), []);
   const openRun = useCallback((pr: number, spanStart: string) => setRun({ pr, spanStart }), []);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+  const onKey = useEffectEvent((e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || !ordered.length) return;
       const i = ordered.findIndex((r) => r.pr.number === selected);
       if (e.key === "j" || e.key === "ArrowDown") jump(ordered[Math.min(ordered.length - 1, i + 1)].pr.number);
@@ -115,10 +113,12 @@ function Board({ snap, onRefresh }: { snap: Snapshot; onRefresh: () => Promise<v
       else if (e.key === "g") setGroup((g) => (g === "stage" ? "conversation" : "stage"));
       else return;
       e.preventDefault();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [ordered, selected, run, jump, toNow, zoomAt]);
+  });
+  useEffect(() => {
+    const listener = (e: KeyboardEvent) => onKey(e);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
 
   const selectedRow = rows.find((r) => r.pr.number === selected);
   const runPr = run ? rows.find((r) => r.pr.number === run.pr)?.pr : undefined;
@@ -154,36 +154,9 @@ function Board({ snap, onRefresh }: { snap: Snapshot; onRefresh: () => Promise<v
   );
 }
 
-async function loadSnapshot(): Promise<Snapshot> {
-  const r = await fetch(SNAPSHOT_URL, { cache: "no-store" });
-  if (!r.ok) throw new Error(`snapshot request failed: ${r.status}`);
-  return (await r.json()) as Snapshot;
-}
-
 export default function App() {
-  const [snap, setSnap] = useState<Snapshot | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    loadSnapshot()
-      .then(setSnap)
-      .catch((e: unknown) => setError(String(e)));
-  }, []);
-  const refresh = useCallback(async () => {
-    const r = await fetch(REFRESH_URL, { method: "POST" });
-    if (!r.ok) throw new Error(`refresh failed: ${r.status}`);
-    setSnap(await loadSnapshot());
-  }, []);
-  // The server announces every new snapshot; the board reloads it the moment it exists.
-  useEffect(() => {
-    const stream = new EventSource(STREAM_URL);
-    stream.onmessage = () => {
-      loadSnapshot()
-        .then(setSnap)
-        .catch((e: unknown) => setError(String(e)));
-    };
-    return () => stream.close();
-  }, []);
-  if (error) return <div className="boot tone-danger">{error}</div>;
+  const { snap, error } = useLive();
+  if (error && !snap) return <div className="boot tone-danger">{error}</div>;
   if (!snap) return <div className="boot">Loading</div>;
-  return <Board snap={snap} onRefresh={refresh} />;
+  return <Board snap={snap} onRefresh={refreshNow} />;
 }

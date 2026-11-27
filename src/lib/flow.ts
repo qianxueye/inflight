@@ -93,7 +93,7 @@ export function buildFlow(span: Span, workflow: WorkflowJob[], jobMedians: Recor
       groups.push(g);
     }
     alias.set(def.id, g);
-    for (const n of def.needs) if (!g.needs.includes(n)) g.needs.push(n);
+    g.needs = [...new Set([...g.needs, ...def.needs])];
   }
   const basesOf = new Map(groups.map((g) => [g.id, [...new Set([g.label, ...workflow.filter((d) => alias.get(d.id) === g).flatMap((d) => d.bases)])]]));
   for (const lane of span.lanes ?? []) {
@@ -173,7 +173,7 @@ export function buildFlow(span: Span, workflow: WorkflowJob[], jobMedians: Recor
 
   // The critical path: from the node that finished last (or is still running), walk back through the parent that ended last.
   const finishOf = (n: FlowNode) => (n.end ?? (n.start !== null ? now : -1));
-  let cur = [...nodes].sort((a, b) => finishOf(b) - finishOf(a))[0];
+  let cur = nodes.toSorted((a, b) => finishOf(b) - finishOf(a))[0];
   const criticalEdges = new Set<string>();
   while (cur && cur.start !== null) {
     cur.critical = true;
@@ -213,7 +213,10 @@ export interface Progress {
 }
 
 export function progressOf(flow: Flow): Progress {
-  const by = (s: NodeStatus[]) => flow.nodes.filter((n) => s.includes(n.status));
+  const by = (s: NodeStatus[]) => {
+    const wanted = new Set(s);
+    return flow.nodes.filter((n) => wanted.has(n.status));
+  };
   const running = by(["running", "queued"]);
   const left = by(["pending"]);
   const failed = by(["failure"]);
@@ -246,7 +249,7 @@ export function estimateEnd(flow: Flow, now: number): Estimate {
   const finish = new Map<string, number>();
   const overrunning: string[] = [];
   const parents = (id: string) => flow.edges.filter((e) => e.to === id).map((e) => e.from);
-  const ordered = [...flow.nodes].sort((a, b) => a.layer - b.layer);
+  const ordered = flow.nodes.toSorted((a, b) => a.layer - b.layer);
   for (const n of ordered) {
     const usual = n.usual !== null ? n.usual * 1000 : UNKNOWN_JOB_MS;
     if (n.end !== null) finish.set(n.id, n.end);

@@ -183,3 +183,13 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.msg-text strong {
+  font-weight: 650;
+}
+.msg-text .code {
+  padding: 0 4px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-2);
+}

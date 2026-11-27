@@ -61,7 +61,6 @@ export async function collectGithub(sinceMs: number, cache: GithubCache): Promis
     fresh(cache.stats) ?? stageStats(jobsOf).then((value) => ((cache.stats = { at: Date.now(), value }), value)),
     fresh(cache.workflow) ?? fetchWorkflow(REPO, WORKFLOW_PATH).then((value) => ((cache.workflow = { at: Date.now(), value }), value)),
   ]);
-  const gql = await fetchPrs(REPO, numbers);
-  const jobsList = await pool(runs, 8, jobsOf);
+  const [gql, jobsList] = await Promise.all([fetchPrs(REPO, numbers), pool(runs, 8, jobsOf)]);
   return { sinceMs, gql, runs, jobsByRun: Object.fromEntries(runs.map((r, i) => [r.id, jobsList[i]])), stats, workflow };
 }

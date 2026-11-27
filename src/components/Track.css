@@ -82,25 +82,27 @@
   font-size: 12px;
 }
 
-/* The projection: one dashed rail from now to when the PR should be live, split where each stage hands over. */
+/* The projection: from now to when the PR should be live, each stage dashed in its own colour (queue purple, shipping blue). */
 .projection {
   position: absolute;
   top: var(--rail-top);
   height: var(--rail-h);
-  border-radius: 6px;
-  border: 1.5px dashed color-mix(in srgb, var(--ship) 55%, transparent);
-  background: color-mix(in srgb, var(--ship) 6%, transparent);
 }
-.projection.p-checks {
-  border-color: color-mix(in srgb, var(--text-2) 50%, transparent);
-  background: rgba(255, 255, 255, 0.03);
-}
-.proj-split {
+.proj-part {
   position: absolute;
-  top: 2px;
-  bottom: 2px;
-  width: 1px;
-  background: color-mix(in srgb, var(--ship) 40%, transparent);
+  top: 0;
+  bottom: 0;
+  border: 1.5px dashed color-mix(in srgb, currentColor 65%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.proj-part + .proj-part {
+  border-left-width: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.proj-part.overdue {
+  color: var(--danger) !important;
 }
 .proj-end {
   position: absolute;

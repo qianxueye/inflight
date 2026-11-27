@@ -106,7 +106,15 @@ const BoardRow = memo(function BoardRow({ row, history, selected, showState, sta
     <div
       data-pr={row.pr.number}
       className={`row${selected ? " selected" : ""}`}
+      role="button"
+      tabIndex={0}
+      aria-pressed={selected}
       onClick={() => onSelect(row.pr.number)}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        onSelect(row.pr.number);
+      }}
     >
       <div className="gutter">
         <RowLabel row={row} history={history} showState={showState} stackAbove={stackAbove} stackBelow={stackBelow} />
