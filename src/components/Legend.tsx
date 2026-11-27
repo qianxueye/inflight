@@ -4,7 +4,7 @@ import "./Legend.css";
 
 const ITEMS: Array<[StageKind, string]> = [
   ["checks", "Checks"],
-  ["ready", "Waiting on you"],
+  ["ready", "Green, not queued"],
   ["queue", "Queue"],
   ["verify", "Master"],
   ["deploy", "Deploy"],

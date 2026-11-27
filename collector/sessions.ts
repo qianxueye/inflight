@@ -127,18 +127,31 @@ interface TranscriptRead {
   events: LocalEvent[];
 }
 
-async function readTranscript(path: string, sessionId: string, sinceMs: number): Promise<TranscriptRead | null> {
+/** Branches a command creates or pushes: agents open side worktrees and push branches they never check out here. */
+const BRANCH_IN_COMMAND = [
+  /git\s+(?:worktree\s+add|checkout|switch)\b[^\n;&|]*?\s-[bBcC]\s+([^\s;&|'"]+)/g,
+  /gh\s+pr\s+create\b[^\n;&|]*?--head[= ]([^\s;&|'"]+)/g,
+  /git\s+push\s+(?:-u\s+|--set-upstream\s+|-f\s+|--force-with-lease\s+)*origin\s+(?:HEAD:)?([^\s;&|'"]+)/g,
+];
+
+function branchesIn(command: string): string[] {
+  return BRANCH_IN_COMMAND.flatMap((re) => [...command.matchAll(re)].map((m) => m[1].replace(/^refs\/heads\//, "")));
+}
+
+const emptyRead = (): TranscriptRead => ({
+  cwd: "",
+  title: null,
+  firstPrompt: null,
+  times: [],
+  timesByBranch: new Map(),
+  branches: new Set(),
+  lastBranch: null,
+  events: [],
+});
+
+/** Reads one transcript into `out`; a subagent's file adds its branches and work to the session that spawned it. */
+async function readTranscript(path: string, sessionId: string, sinceMs: number, out: TranscriptRead, subagent: boolean): Promise<void> {
   const pending = new Map<string, { at: string; branch: string | null; kind: LocalEvent["kind"]; label: string }>();
-  const out: TranscriptRead = {
-    cwd: "",
-    title: null,
-    firstPrompt: null,
-    times: [],
-    timesByBranch: new Map(),
-    branches: new Set(),
-    lastBranch: null,
-    events: [],
-  };
   const lines = createInterface({ input: createReadStream(path), crlfDelay: Infinity });
   for await (const line of lines) {
     if (!line) continue;
@@ -151,8 +164,8 @@ async function readTranscript(path: string, sessionId: string, sinceMs: number):
     if (d.type === "ai-title" && typeof d.aiTitle === "string") out.title ??= d.aiTitle;
     if (d.type === "custom-title" && typeof d.customTitle === "string") out.title = d.customTitle;
     if (d.type !== "user" && d.type !== "assistant") continue;
-    if (d.isSidechain) continue;
-    if (typeof d.cwd === "string") out.cwd = d.cwd;
+    if (d.isSidechain && !subagent) continue;
+    if (typeof d.cwd === "string" && !subagent) out.cwd = d.cwd;
     const ts = typeof d.timestamp === "string" ? Date.parse(d.timestamp) : NaN;
     const branch = typeof d.gitBranch === "string" && d.gitBranch !== "HEAD" ? d.gitBranch : null;
     if (Number.isNaN(ts) || ts < sinceMs) continue;
@@ -162,14 +175,15 @@ async function readTranscript(path: string, sessionId: string, sinceMs: number):
       branchTimes.push(ts);
       out.timesByBranch.set(branch, branchTimes);
       out.branches.add(branch);
-      out.lastBranch = branch;
+      if (!subagent) out.lastBranch = branch;
     }
     const content = (d.message as { content?: unknown } | undefined)?.content;
-    if (typeof content === "string" && d.type === "user") out.firstPrompt ??= content.slice(0, 120);
+    if (typeof content === "string" && d.type === "user" && !subagent) out.firstPrompt ??= content.slice(0, 120);
     if (!Array.isArray(content)) continue;
     for (const block of content as Array<Record<string, unknown>>) {
       if (block.type === "tool_use" && block.name === "Bash") {
         const command = String((block.input as { command?: string })?.command ?? "");
+        for (const b of branchesIn(command)) out.branches.add(b);
         const c = classify(command);
         if (c) pending.set(block.id as string, { at: d.timestamp as string, branch, ...c });
       }
@@ -189,6 +203,17 @@ async function readTranscript(path: string, sessionId: string, sinceMs: number):
       }
     }
   }
+}
+
+async function readSession(file: string, sessionId: string, sinceMs: number): Promise<TranscriptRead | null> {
+  const out = emptyRead();
+  await readTranscript(file, sessionId, sinceMs, out, false);
+  const subagents = join(file.replace(/\.jsonl$/, ""), "subagents");
+  if (existsSync(subagents))
+    for (const f of readdirSync(subagents).filter((x) => x.endsWith(".jsonl"))) {
+      const path = join(subagents, f);
+      if (statSync(path).mtimeMs >= sinceMs) await readTranscript(path, sessionId, sinceMs, out, true);
+    }
   return out.times.length ? out : null;
 }
 
@@ -258,7 +283,7 @@ export async function collectSessions(sinceMs: number): Promise<SessionData> {
   for (const file of files) {
     if (statSync(file).mtimeMs < sinceMs) continue;
     const claudeId = basename(file, ".jsonl");
-    const t = await readTranscript(file, claudeId, sinceMs);
+    const t = await readSession(file, claudeId, sinceMs);
     if (!t || !isGaiaPath(t.cwd)) continue;
     const c = conductor.get(claudeId);
     const tool: Tool = c ? "conductor" : t.cwd.includes("/.bb-plugins/") ? "bb" : "claude-code";

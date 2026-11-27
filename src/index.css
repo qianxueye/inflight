@@ -1,3 +1,10 @@
+@import "tailwindcss";
+@import "@heroui/styles";
+
+@theme {
+  --font-sans: "Allo", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}
+
 @font-face {
   font-family: "Allo";
   src: url("/fonts/AlloVariable.woff2") format("woff2-variations");
@@ -30,7 +37,7 @@
 
   --stage-local: #2a2a31;
   --stage-checks: #30323a;
-  --stage-ready: rgba(240, 178, 74, 0.13);
+  --stage-ready: rgba(95, 200, 143, 0.14);
   --stage-queue: rgba(154, 161, 255, 0.22);
   --stage-verify: rgba(154, 161, 255, 0.12);
   --stage-deploy: rgba(82, 207, 145, 0.24);
@@ -41,7 +48,7 @@
   --gutter: 520px;
   --row: 58px;
   --row-history: 36px;
-  --header: 72px;
+  --header: 58px;
   --axis: 52px;
 
   --font: "Allo", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
@@ -120,6 +127,9 @@ a {
 .tone-live {
   color: var(--live);
 }
+.tone-ready {
+  color: var(--pr-open);
+}
 .tone-queue {
   color: var(--queue);
 }
@@ -169,43 +179,4 @@ a {
   text-decoration: underline;
   text-decoration-color: var(--text-4);
   text-underline-offset: 3px;
-}
-
-/* Shared controls: every button on the board is one of these two. */
-.ctl {
-  height: 36px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 12px;
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--hairline);
-  color: var(--text-2);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.ctl:hover {
-  background: var(--surface-2);
-  color: var(--text);
-}
-.ctl.icon {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  padding: 0;
-}
-.icon-btn {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--text-3);
-  cursor: pointer;
-}
-.icon-btn:hover {
-  background: var(--surface-3);
-  color: var(--text);
 }

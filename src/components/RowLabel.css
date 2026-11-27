@@ -67,10 +67,44 @@
   font-weight: 620;
   white-space: nowrap;
 }
-.fact-sub {
+.detail-line {
   color: var(--text-3);
   font-size: 12.5px;
   white-space: nowrap;
+}
+.detail-line.danger {
+  color: #e48a8d;
+}
+.run-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.rp-bar {
+  display: flex;
+  gap: 2px;
+  width: 84px;
+  height: 6px;
+}
+.rp-bar > span {
+  border-radius: 3px;
+}
+.rp-done {
+  background: #4e8a6c;
+}
+.rp-failed {
+  background: var(--danger);
+}
+.rp-running {
+  background: var(--queue);
+}
+.rp-left {
+  background: var(--surface-3);
+}
+.rp-count {
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-weight: 560;
 }
 .chip {
   flex: none;
@@ -89,9 +123,6 @@
 .chip.danger {
   background: rgba(239, 91, 96, 0.14);
   color: var(--danger);
-}
-.chip.danger-soft {
-  color: #d58a8d;
 }
 .chip.stack {
   background: color-mix(in srgb, var(--stack) 14%, transparent);

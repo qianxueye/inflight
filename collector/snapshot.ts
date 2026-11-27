@@ -5,6 +5,7 @@ import type { Lane, Marker, NeedsYou, Outcome, Pr, Snapshot, Span, StageMedians 
 import { fetchPrs, type GhJob, type GhRun, type GqlPr, listCiRuns, listJobs, listPrNumbers, pool } from "./github.ts";
 import { collectSessions, type SessionData } from "./sessions.ts";
 import { fetchWorkflow } from "./workflow.ts";
+import { calibration, errorBand, samples } from "../src/lib/backtest.ts";
 
 const REPO = "theexperiencecompany/gaia";
 const HOURS = Number(process.argv[2] ?? 30);
@@ -31,6 +32,7 @@ function lanes(jobs: GhJob[]): Lane[] {
       start: j.started_at as string,
       end: j.completed_at,
       outcome: outcome(j.status, j.conclusion),
+      url: j.html_url,
     }))
     .sort((a, b) => a.start.localeCompare(b.start));
 }
@@ -82,6 +84,7 @@ function runSpan(kind: Span["kind"], run: GhRun, jobs: GhJob[], label: string): 
     label: run.run_attempt > 1 ? `${label} (attempt ${run.run_attempt})` : label,
     url: run.html_url,
     lanes: lanes(jobs),
+    skipped: jobs.filter((j) => j.conclusion === "skipped").map((j) => j.name),
   };
 }
 
@@ -135,7 +138,7 @@ function buildPr(
   for (const at of enqueues) {
     const green = greenChecks.filter((s) => s.end! <= at).at(-1);
     if (green && green.end! > previousEnqueue)
-      spans.push({ kind: "ready", start: green.end!, end: at, outcome: "success", label: "Green, waiting to queue" });
+      spans.push({ kind: "ready", start: green.end!, end: at, outcome: "success", label: "Green, not queued" });
     previousEnqueue = at;
   }
   const inQueue = g.mergeQueueEntry !== null;
@@ -144,7 +147,7 @@ function buildPr(
   const waitingToQueue =
     g.state === "OPEN" && !g.isDraft && !inQueue && lastGreen !== undefined && lastCi === lastGreen && lastGreen.end! > previousEnqueue;
   if (waitingToQueue)
-    spans.push({ kind: "ready", start: lastGreen.end!, end: null, outcome: "running", label: "Green, waiting to queue" });
+    spans.push({ kind: "ready", start: lastGreen.end!, end: null, outcome: "running", label: "Green, not queued" });
 
   let master: GhRun | null = null;
   if (g.mergeCommit && g.state === "MERGED") {
@@ -195,7 +198,8 @@ function buildPr(
       });
   }
 
-  const unresolved = g.reviewThreads.nodes.filter((t) => !t.isResolved).length;
+  // An outdated thread points at code that is gone; only live, unresolved ones ask anything of anyone.
+  const unresolved = g.reviewThreads.nodes.filter((t) => !t.isResolved && !t.isOutdated).length;
   const needsYou: NeedsYou[] = [];
   const open = g.state === "OPEN" && !g.isDraft;
   const agentLive = sessions.sessions.some((s) => sessionIds.includes(s.id) && s.state === "running" && s.branch === g.headRefName);
@@ -262,15 +266,22 @@ function linkStacks(prs: Pr[]): void {
   }
 }
 
-function jobMedians(jobs: GhJob[]): Record<string, number> {
-  const byName = new Map<string, number[]>();
-  for (const j of jobs) {
-    if (j.conclusion !== "success" || !j.started_at || !j.completed_at) continue;
-    const list = byName.get(j.name) ?? [];
-    list.push((Date.parse(j.completed_at) - Date.parse(j.started_at)) / 1000);
-    byName.set(j.name, list);
-  }
-  return Object.fromEntries([...byName].map(([name, secs]) => [name, quantile(secs, 0.5)]));
+/** Backtested on finished runs, the 70th percentile of each job's time gives the least biased run ETA. */
+const JOB_TYPICAL_QUANTILE = 0.7;
+
+/** Typical seconds per job, keyed by stage and job name: the same job does more work in the merge queue than on a PR. */
+function jobTypicals(prs: Pr[]): Record<string, number> {
+  const byKey = new Map<string, number[]>();
+  for (const p of prs)
+    for (const s of p.spans)
+      for (const l of s.lanes ?? []) {
+        if (l.outcome !== "success" || !l.end) continue;
+        const key = `${s.kind}:${l.name}`;
+        const list = byKey.get(key) ?? [];
+        list.push((Date.parse(l.end) - Date.parse(l.start)) / 1000);
+        byKey.set(key, list);
+      }
+  return Object.fromEntries([...byKey].map(([key, secs]) => [key, quantile(secs, JOB_TYPICAL_QUANTILE)]));
 }
 
 /** A queue run is only "behind" a PR whose group was still unmerged when the run started. */
@@ -311,6 +322,9 @@ async function main(): Promise<void> {
   linkStacks(prs);
   dropMergedQueueParents(prs);
   const linked = new Set(prs.flatMap((p) => p.sessionIds));
+  const jobMedians = jobTypicals(prs);
+  const replay = samples({ prs, workflow, jobMedians });
+  const etaFactor = calibration(replay);
   const snapshot: Snapshot = {
     generatedAt: new Date().toISOString(),
     windowStart: since,
@@ -320,7 +334,9 @@ async function main(): Promise<void> {
     medians: stats.medians,
     p90: stats.p90,
     workflow,
-    jobMedians: jobMedians(jobsList.flat()),
+    jobMedians,
+    etaFactor,
+    etaBand: errorBand(replay, etaFactor),
   };
   mkdirSync(dirname(OUT), { recursive: true });
   writeFileSync(OUT, JSON.stringify(snapshot, null, 2));

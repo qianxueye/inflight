@@ -2,128 +2,82 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 6px;
   height: var(--header);
   padding: 0 12px;
 }
 
-.block {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 52px;
-  padding: 0 18px 0 16px;
-  border-radius: 14px;
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--hairline);
-  white-space: nowrap;
-}
-.block-n {
-  font-size: 24px;
-  font-weight: 680;
-  letter-spacing: -0.02em;
-  font-variation-settings: "ROND" 100, "opsz" 32;
-}
-.block-text {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-.block-label {
-  font-size: 13.5px;
-  font-weight: 620;
-  color: var(--text);
-}
-.block-sub {
-  font-size: 12.5px;
-  color: var(--text-3);
-}
-
-.needs {
-  color: var(--attention);
-}
-.needs.calm {
-  color: var(--text-4);
-}
-.needs .block-n {
-  color: var(--attention);
-}
-.needs.calm .block-n {
-  color: var(--text-3);
-}
-
-.tb-next {
-  flex: 1;
-  min-width: 0;
-  color: var(--live);
-}
-.next-list {
-  display: flex;
-  gap: 4px;
-  overflow: hidden;
-}
-.next-item {
-  display: inline-flex;
-  gap: 6px;
-  padding: 1px 8px;
-  margin-left: -8px;
-  margin-right: 8px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.next-item:hover {
-  background: var(--surface-2);
-  color: var(--text);
-}
-.next-at {
-  color: var(--text-3);
-  font-weight: 500;
-}
-
-.landed .block-n {
-  color: var(--live);
-}
-
-.controls {
+/* Flat: each block is a tint of the board's surface, no outline. */
+.tb-block {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-left: 4px;
-}
-.segmented {
-  display: flex;
-  padding: 3px;
+  height: 38px;
+  padding: 0 14px;
   border-radius: 12px;
   background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--hairline);
+  white-space: nowrap;
 }
-.segmented button {
-  height: 30px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
+.tb-n {
+  font-size: 17px;
+  font-weight: 680;
+}
+.tb-label {
+  font-weight: 620;
+}
+.tb-sub {
   color: var(--text-3);
   font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
 }
-.segmented button.on {
-  background: var(--surface-3);
+.tb-needs {
+  color: var(--attention);
+}
+.tb-needs .tb-label {
   color: var(--text);
 }
-.zoom {
-  display: flex;
-  gap: 4px;
+.tb-needs.calm {
+  color: var(--text-4);
 }
-.stamp {
+.tb-next {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--live);
+}
+.tb-next .tb-label {
+  color: var(--text);
+  margin-right: 4px;
+}
+.tb-next-item {
+  gap: 6px;
+  color: var(--text-2);
+}
+.tb-at {
+  color: var(--text-3);
+  font-weight: 500;
+}
+.tb-landed .tb-n {
+  color: var(--live);
+}
+.tb-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+}
+.tb-stamp {
   padding: 0 6px;
   color: var(--text-3);
   font-size: 13px;
+}
+
+.display-pop {
+  min-width: 280px;
+}
+.display-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 0;
 }

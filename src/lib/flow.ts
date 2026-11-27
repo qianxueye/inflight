@@ -107,8 +107,14 @@ export function buildFlow(span: Span, workflow: WorkflowJob[], jobMedians: Recor
     else groups.push({ id: `job:${lane.name}`, label: lane.name, needs: [], gated: false, jobs: [lane] });
   }
 
-  // A finished run shows what ran; a live one also shows what is still to come, unless it never runs on this event.
-  const visible = groups.filter((g) => g.jobs.length || (running && !g.gated));
+  // A finished run shows what ran; a live one also shows what is still to come, unless it never runs on this event
+  // or the run already skipped it.
+  const skipped = span.skipped ?? [];
+  const wasSkipped = (g: Group) => skipped.some((name) => matchScore(name, basesOf.get(g.id) ?? [g.label]) > 0);
+  // A job that never ran at this stage in the window (deploys in the merge queue) is not coming either.
+  const ranHere = (g: Group) =>
+    Object.keys(jobMedians).some((key) => key.startsWith(`${span.kind}:`) && matchScore(key.slice(span.kind.length + 1), basesOf.get(g.id) ?? [g.label]) > 0);
+  const visible = groups.filter((g) => g.jobs.length || (running && !g.gated && !wasSkipped(g) && ranHere(g)));
   const ids = new Set(visible.map((g) => g.id));
   const parentsOf = (g: Group, seen = new Set<string>()): string[] =>
     g.needs.flatMap((n) => {
@@ -133,7 +139,11 @@ export function buildFlow(span: Span, workflow: WorkflowJob[], jobMedians: Recor
   const nodes: FlowNode[] = visible.map((g) => {
     const starts = g.jobs.map((j) => ms(j.start));
     const ends = g.jobs.map((j) => (j.end ? ms(j.end) : null));
-    const usuals = g.jobs.map((j) => jobMedians[j.name]).filter((u): u is number => u !== undefined);
+    const usuals = g.jobs.map((j) => jobMedians[`${span.kind}:${j.name}`]).filter((u): u is number => u !== undefined);
+    // A job that has not started has no name of its own yet: take the slowest leg this group usually runs.
+    if (!usuals.length)
+      for (const [key, secs] of Object.entries(jobMedians))
+        if (key.startsWith(`${span.kind}:`) && matchScore(key.slice(span.kind.length + 1), basesOf.get(g.id) ?? [g.label]) > 0) usuals.push(secs);
     return {
       id: g.id,
       label: g.label,
@@ -187,4 +197,65 @@ export function buildFlow(span: Span, workflow: WorkflowJob[], jobMedians: Recor
     ran: nodes.filter((n) => n.jobs.length).length,
     total: nodes.length,
   };
+}
+
+/** Where a run stands, counted in the groups ci.yml declares rather than raw jobs. */
+export interface Progress {
+  done: number;
+  running: number;
+  left: number;
+  failed: number;
+  total: number;
+  runningNames: string[];
+  leftNames: string[];
+  failedNames: string[];
+}
+
+export function progressOf(flow: Flow): Progress {
+  const by = (s: NodeStatus[]) => flow.nodes.filter((n) => s.includes(n.status));
+  const running = by(["running", "queued"]);
+  const left = by(["pending"]);
+  const failed = by(["failure"]);
+  return {
+    done: by(["success", "cancelled"]).length,
+    running: running.length,
+    left: left.length,
+    failed: failed.length,
+    total: flow.nodes.length,
+    runningNames: running.map((n) => n.label),
+    leftNames: left.map((n) => n.label),
+    failedNames: failed.map((n) => n.label),
+  };
+}
+
+/** Typical length of a job nobody has timed yet: short, so an unknown job never inflates an estimate. */
+const UNKNOWN_JOB_MS = 60_000;
+/** A job already past its usual length is assumed to need at least this much more. */
+const OVERRUN_MARGIN_MS = 60_000;
+
+export interface Estimate {
+  end: number;
+  /** Jobs running longer than they usually take; the estimate behind them is a floor, not a promise. */
+  overrunning: string[];
+}
+
+/** Expected end of a run: finished jobs are fixed, running ones take their usual time, the rest start when every parent ends. */
+export function estimateEnd(flow: Flow, now: number): Estimate {
+  const finish = new Map<string, number>();
+  const overrunning: string[] = [];
+  const parents = (id: string) => flow.edges.filter((e) => e.to === id).map((e) => e.from);
+  const ordered = [...flow.nodes].sort((a, b) => a.layer - b.layer);
+  for (const n of ordered) {
+    const usual = n.usual !== null ? n.usual * 1000 : UNKNOWN_JOB_MS;
+    if (n.end !== null) finish.set(n.id, n.end);
+    else if (n.start !== null) {
+      const expected = n.start + usual;
+      if (expected < now) overrunning.push(n.label);
+      finish.set(n.id, Math.max(expected, now + (expected < now ? OVERRUN_MARGIN_MS : 0)));
+    } else {
+      const ready = Math.max(now, ...parents(n.id).map((p) => finish.get(p) ?? now));
+      finish.set(n.id, ready + usual);
+    }
+  }
+  return { end: Math.max(now, ...finish.values()), overrunning };
 }

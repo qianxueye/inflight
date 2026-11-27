@@ -3,7 +3,7 @@ import type { Outcome, StageKind, StageMedians } from "../model.ts";
 export const STAGE_LABEL: Record<StageKind, string> = {
   local: "Local",
   checks: "Checks",
-  ready: "Waiting on you",
+  ready: "Green",
   queue: "Queue",
   verify: "Master",
   deploy: "Deploy",
@@ -21,7 +21,7 @@ export const STAGE_FILL: Record<StageKind, string> = {
 export const STAGE_INK: Record<StageKind, string> = {
   local: "var(--text-3)",
   checks: "var(--text-2)",
-  ready: "var(--attention)",
+  ready: "var(--pr-open)",
   queue: "var(--queue)",
   verify: "#a4aaf5",
   deploy: "var(--live)",

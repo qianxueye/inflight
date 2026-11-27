@@ -1,85 +1,106 @@
-import { AlertCircleIcon, MinusSignIcon, PlusSignIcon, Rocket01Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
-import type { Summary } from "../lib/derive.ts";
+import { Button, Dropdown, Label, Popover } from "@heroui/react";
+import { AlertCircleIcon, MinusSignIcon, PlusSignIcon, Rocket01Icon, SlidersHorizontalIcon } from "@theexperiencecompany/gaia-icons/solid-rounded";
+import type { Key } from "react";
+import { GROUP_LABEL, type GroupBy, ORDER_LABEL, type OrderBy, type Summary } from "../lib/derive.ts";
 import { formatClock } from "../lib/time.ts";
 import "./TopBar.css";
-
-export type GroupMode = "status" | "agent";
 
 const NEXT_SHOWN = 4;
 
 interface Props {
   summary: Summary;
   now: number;
-  mode: GroupMode;
-  onMode: (m: GroupMode) => void;
+  group: GroupBy;
+  order: OrderBy;
+  onGroup: (g: GroupBy) => void;
+  onOrder: (o: OrderBy) => void;
   onZoom: (factor: number) => void;
   onNow: () => void;
   onJump: (pr: number) => void;
 }
 
-export function TopBar({ summary, now, mode, onMode, onZoom, onNow, onJump }: Props) {
+function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: Record<T, string>; onChange: (v: T) => void }) {
+  return (
+    <div className="display-row">
+      <Label>{label}</Label>
+      <Dropdown>
+        <Button size="sm" variant="tertiary">
+          {options[value]}
+        </Button>
+        <Dropdown.Popover placement="bottom end">
+          <Dropdown.Menu
+            aria-label={label}
+            selectionMode="single"
+            selectedKeys={new Set([value])}
+            onAction={(key: Key) => onChange(String(key) as T)}
+          >
+            {(Object.keys(options) as T[]).map((k) => (
+              <Dropdown.Item key={k} id={k} textValue={options[k]}>
+                {options[k]}
+                <Dropdown.ItemIndicator />
+              </Dropdown.Item>
+            ))}
+          </Dropdown.Menu>
+        </Dropdown.Popover>
+      </Dropdown>
+    </div>
+  );
+}
+
+export function TopBar({ summary, now, group, order, onGroup, onOrder, onZoom, onNow, onJump }: Props) {
   const { ready, failing, review } = summary.needYou;
   const needs = ready + failing + review;
-  const parts = [
-    ready && `${ready} to queue`,
-    failing && `${failing} failing with no agent`,
-    review && `${review} in review`,
-  ].filter(Boolean);
+  const parts = [ready && `${ready} to queue`, failing && `${failing} failing, no agent`, review && `${review} in review`].filter(Boolean);
   return (
     <header className="topbar">
-      <div className={`block needs${needs ? "" : " calm"}`}>
-        <AlertCircleIcon size={18} />
-        <span className="block-n num">{needs}</span>
-        <span className="block-text">
-          <span className="block-label">{needs === 1 ? "needs you" : "need you"}</span>
-          <span className="block-sub">{parts.length ? parts.join(" · ") : "nothing waiting on you"}</span>
-        </span>
+      <div className={`tb-block tb-needs${needs ? "" : " calm"}`}>
+        <AlertCircleIcon size={16} />
+        <span className="tb-n num">{needs}</span>
+        <span className="tb-label">{needs === 1 ? "needs you" : "need you"}</span>
+        {parts.length > 0 && <span className="tb-sub">{parts.join(" · ")}</span>}
       </div>
 
-      <div className="block tb-next">
-        <Rocket01Icon size={18} />
-        <span className="block-text">
-          <span className="block-label">Next to production</span>
-          <span className="next-list">
-            {summary.next.length === 0 && <span className="block-sub">nothing on its way</span>}
-            {summary.next.slice(0, NEXT_SHOWN).map((n) => (
-              <button key={n.pr} type="button" className="next-item" onClick={() => onJump(n.pr)}>
-                <span className="num">#{n.pr}</span>
-                <span className="num next-at">~{formatClock(n.at)}</span>
-              </button>
-            ))}
-          </span>
-        </span>
+      <div className="tb-block tb-next">
+        <Rocket01Icon size={16} />
+        <span className="tb-label">Next live</span>
+        {summary.next.length === 0 && <span className="tb-sub">nothing on its way</span>}
+        {summary.next.slice(0, NEXT_SHOWN).map((n) => (
+          <Button key={n.pr} size="sm" variant="ghost" className="tb-next-item" onPress={() => onJump(n.pr)}>
+            <span className="num">#{n.pr}</span>
+            <span className="num tb-at">~{formatClock(n.at)}</span>
+          </Button>
+        ))}
       </div>
 
-      <div className="block landed">
-        <span className="block-n num">{summary.landed}</span>
-        <span className="block-text">
-          <span className="block-label">landed</span>
-          <span className="block-sub num">{summary.lastDeploy ? `last deploy ${formatClock(summary.lastDeploy)}` : "no deploy yet"}</span>
-        </span>
+      <div className="tb-block tb-landed">
+        <span className="tb-n num">{summary.landed}</span>
+        <span className="tb-label">landed</span>
+        {summary.lastDeploy && <span className="tb-sub num">last deploy {formatClock(summary.lastDeploy)}</span>}
       </div>
 
-      <div className="controls">
-        <div className="segmented" role="tablist" aria-label="Group rows by">
-          {(["status", "agent"] as const).map((m) => (
-            <button key={m} type="button" role="tab" aria-selected={mode === m} className={mode === m ? "on" : ""} onClick={() => onMode(m)}>
-              {m === "status" ? "Pipeline" : "Agents"}
-            </button>
-          ))}
-        </div>
-        <div className="zoom">
-          <button type="button" className="ctl icon" onClick={() => onZoom(1 / 1.4)} aria-label="Zoom out">
-            <MinusSignIcon size={15} />
-          </button>
-          <button type="button" className="ctl icon" onClick={() => onZoom(1.4)} aria-label="Zoom in">
-            <PlusSignIcon size={15} />
-          </button>
-        </div>
-        <button type="button" className="ctl" onClick={onNow}>
+      <div className="tb-controls">
+        <Popover>
+          <Button size="sm" variant="tertiary">
+            <SlidersHorizontalIcon size={15} />
+            Display
+          </Button>
+          <Popover.Content placement="bottom end" className="display-pop">
+            <Popover.Dialog>
+              <Choice label="Grouping" value={group} options={GROUP_LABEL} onChange={onGroup} />
+              <Choice label="Ordering" value={order} options={ORDER_LABEL} onChange={onOrder} />
+            </Popover.Dialog>
+          </Popover.Content>
+        </Popover>
+        <Button size="sm" variant="tertiary" isIconOnly aria-label="Zoom out" onPress={() => onZoom(1 / 1.4)}>
+          <MinusSignIcon size={15} />
+        </Button>
+        <Button size="sm" variant="tertiary" isIconOnly aria-label="Zoom in" onPress={() => onZoom(1.4)}>
+          <PlusSignIcon size={15} />
+        </Button>
+        <Button size="sm" variant="tertiary" onPress={onNow}>
           Now
-        </button>
-        <span className="stamp num">{formatClock(now)}</span>
+        </Button>
+        <span className="tb-stamp num">{formatClock(now)}</span>
       </div>
     </header>
   );

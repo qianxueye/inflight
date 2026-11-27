@@ -1,10 +1,12 @@
-import { ArrowRight01Icon, Rocket01Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
+import { Disclosure } from "@heroui/react";
+import { Rocket01Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import { memo, type RefObject, useState } from "react";
 import type { Deploy, Group, Row } from "../lib/derive.ts";
-import { setHover } from "../lib/hover.ts";
 import { formatClock, formatDay, HOUR, type Scale, tickStep } from "../lib/time.ts";
 import { StatusIcon, ToolIcon } from "./icons.tsx";
 import { Legend } from "./Legend.tsx";
+import { Hint } from "./Text.tsx";
+import { DeployTip } from "./Tips.tsx";
 import { RowLabel } from "./RowLabel.tsx";
 import { Track } from "./Track.tsx";
 import "./Timeline.css";
@@ -37,15 +39,16 @@ function Axis({ scale, now, deploys }: { scale: Scale; now: number; deploys: Dep
         );
       })}
       {deploys.map((d) => (
-        <div
+        <Hint
           key={d.at}
+          content={<DeployTip deploy={d} />}
           className="deploy-mark"
+          aria-label={`Deploy at ${formatClock(d.at)}`}
           style={{ left: scale.x(d.at) }}
-          onMouseMove={(e) => setHover({ type: "deploy", at: d.at, prs: d.prs }, e)}
-          onMouseLeave={() => setHover(null)}
+          onClick={() => window.open(d.url, "_blank", "noreferrer")}
         >
           <Rocket01Icon size={12} />
-        </div>
+        </Hint>
       ))}
       <div className="now-label num" style={{ left: scale.x(now) }}>
         {formatClock(now)}
@@ -72,19 +75,17 @@ function Grid({ scale, now, deploys }: { scale: Scale; now: number; deploys: Dep
   );
 }
 
-function SectionHead({ group, collapsed, onToggle }: { group: Group; collapsed: boolean; onToggle: () => void }) {
+function SectionTitle({ group }: { group: Group }) {
   return (
-    <button type="button" className="section-head" onClick={onToggle} aria-expanded={!collapsed}>
-      <span className="section-title">
-        <ArrowRight01Icon size={14} className={`chev${collapsed ? "" : " open"}`} />
-        <span className={`section-icon tone-${group.tone}`}>
-          {group.session ? <ToolIcon tool={group.session.tool} size={18} /> : <StatusIcon kind={group.icon} size={15} />}
-        </span>
-        <span className="section-name">{group.title}</span>
-        <span className="section-count num">{group.rows.length}</span>
-        {group.summary && <span className={`section-summary${group.session?.state === "running" ? " tone-live" : ""}`}>{group.summary}</span>}
+    <span className="section-title">
+      <Disclosure.Indicator className="chev" />
+      <span className={`section-icon tone-${group.tone}`}>
+        {group.session ? <ToolIcon tool={group.session.tool} size={18} /> : <StatusIcon kind={group.icon} size={15} />}
       </span>
-    </button>
+      <span className="section-name">{group.title}</span>
+      <span className="section-count num">{group.rows.length}</span>
+      {group.summary && <span className={`section-summary${group.session?.state === "running" ? " tone-live" : ""}`}>{group.summary}</span>}
+    </span>
   );
 }
 
@@ -139,10 +140,20 @@ export const Timeline = memo(function Timeline({ groups, deploys, scale, now, se
             {groups.map((g) => {
               const collapsed = isCollapsed(g);
               return (
-                <section key={g.key} className={`section${g.history ? " history" : ""}${collapsed ? " collapsed" : ""}`}>
-                  <SectionHead group={g} collapsed={collapsed} onToggle={() => toggle(g.key)} />
-                  {!collapsed &&
-                    g.rows.map((row, i) => (
+                <Disclosure
+                  key={g.key}
+                  className={`section${g.history ? " history" : ""}${collapsed ? " collapsed" : ""}`}
+                  isExpanded={!collapsed}
+                  onExpandedChange={() => toggle(g.key)}
+                >
+                  <Disclosure.Heading className="section-heading">
+                    <Disclosure.Trigger className="section-head">
+                      <SectionTitle group={g} />
+                    </Disclosure.Trigger>
+                  </Disclosure.Heading>
+                  <Disclosure.Content>
+                    <Disclosure.Body className="section-body">
+                  {g.rows.map((row, i) => (
                       <BoardRow
                         key={row.pr.number}
                         row={row}
@@ -157,7 +168,9 @@ export const Timeline = memo(function Timeline({ groups, deploys, scale, now, se
                         onOpenRun={onOpenRun}
                       />
                     ))}
-                </section>
+                    </Disclosure.Body>
+                  </Disclosure.Content>
+                </Disclosure>
               );
             })}
           </div>

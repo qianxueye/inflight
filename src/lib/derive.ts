@@ -1,9 +1,10 @@
-import type { Pr, Session, Snapshot, Span, StageKind, StageMedians } from "../model.ts";
+import type { Pr, Session, Snapshot, Span, StageKind } from "../model.ts";
+import { buildFlow, estimateEnd, type Progress, progressOf } from "./flow.ts";
 import { GATE_JOB, MEDIAN_OF } from "./stage.ts";
 import { formatClock, formatDuration, ms } from "./time.ts";
 import { leadSession, workingOn } from "./tools.ts";
 
-export type Tone = "neutral" | "attention" | "danger" | "live" | "queue" | "muted";
+export type Tone = "neutral" | "attention" | "ready" | "danger" | "live" | "queue" | "muted";
 
 export type StatusKind =
   | "live"
@@ -51,6 +52,8 @@ export interface Forecast {
 export interface StackInfo {
   /** Bottom PR of the stack; every member shares it, so it keys the stack's colour. */
   root: number;
+  /** Stack 1, Stack 2…: tells two stacks apart in words as well as colour. */
+  index: number;
   hue: number;
   depth: number;
   size: number;
@@ -66,6 +69,10 @@ export interface Row {
   /** Times the merge queue threw this PR out, and the failed CI runs it has had. */
   ejections: number;
   failedRuns: number;
+  /** Groups done, running and left in the run this PR is waiting on right now. */
+  progress: Progress | null;
+  /** The queue entry directly ahead of this one, which has to merge first. */
+  queueAhead: number | null;
 }
 
 export type SectionKey = "shipping" | "queue" | "ready" | "checks" | "failing" | "review" | "working" | "landed" | "quiet";
@@ -83,12 +90,6 @@ export interface Group {
   session?: Session;
 }
 
-const STAGE_NEXT: Partial<Record<StageKind, StageKind[]>> = {
-  queue: ["verify", "deploy"],
-  verify: ["deploy"],
-  deploy: [],
-  checks: [],
-};
 
 /** Hues kept apart from the state colours (amber, red, green, indigo) so a stack never reads as a status. */
 const STACK_HUES = [192, 316, 28, 160, 262];
@@ -102,31 +103,67 @@ export const lastSpanOf = (pr: Pr, kinds: StageKind[]): Span | undefined =>
 export const failedLanes = (span: Span | undefined): string[] =>
   (span?.lanes ?? []).filter((l) => l.outcome === "failure" && l.name !== GATE_JOB).map((l) => l.name.split(" / ").at(-1)!);
 
-export function forecast(pr: Pr, now: number, medians: StageMedians, p90: StageMedians): Forecast {
+/** Forecast for one PR from its own run's job graph; queue order is applied afterwards across all entries. */
+export function forecast(pr: Pr, now: number, snap: Snapshot): Forecast {
   const none: Forecast = { segments: [], landsAt: null, overdueBy: 0 };
   const live = runningSpan(pr);
-  if (!live) return none;
+  const { medians, p90 } = snap;
+  const verifyMs = medians.verify * 1000;
+  const deployMs = medians.deploy * 1000;
+  if (!live) {
+    // Passed its queue run and waits for the entries ahead; the queue pass sets when.
+    if (pr.queue) return { segments: [{ kind: "queue", start: now, end: now, overdue: false }], landsAt: now + verifyMs + deployMs, overdueBy: 0 };
+    return none;
+  }
   const key = MEDIAN_OF[live.kind];
   if (!key) return none;
   const elapsed = now - ms(live.start);
-  const usual = medians[key] * 1000;
+  const est = live.lanes?.length ? estimateEnd(buildFlow(live, snap.workflow, snap.jobMedians, now), now) : null;
+  // The job-graph estimate, stretched by the factor that made last window's estimates for this stage unbiased.
+  const factor = live.kind === "checks" || live.kind === "queue" ? snap.etaFactor[live.kind] : 1;
+  const end = est ? now + (est.end - now) * factor : Math.max(ms(live.start) + medians[key] * 1000, now + 60_000);
   const overdueBy = Math.max(0, elapsed - p90[key] * 1000);
-  // A queue entry behind others finishes when GitHub says it merges, not when its own run would.
-  const queueEta = live.kind === "queue" && pr.queue?.etaSeconds ? pr.queue.etaSeconds * 1000 : null;
-  const remaining = queueEta ?? Math.max(usual - elapsed, 60_000);
-  const segments: ForecastSegment[] = [{ kind: live.kind, start: now, end: now + remaining, overdue: overdueBy > 0 }];
-  let cursor = now + remaining;
-  for (const next of STAGE_NEXT[live.kind] ?? []) {
-    const d = medians[MEDIAN_OF[next]!] * 1000;
+  const overdue = overdueBy > 0 || Boolean(est?.overrunning.length);
+  const segments: ForecastSegment[] = [{ kind: live.kind, start: now, end, overdue }];
+  let cursor = end;
+  const after: Partial<Record<StageKind, StageKind[]>> = { queue: ["verify", "deploy"], verify: ["deploy"] };
+  for (const next of after[live.kind] ?? []) {
+    const d = next === "verify" ? verifyMs : deployMs;
     segments.push({ kind: next, start: cursor, end: cursor + d, overdue: false });
     cursor += d;
   }
   return { segments, landsAt: live.kind === "checks" ? null : cursor, overdueBy };
 }
 
+/** A queue entry merges no earlier than the one ahead of it; shift every entry's forecast to respect the order. */
+function applyQueueOrder(rows: Row[], now: number, snap: Snapshot): void {
+  const queued = rows.filter((r) => r.pr.queue).sort((a, b) => a.pr.queue!.position - b.pr.queue!.position);
+  let prevMerge = now;
+  let ahead: number | null = null;
+  for (const r of queued) {
+    const own = r.forecast.segments.find((s) => s.kind === "queue")?.end ?? now;
+    const mergeAt = Math.max(own, prevMerge);
+    const verify = snap.medians.verify * 1000;
+    const deploy = snap.medians.deploy * 1000;
+    const overdue = r.forecast.segments[0]?.overdue ?? false;
+    r.forecast = {
+      segments: [
+        { kind: "queue", start: now, end: mergeAt, overdue },
+        { kind: "verify", start: mergeAt, end: mergeAt + verify, overdue: false },
+        { kind: "deploy", start: mergeAt + verify, end: mergeAt + verify + deploy, overdue: false },
+      ],
+      landsAt: mergeAt + verify + deploy,
+      overdueBy: r.forecast.overdueBy,
+    };
+    r.queueAhead = ahead;
+    ahead = r.pr.number;
+    prevMerge = mergeAt;
+  }
+}
+
 const ordinal = (n: number): string => (n === 1 ? "1st" : n === 2 ? "2nd" : n === 3 ? "3rd" : `${n}th`);
 
-function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent: Pr | undefined): Omit<Status, "brief"> {
+function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent: Pr | undefined, ahead: number | null): Omit<Status, "brief"> {
   const agentOn = sessions.some((s) => workingOn(s, pr.branch));
   const live = runningSpan(pr);
   const since = (iso: string) => formatDuration(now - ms(iso));
@@ -142,12 +179,13 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
     return { kind: "merged", text: "Merged", fact: "nothing to deploy", next: null, tone: "muted" };
   }
   if (pr.isDraft) return { kind: "draft", text: "Draft", fact: agentOn ? "agent working" : `idle ${since(pr.createdAt)}`, next: null, tone: "muted" };
-  if (live?.kind === "queue") {
+  if (pr.queue || live?.kind === "queue") {
     const pos = pr.queue?.position;
+    const passed = live?.kind !== "queue";
     return {
       kind: "queued",
       text: pos ? `${ordinal(pos)} in queue` : "In queue",
-      fact: f.overdueBy ? `slow, ${eta ?? "no estimate"}` : eta,
+      fact: passed ? (ahead ? `passed, merges after #${ahead}` : "passed, merging") : f.overdueBy ? `slow, ${eta ?? "no estimate"}` : eta,
       next: eta,
       tone: f.overdueBy ? "danger" : "queue",
     };
@@ -177,13 +215,14 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
   if (pr.needsYou.includes("ready-to-merge")) {
     const ready = lastSpanOf(pr, ["ready"]);
     const wait = ready ? since(ready.start) : null;
+    // Nothing is waiting here but a person: the checks passed and the PR sits outside the queue.
     const blocked = parent?.state === "open";
     return {
       kind: "green",
       text: "Green",
-      fact: wait ? `waiting ${wait}` : null,
+      fact: wait ? `green for ${wait}` : null,
       next: blocked ? `queue #${parent!.number}'s stack` : "add to queue",
-      tone: "attention",
+      tone: "ready",
     };
   }
   if (pr.needsYou.includes("review-threads")) {
@@ -194,8 +233,8 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
   return { kind: "open", text: "Open", fact: `idle ${since(pr.markers.at(-1)?.at ?? pr.createdAt)}`, next: null, tone: "muted" };
 }
 
-export function status(pr: Pr, sessions: Session[], f: Forecast, now: number, parent: Pr | undefined): Status {
-  const st = statusOf(pr, sessions, f, now, parent);
+export function status(pr: Pr, sessions: Session[], f: Forecast, now: number, parent: Pr | undefined, ahead: number | null): Status {
+  const st = statusOf(pr, sessions, f, now, parent, ahead);
   const live = runningSpan(pr);
   if (st.kind === "queued") return { ...st, brief: st.text };
   if (st.kind === "checks" && live) return { ...st, brief: `running ${formatDuration(now - ms(live.start))}` };
@@ -227,7 +266,7 @@ function stacks(prs: Pr[]): Map<number, StackInfo> {
     .sort((a, b) => a - b)
     .forEach((root, i) => {
       const list = members.get(root)!;
-      for (const [n, depth] of list) out.set(n, { root, hue: STACK_HUES[i % STACK_HUES.length], depth, size: list.length });
+      for (const [n, depth] of list) out.set(n, { root, index: i + 1, hue: STACK_HUES[i % STACK_HUES.length], depth, size: list.length });
     });
   return out;
 }
@@ -236,21 +275,28 @@ export function buildRows(snap: Snapshot, now: number): Row[] {
   const sessionsById = new Map(snap.sessions.map((s) => [s.id, s]));
   const prsByNumber = new Map(snap.prs.map((p) => [p.number, p]));
   const stackOf = stacks(snap.prs);
-  return snap.prs.map((pr) => {
+  const rows: Row[] = snap.prs.map((pr) => {
     const sessions = pr.sessionIds.map((id) => sessionsById.get(id)).filter((s): s is Session => Boolean(s));
-    const f = forecast(pr, now, snap.medians, snap.p90);
-    const parent = pr.stackParent === null ? undefined : prsByNumber.get(pr.stackParent);
+    const live = runningSpan(pr);
     return {
       pr,
       sessions,
       lead: leadSession(sessions, pr.branch),
-      forecast: f,
-      status: status(pr, sessions, f, now, parent),
+      forecast: forecast(pr, now, snap),
+      status: { kind: "open", text: "", fact: null, next: null, brief: null, tone: "muted" },
       stack: stackOf.get(pr.number) ?? null,
       ejections: pr.markers.filter((m) => m.kind === "ejected").length,
       failedRuns: pr.spans.filter((s) => (s.kind === "checks" || s.kind === "queue") && s.outcome === "failure").length,
+      progress: live?.lanes?.length ? progressOf(buildFlow(live, snap.workflow, snap.jobMedians, now)) : null,
+      queueAhead: null,
     };
   });
+  applyQueueOrder(rows, now, snap);
+  for (const r of rows) {
+    const parent = r.pr.stackParent === null ? undefined : prsByNumber.get(r.pr.stackParent);
+    r.status = status(r.pr, r.sessions, r.forecast, now, parent, r.queueAhead);
+  }
+  return rows;
 }
 
 /** The board reads top to bottom in the order a PR travels: closest to production first. */
@@ -274,7 +320,7 @@ const SECTION_OF: Record<StatusKind, SectionKey> = {
 const SECTIONS: Array<{ key: SectionKey; title: string; tone: Tone; icon: StatusKind; history: boolean }> = [
   { key: "shipping", title: "Shipping", tone: "live", icon: "deploying", history: false },
   { key: "queue", title: "Merge queue", tone: "queue", icon: "queued", history: false },
-  { key: "ready", title: "Green, not queued", tone: "attention", icon: "green", history: false },
+  { key: "ready", title: "Green, not queued", tone: "ready", icon: "green", history: false },
   { key: "checks", title: "Checks running", tone: "neutral", icon: "checks", history: false },
   { key: "failing", title: "Failing", tone: "danger", icon: "failed", history: false },
   { key: "review", title: "In review", tone: "attention", icon: "threads", history: false },
@@ -326,7 +372,7 @@ function sectionSummary(key: SectionKey, rows: Row[], now: number): string | nul
     const last = Math.max(...rows.map((r) => r.forecast.landsAt ?? 0));
     return last ? `all live by ~${formatClock(last)}` : null;
   }
-  if (key === "ready") return `oldest waiting ${formatDuration(now - waitStart(first))}`;
+  if (key === "ready") return `longest green for ${formatDuration(now - waitStart(first))}`;
   if (key === "checks") return first.status.next;
   if (key === "failing") {
     const alone = rows.filter((r) => r.status.tone === "danger").length;
@@ -340,21 +386,42 @@ function sectionSummary(key: SectionKey, rows: Row[], now: number): string | nul
   return null;
 }
 
-export function groupByStatus(rows: Row[], now: number): Group[] {
+export type GroupBy = "stage" | "conversation" | "none";
+export type OrderBy = "merge" | "activity" | "created" | "number";
+
+export const GROUP_LABEL: Record<GroupBy, string> = { stage: "Stage", conversation: "Conversation", none: "No grouping" };
+export const ORDER_LABEL: Record<OrderBy, string> = { merge: "Merge status", activity: "Last activity", created: "Created", number: "PR number" };
+
+const lastActivity = (r: Row): number =>
+  Math.max(ms(r.pr.markers.at(-1)?.at ?? r.pr.createdAt), ...r.sessions.flatMap((s) => (s.branchActivity[r.pr.branch] ?? []).map((b) => ms(b[1]))));
+
+const isHistory = (r: Row) => sectionOf(r) === "landed" || sectionOf(r) === "quiet";
+
+/** Pipeline position of a row: merge-status order is this, then each section's own order. */
+const PIPELINE = new Map(SECTIONS.map((s, i) => [s.key, i]));
+
+function comparator(order: OrderBy): (a: Row, b: Row) => number {
+  if (order === "activity") return (a, b) => lastActivity(b) - lastActivity(a);
+  if (order === "created") return (a, b) => ms(b.pr.createdAt) - ms(a.pr.createdAt);
+  if (order === "number") return (a, b) => b.pr.number - a.pr.number;
+  return (a, b) => PIPELINE.get(sectionOf(a))! - PIPELINE.get(sectionOf(b))! || SORT[sectionOf(a)](a, b);
+}
+
+const sorted = (rows: Row[], order: OrderBy) => keepStacksTogether([...rows].sort(comparator(order)));
+
+function stageGroups(rows: Row[], now: number, order: OrderBy): Group[] {
   return SECTIONS.map((s) => {
-    const list = keepStacksTogether(rows.filter((r) => sectionOf(r) === s.key).sort(SORT[s.key]));
+    const list = sorted(
+      rows.filter((r) => sectionOf(r) === s.key),
+      order,
+    );
     return { ...s, rows: list, summary: sectionSummary(s.key, list, now) };
   }).filter((g) => g.rows.length);
 }
 
-const isHistory = (r: Row) => sectionOf(r) === "landed" || sectionOf(r) === "quiet";
-
-/** Pipeline position of a row, so agent groups list their PRs in the same order the status view does. */
-const PIPELINE = new Map(SECTIONS.map((s, i) => [s.key, i]));
-
-export function groupByAgent(rows: Row[], now: number): Group[] {
+function conversationGroups(rows: Row[], order: OrderBy): Group[] {
   const bySession = new Map<string, Row[]>();
-  for (const r of rows.filter((x) => !isHistory(x))) {
+  for (const r of rows) {
     const key = r.lead?.id ?? "none";
     const list = bySession.get(key) ?? [];
     list.push(r);
@@ -362,27 +429,33 @@ export function groupByAgent(rows: Row[], now: number): Group[] {
   }
   const groups: Group[] = [...bySession].map(([key, list]) => {
     const session = list[0].lead;
-    const sorted = keepStacksTogether(
-      [...list].sort((a, b) => PIPELINE.get(sectionOf(a))! - PIPELINE.get(sectionOf(b))! || SORT[sectionOf(a)](a, b)),
-    );
     return {
       key,
-      title: session?.title ?? "No local agent",
-      summary: session ? (session.state === "running" ? "working now" : `idle since ${formatClock(ms(session.end))}`) : "opened elsewhere",
+      title: session?.title ?? "No session found on this Mac",
+      summary: session ? (session.state === "running" ? "working now" : `idle since ${formatClock(ms(session.end))}`) : null,
       tone: session?.state === "running" ? "live" : "muted",
       icon: "working",
-      rows: sorted,
+      rows: sorted(list, order),
       history: false,
       session,
     };
   });
-  groups.sort(
+  return groups.sort(
     (a, b) =>
       Number(b.session?.state === "running") - Number(a.session?.state === "running") ||
       Number(a.key === "none") - Number(b.key === "none") ||
       b.rows.length - a.rows.length,
   );
-  return [...groups, ...groupByStatus(rows.filter(isHistory), now)];
+}
+
+/** Group and order the board the way Linear's display options do; finished work always folds at the bottom. */
+export function groupRows(rows: Row[], now: number, group: GroupBy, order: OrderBy): Group[] {
+  if (group === "stage") return stageGroups(rows, now, order);
+  const active = rows.filter((r) => !isHistory(r));
+  const history = stageGroups(rows.filter(isHistory), now, order);
+  if (group === "conversation") return [...conversationGroups(active, order), ...history];
+  const all: Group = { key: "all", title: "Open work", summary: null, tone: "neutral", icon: "open", rows: sorted(active, order), history: false };
+  return [all, ...history];
 }
 
 export interface Summary {
@@ -403,8 +476,8 @@ export function summarize(rows: Row[]): Summary {
     },
     next: rows
       .filter((r) => r.forecast.landsAt)
-      .map((r) => ({ pr: r.pr.number, at: r.forecast.landsAt! }))
-      .sort((a, b) => a.at - b.at),
+      .map((r) => ({ pr: r.pr.number, at: r.forecast.landsAt!, position: r.pr.queue?.position ?? Number.MAX_SAFE_INTEGER }))
+      .sort((a, b) => a.at - b.at || a.position - b.position),
     landed: inSection("landed").length,
     lastDeploy: deploys.length ? Math.max(...deploys.map((d) => ms(d!.end!))) : null,
   };
@@ -412,7 +485,9 @@ export function summarize(rows: Row[]): Summary {
 
 export interface Deploy {
   at: number;
-  prs: number[];
+  start: number;
+  url: string;
+  prs: Array<{ number: number; title: string }>;
 }
 
 /** Every production deploy in the window, with the PRs it shipped, for the marks along the time axis. */
@@ -421,8 +496,8 @@ export function deploys(rows: Row[]): Deploy[] {
   for (const r of rows) {
     const d = lastSpanOf(r.pr, ["deploy"]);
     if (!r.pr.shippedBy || d?.outcome !== "success" || !d.end) continue;
-    const entry = byRun.get(r.pr.shippedBy.runId) ?? { at: ms(d.end), prs: [] };
-    entry.prs.push(r.pr.number);
+    const entry = byRun.get(r.pr.shippedBy.runId) ?? { at: ms(d.end), start: ms(d.start), url: r.pr.shippedBy.url, prs: [] };
+    entry.prs.push({ number: r.pr.number, title: r.pr.title });
     byRun.set(r.pr.shippedBy.runId, entry);
   }
   return [...byRun.values()].sort((a, b) => a.at - b.at);

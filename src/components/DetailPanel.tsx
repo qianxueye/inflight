@@ -1,3 +1,4 @@
+import { Button } from "@heroui/react";
 import { ArrowUpRight01Icon, Cancel01Icon, Github01Icon, Layers01Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import type { Row } from "../lib/derive.ts";
 import { failedLanes } from "../lib/derive.ts";
@@ -32,7 +33,7 @@ function StageBar({ span, snap, now, longest }: { span: Span; snap: Snapshot; no
 
 function versusUsual(span: Span, snap: Snapshot, now: number): string | null {
   const key = MEDIAN_OF[span.kind];
-  if (!key || span.outcome === "cancelled") return null;
+  if (!key || span.outcome === "cancelled" || span.outcome === "failure") return null;
   const diff = (span.end ? ms(span.end) : now) - ms(span.start) - snap.medians[key] * 1000;
   if (Math.abs(diff) < 60_000) return "as usual";
   return diff > 0 ? `${formatDuration(diff)} slower` : `${formatDuration(-diff)} faster`;
@@ -49,13 +50,14 @@ export function DetailPanel({ row, snap, now, onClose, onOpenRun }: Props) {
   return (
     <aside className="panel" aria-label={`PR ${pr.number}`}>
       <header className="panel-head">
+        <div className="panel-sticky">
         <div className="panel-meta">
           <PrStateIcon pr={pr} />
           <PrLink n={pr.number} className="panel-number" />
           <Truncate text={pr.branch} className="mono panel-branch" />
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+          <Button size="sm" variant="ghost" isIconOnly aria-label="Close" onPress={onClose}>
             <Cancel01Icon size={16} />
-          </button>
+          </Button>
         </div>
         <h2>{pr.title}</h2>
         <div className={`callout tone-${status.tone}`}>
@@ -67,6 +69,7 @@ export function DetailPanel({ row, snap, now, onClose, onOpenRun }: Props) {
             </span>
             {status.next && !status.fact?.includes(status.next) && <span className="callout-next">Next: {status.next}</span>}
           </span>
+        </div>
         </div>
         <div className="panel-links">
           <a href={pr.url} target="_blank" rel="noreferrer">
@@ -103,7 +106,7 @@ export function DetailPanel({ row, snap, now, onClose, onOpenRun }: Props) {
                   <span className="path-sub">
                     {s.outcome === "failure" && <span className="tone-danger">failed in {lanes.slice(0, 3).join(", ") || "the run"}</span>}
                     {s.outcome === "cancelled" && <span>replaced by a newer push</span>}
-                    {s.outcome === "running" && <span>{s.kind === "ready" ? "waiting for you to queue it" : "running now"}</span>}
+                    {s.outcome === "running" && <span>{s.kind === "ready" ? "checks passed, not in the queue yet" : "running now"}</span>}
                     {s.behindPr !== undefined && (
                       <span>
                         behind <PrLink n={s.behindPr} />
@@ -133,7 +136,7 @@ export function DetailPanel({ row, snap, now, onClose, onOpenRun }: Props) {
                 <span className="path-dot hollow" style={{ borderColor: STAGE_INK[f.kind] }} />
                 <span className="path-main">
                   <span className="path-line">
-                    <span className="path-label muted">{f.kind === "verify" ? "Master build" : f.kind === "deploy" ? "Deploy" : "Finishes"}</span>
+                    <span className="path-label muted">{f.kind === "verify" ? "Master build" : f.kind === "deploy" ? "Live" : f.kind === "queue" ? "Merges" : "Checks finish"}</span>
                     <span className="path-time num">~{formatClock(f.end)}</span>
                   </span>
                 </span>

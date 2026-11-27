@@ -2,11 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { DetailPanel } from "./components/DetailPanel.tsx";
 import { RunSheet } from "./components/RunSheet.tsx";
 import { Timeline } from "./components/Timeline.tsx";
-import { Tooltip } from "./components/Tooltip.tsx";
-import { type GroupMode, TopBar } from "./components/TopBar.tsx";
-import { buildRows, deploys, groupByAgent, groupByStatus, summarize } from "./lib/derive.ts";
-import { setHover } from "./lib/hover.ts";
-import { RepoContext } from "./lib/repo.ts";
+import { TopBar } from "./components/TopBar.tsx";
+import { buildRows, deploys, type GroupBy, groupRows, type OrderBy, summarize } from "./lib/derive.ts";
+import { SnapshotContext } from "./lib/context.ts";
 import { HOUR, makeScale, MINUTE, ms } from "./lib/time.ts";
 import type { Snapshot } from "./model.ts";
 
@@ -32,14 +30,15 @@ interface OpenRun {
 function Board({ snap }: { snap: Snapshot }) {
   const now = ms(snap.generatedAt);
   const [pxPerMin, setPxPerMin] = useState<number | null>(null);
-  const [mode, setMode] = useState<GroupMode>("status");
+  const [group, setGroup] = useState<GroupBy>("stage");
+  const [order, setOrder] = useState<OrderBy>("merge");
   const [selected, setSelected] = useState<number | null>(null);
   const [run, setRun] = useState<OpenRun | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ t: number; offset: number } | null>(null);
 
   const rows = useMemo(() => buildRows(snap, now), [snap, now]);
-  const groups = useMemo(() => (mode === "status" ? groupByStatus(rows, now) : groupByAgent(rows, now)), [rows, mode, now]);
+  const groups = useMemo(() => groupRows(rows, now, group, order), [rows, now, group, order]);
   const summary = useMemo(() => summarize(rows), [rows]);
   const deployMarks = useMemo(() => deploys(rows), [rows]);
   const ordered = useMemo(() => groups.flatMap((g) => (g.history ? [] : g.rows)), [groups]);
@@ -97,10 +96,7 @@ function Board({ snap }: { snap: Snapshot }) {
     if (pr !== null) scrollRef.current?.querySelector(`[data-pr="${pr}"]`)?.scrollIntoView({ block: "nearest" });
   }, []);
   const toggle = useCallback((pr: number) => setSelected((cur) => (cur === pr ? null : pr)), []);
-  const openRun = useCallback((pr: number, spanStart: string) => {
-    setHover(null);
-    setRun({ pr, spanStart });
-  }, []);
+  const openRun = useCallback((pr: number, spanStart: string) => setRun({ pr, spanStart }), []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -114,7 +110,7 @@ function Board({ snap }: { snap: Snapshot }) {
       } else if (e.key === "n") toNow();
       else if (e.key === "=" || e.key === "+") zoomAt(1.4);
       else if (e.key === "-") zoomAt(1 / 1.4);
-      else if (e.key === "g") setMode((m) => (m === "status" ? "agent" : "status"));
+      else if (e.key === "g") setGroup((g) => (g === "stage" ? "conversation" : "stage"));
       else return;
       e.preventDefault();
     };
@@ -126,23 +122,32 @@ function Board({ snap }: { snap: Snapshot }) {
   const runPr = run ? rows.find((r) => r.pr.number === run.pr)?.pr : undefined;
   const runSpan = runPr?.spans.find((s) => s.start === run?.spanStart);
   return (
-    <RepoContext.Provider value={snap.repo}>
-      <TopBar summary={summary} now={now} mode={mode} onMode={setMode} onZoom={zoomAt} onNow={toNow} onJump={jump} />
+    <SnapshotContext.Provider value={snap}>
+      <TopBar
+        summary={summary}
+        now={now}
+        group={group}
+        order={order}
+        onGroup={setGroup}
+        onOrder={setOrder}
+        onZoom={zoomAt}
+        onNow={toNow}
+        onJump={jump}
+      />
       <Timeline
         groups={groups}
         deploys={deployMarks}
         scale={scale}
         now={now}
         selected={selected}
-        showState={mode === "agent"}
+        showState={group !== "stage"}
         onSelect={toggle}
         onOpenRun={openRun}
         scrollRef={scrollRef}
       />
       {selectedRow && <DetailPanel row={selectedRow} snap={snap} now={now} onClose={() => jump(null)} onOpenRun={openRun} />}
       {runPr && runSpan && <RunSheet pr={runPr} span={runSpan} snap={snap} now={now} onClose={() => setRun(null)} />}
-      <Tooltip now={now} medians={snap.medians} p90={snap.p90} />
-    </RepoContext.Provider>
+    </SnapshotContext.Provider>
   );
 }
 

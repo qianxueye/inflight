@@ -38,6 +38,7 @@ export interface GhRun {
 
 export interface GhJob {
   name: string;
+  html_url: string;
   status: string;
   conclusion: string | null;
   started_at: string | null;
@@ -81,7 +82,7 @@ export interface GqlPr {
   mergeCommit: { oid: string } | null;
   statusCheckRollup: { state: string } | null;
   mergeQueueEntry: { position: number; state: string; estimatedTimeToMerge: number | null } | null;
-  reviewThreads: { nodes: Array<{ isResolved: boolean }> };
+  reviewThreads: { nodes: Array<{ isResolved: boolean; isOutdated: boolean }> };
   timelineItems: {
     nodes: Array<{ __typename: string; createdAt: string; reason?: string }>;
   };
@@ -93,7 +94,7 @@ const PR_FIELDS = `
   mergeCommit { oid }
   statusCheckRollup { state }
   mergeQueueEntry { position state estimatedTimeToMerge }
-  reviewThreads(first: 100) { nodes { isResolved } }
+  reviewThreads(first: 100) { nodes { isResolved isOutdated } }
   timelineItems(last: 60, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT, MERGED_EVENT]) {
     nodes {
       __typename

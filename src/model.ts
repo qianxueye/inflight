@@ -9,6 +9,7 @@ export interface Lane {
   start: string;
   end: string | null;
   outcome: Outcome;
+  url: string;
 }
 
 export interface Span {
@@ -21,6 +22,8 @@ export interface Span {
   lanes?: Lane[];
   /** Merge-queue span only: the PR whose group commit this run was built on. */
   behindPr?: number;
+  /** Jobs this run skipped (nx affected, event conditions); they will never run, so they are not "left". */
+  skipped?: string[];
 }
 
 export type MarkerKind =
@@ -117,6 +120,10 @@ export interface Snapshot {
   medians: StageMedians;
   p90: StageMedians;
   workflow: WorkflowJob[];
-  /** Median seconds per job name across the window's successful runs. */
+  /** Typical (70th percentile) seconds per job, keyed "stage:job name", from the window's successful runs. */
   jobMedians: Record<string, number>;
+  /** Multiplier on estimated time left that made last window's estimates unbiased, per stage. */
+  etaFactor: { checks: number; queue: number };
+  /** Seconds nine in ten calibrated estimates landed within. */
+  etaBand: { checks: number; queue: number };
 }

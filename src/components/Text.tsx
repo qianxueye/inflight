@@ -1,17 +1,34 @@
-import type { MouseEvent } from "react";
-import { setHover } from "../lib/hover.ts";
-import { usePrUrl } from "../lib/repo.ts";
+import { Tooltip } from "@heroui/react";
+import { type ComponentProps, type PointerEvent, type ReactNode, useState } from "react";
+import { usePrUrl } from "../lib/context.ts";
+import { TextTip } from "./Tips.tsx";
+
+type TriggerProps = Omit<ComponentProps<typeof Tooltip.Trigger>, "children">;
+
+/** A HeroUI tooltip whose trigger is the element itself, so absolutely placed marks keep their position. */
+export function Hint({ content, children, disabled = false, ...trigger }: TriggerProps & { content: ReactNode; children?: ReactNode; disabled?: boolean }) {
+  return (
+    <Tooltip delay={200} closeDelay={0} isDisabled={disabled}>
+      <Tooltip.Trigger {...trigger}>{children}</Tooltip.Trigger>
+      <Tooltip.Content placement="top" className="max-w-md break-normal text-sm">
+        {content}
+      </Tooltip.Content>
+    </Tooltip>
+  );
+}
 
 /** Single-line text that shows its full content on hover whenever it had to be cut. */
 export function Truncate({ text, className = "" }: { text: string; className?: string }) {
-  const show = (e: MouseEvent<HTMLSpanElement>) => {
-    const el = e.currentTarget;
-    if (el.scrollWidth > el.clientWidth) setHover({ type: "text", text }, e);
-  };
+  const [cut, setCut] = useState(false);
   return (
-    <span className={`truncate ${className}`} onMouseEnter={show} onMouseMove={show} onMouseLeave={() => setHover(null)}>
+    <Hint
+      content={<TextTip text={text} />}
+      disabled={!cut}
+      className={`truncate ${className}`}
+      onPointerEnter={(e: PointerEvent<HTMLDivElement>) => setCut(e.currentTarget.scrollWidth > e.currentTarget.clientWidth)}
+    >
       {text}
-    </span>
+    </Hint>
   );
 }
 

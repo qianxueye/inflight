@@ -1,0 +1,106 @@
+.tip {
+  display: grid;
+  gap: 10px;
+  min-width: 220px;
+  max-width: 400px;
+  padding: 2px 2px;
+  font-size: 13px;
+  text-align: left;
+}
+.tip-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+.tip-title {
+  font-weight: 650;
+  color: var(--text);
+}
+.tip-state {
+  flex: none;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.tip-facts {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.tip-facts > div {
+  display: grid;
+  grid-template-columns: 78px 1fr;
+  gap: 10px;
+}
+.tip-facts dt {
+  color: var(--text-3);
+}
+.tip-facts dd {
+  margin: 0;
+  color: var(--text);
+}
+.tip-section {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline-strong);
+}
+.tip-section-title {
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 600;
+}
+.tip-list {
+  display: grid;
+  gap: 4px;
+}
+.tip-lane {
+  display: grid;
+  grid-template-columns: 160px 1fr 44px;
+  align-items: center;
+  gap: 8px;
+}
+.tip-lane-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+.tip-lane-track {
+  height: 4px;
+}
+.tip-lane-bar {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--text-4);
+}
+.tip-lane-bar.o-failure {
+  background: var(--danger);
+}
+.tip-lane-bar.o-running {
+  background: var(--queue);
+}
+.tip-lane-dur {
+  text-align: right;
+  color: var(--text-3);
+}
+.tip-more,
+.tip-hint,
+.tip-dim {
+  color: var(--text-3);
+}
+.tip-hint {
+  font-size: 12px;
+}
+.tip-pr {
+  display: grid;
+  grid-template-columns: 48px 1fr;
+  gap: 8px;
+  color: var(--text-2);
+}
+.tip-text {
+  min-width: 0;
+  white-space: pre-line;
+  line-height: 1.5;
+}

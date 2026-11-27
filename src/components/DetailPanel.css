@@ -20,7 +20,16 @@
 }
 
 .panel-head {
-  padding: 18px 22px 18px;
+  padding: 0 22px 18px;
+}
+/* Number, title and state stay on screen while the path and context scroll beneath. */
+.panel-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 -22px;
+  padding: 18px 22px 14px;
+  background: var(--surface-2);
 }
 .panel-meta {
   display: flex;

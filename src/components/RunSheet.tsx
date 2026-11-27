@@ -7,12 +7,13 @@ import {
   Loading03Icon,
   MinusSignCircleIcon,
 } from "@theexperiencecompany/gaia-icons/solid-rounded";
-import { useMemo } from "react";
+import { Button } from "@heroui/react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { buildFlow, type FlowNode, type NodeStatus } from "../lib/flow.ts";
-import { setHover } from "../lib/hover.ts";
 import { formatClock, formatDuration, ms } from "../lib/time.ts";
 import type { Pr, Snapshot, Span } from "../model.ts";
-import { PrLink, Truncate } from "./Text.tsx";
+import { Hint, PrLink, Truncate } from "./Text.tsx";
+import { NodeTip } from "./Tips.tsx";
 import "./RunSheet.css";
 
 const NODE_W = 228;
@@ -42,7 +43,17 @@ function nodeDuration(n: FlowNode, now: number): number | null {
   return (n.end ?? now) - n.start;
 }
 
-function Node({ n, now, x, y, upstreamFailed }: { n: FlowNode; now: number; x: number; y: number; upstreamFailed: string[] }) {
+interface NodeProps {
+  n: FlowNode;
+  now: number;
+  x: number;
+  y: number;
+  upstreamFailed: string[];
+  dim: boolean;
+  onFocus: (id: string | null) => void;
+}
+
+const Node = memo(function Node({ n, now, x, y, upstreamFailed, dim, onFocus }: NodeProps) {
   const took = nodeDuration(n, now);
   const usual = n.usual !== null ? n.usual * 1000 : null;
   const scaleMax = Math.max(took ?? 0, usual ?? 0, 1);
@@ -65,11 +76,17 @@ function Node({ n, now, x, y, upstreamFailed }: { n: FlowNode; now: number; x: n
             ? `usually ${formatDuration(usual)}`
             : "";
   return (
-    <div
-      className={`node s-${n.status}${n.critical ? " critical" : ""}`}
+    <Hint
+      content={<NodeTip node={n} upstreamFailed={upstreamFailed} now={now} />}
+      className={`node s-${n.status}${n.critical ? " critical" : ""}${dim ? " dim" : ""}${n.jobs.length ? "" : " inert"}`}
       style={{ left: x, top: y, width: NODE_W, height: NODE_H }}
-      onMouseMove={(e) => setHover({ type: "text", text: [n.label, ...n.jobs.map((j) => `${j.name}  ${j.outcome}`)].join("\n") }, e)}
-      onMouseLeave={() => setHover(null)}
+      aria-label={n.label}
+      onPointerEnter={() => onFocus(n.id)}
+      onPointerLeave={() => onFocus(null)}
+      onClick={() => {
+        const job = n.failed[0] ?? n.jobs[0];
+        if (job?.url) window.open(job.url, "_blank", "noreferrer");
+      }}
     >
       <div className="node-top">
         <NodeIcon status={n.status} />
@@ -86,12 +103,42 @@ function Node({ n, now, x, y, upstreamFailed }: { n: FlowNode; now: number; x: n
           {usual && <span className="node-usual" style={{ left: `${(usual / scaleMax) * 100}%` }} />}
         </span>
       )}
-    </div>
+    </Hint>
   );
-}
+});
+
+/** Lineage highlighting waits for the pointer to settle, so scrolling past nodes never repaints the whole graph. */
+const FOCUS_SETTLE_MS = 120;
 
 export function RunSheet({ pr, span, snap, now, onClose }: Props) {
   const flow = useMemo(() => buildFlow(span, snap.workflow, snap.jobMedians, now), [span, snap, now]);
+  const [focus, setFocus] = useState<string | null>(null);
+  const settle = useRef<number | undefined>(undefined);
+  const onFocus = useMemo(
+    () => (id: string | null) => {
+      window.clearTimeout(settle.current);
+      settle.current = window.setTimeout(() => setFocus(id), id ? FOCUS_SETTLE_MS : 0);
+    },
+    [],
+  );
+  useEffect(() => () => window.clearTimeout(settle.current), []);
+  // Hovering a job lights its whole lineage: everything it waited on and everything waiting on it.
+  const lineage = useMemo(() => {
+    if (!focus) return null;
+    const keep = new Set([focus]);
+    const walk = (id: string, dir: "up" | "down") => {
+      for (const e of flow.edges) {
+        const next = dir === "up" ? (e.to === id ? e.from : null) : e.from === id ? e.to : null;
+        if (next && !keep.has(next)) {
+          keep.add(next);
+          walk(next, dir);
+        }
+      }
+    };
+    walk(focus, "up");
+    walk(focus, "down");
+    return keep;
+  }, [focus, flow]);
   const pos = new Map(flow.nodes.map((n) => [n.id, { x: PAD + n.layer * (NODE_W + GAP_X), y: PAD + n.order * (NODE_H + GAP_Y) }]));
   const width = PAD * 2 + flow.layers * NODE_W + (flow.layers - 1) * GAP_X;
   const height = PAD * 2 + Math.max(...flow.nodes.map((n) => n.order + 1)) * (NODE_H + GAP_Y);
@@ -114,7 +161,7 @@ export function RunSheet({ pr, span, snap, now, onClose }: Props) {
         <div className="sheet-title">
           <PrLink n={pr.number} className="sheet-pr" />
           <span className="sheet-name">{span.label}</span>
-          <span className={`sheet-outcome o-${span.outcome}`}>{span.outcome === "running" ? "running" : span.outcome}</span>
+          <span className={`sheet-outcome o-${span.end ? span.outcome : "running"}`}>{span.end ? span.outcome : "running"}</span>
         </div>
         <div className="sheet-facts num">
           <span>
@@ -130,18 +177,18 @@ export function RunSheet({ pr, span, snap, now, onClose }: Props) {
             </span>
           )}
           <span className="sheet-key">
-            <i className="key-critical" /> the chain that set the run's length
+            <i className="key-critical" /> Longest chain: each job waited on the one before, so together they set how long the run took
           </span>
         </div>
         <div className="sheet-actions">
           {span.url && (
-            <a className="ctl link" href={span.url} target="_blank" rel="noreferrer">
+            <Button size="sm" variant="tertiary" onPress={() => window.open(span.url, "_blank", "noreferrer")}>
               Open on GitHub <ArrowUpRight01Icon size={12} />
-            </a>
+            </Button>
           )}
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close run graph">
+          <Button size="sm" variant="ghost" isIconOnly aria-label="Close run graph" onPress={onClose}>
             <Cancel01Icon size={16} />
-          </button>
+          </Button>
         </div>
       </header>
       <div className="sheet-body">
@@ -158,14 +205,23 @@ export function RunSheet({ pr, span, snap, now, onClose }: Props) {
               return (
                 <path
                   key={`${e.from}-${e.to}`}
-                  className={e.critical ? "critical" : ""}
+                  className={`${e.critical ? "critical" : ""}${lineage && !(lineage.has(e.from) && lineage.has(e.to)) ? " dim" : ""}${lineage && lineage.has(e.from) && lineage.has(e.to) ? " lit" : ""}`}
                   d={`M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`}
                 />
               );
             })}
           </svg>
           {flow.nodes.map((n) => (
-            <Node key={n.id} n={n} now={now} x={pos.get(n.id)!.x} y={pos.get(n.id)!.y} upstreamFailed={failedAncestors(n.id)} />
+            <Node
+              key={n.id}
+              n={n}
+              now={now}
+              x={pos.get(n.id)!.x}
+              y={pos.get(n.id)!.y}
+              upstreamFailed={failedAncestors(n.id)}
+              dim={Boolean(lineage && !lineage.has(n.id))}
+              onFocus={onFocus}
+            />
           ))}
         </div>
       </div>

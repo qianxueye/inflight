@@ -1,11 +1,13 @@
-import { memo, type CSSProperties } from "react";
+import { memo, type CSSProperties, type MouseEvent } from "react";
 import type { Row } from "../lib/derive.ts";
 import { failedLanes } from "../lib/derive.ts";
-import { setHover } from "../lib/hover.ts";
+import { useSnapshot } from "../lib/context.ts";
 import { STAGE_FILL, STAGE_INK, STAGE_LABEL } from "../lib/stage.ts";
 import { formatDuration, ms, type Scale } from "../lib/time.ts";
 import { workingOn } from "../lib/tools.ts";
 import type { Marker, Span } from "../model.ts";
+import { Hint } from "./Text.tsx";
+import { ActivityTip, ForecastTip, MarkerTip, SpanTip } from "./Tips.tsx";
 import "./Track.css";
 
 const LABEL_CHAR_PX = 6.8;
@@ -61,10 +63,9 @@ function spanStyle(span: Span, scale: Scale, now: number): CSSProperties & { wid
   };
 }
 
-const leave = () => setHover(null);
-
 export const Track = memo(function Track({ row, scale, now, history, onOpenRun }: Props) {
   const { pr, forecast, status } = row;
+  const snap = useSnapshot();
   const [start, end] = extent(row, now);
   const barLeft = scale.x(start);
   const stages = pr.spans.filter((s) => s.kind !== "local");
@@ -79,15 +80,14 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
         const label = fit(labels(s, now), style.width);
         const openable = Boolean(s.lanes?.length);
         return (
-          <div
+          <Hint
             key={`${s.kind}-${s.start}`}
+            content={<SpanTip span={s} snap={snap} now={now} />}
             className={`seg seg-${s.outcome}${s.end ? "" : " seg-live"}${openable ? " openable" : ""}`}
             style={style}
-            onMouseMove={(e) => setHover({ type: "span", span: s, pr }, e)}
-            onMouseLeave={leave}
             onClick={
               openable
-                ? (e) => {
+                ? (e: MouseEvent<HTMLDivElement>) => {
                     e.stopPropagation();
                     onOpenRun(pr.number, s.start);
                   }
@@ -95,19 +95,18 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
             }
           >
             {label && <span className="seg-label num">{label}</span>}
-          </div>
+          </Hint>
         );
       })}
 
       {forecast.segments.map((f) => {
         const left = scale.x(f.start);
         return (
-          <div
+          <Hint
             key={`f-${f.kind}`}
+            content={<ForecastTip segment={f} snap={snap} />}
             className={`seg-forecast${f.overdue ? " overdue" : ""}`}
             style={{ left, width: Math.max(4, scale.x(f.end) - left), color: STAGE_INK[f.kind] }}
-            onMouseMove={(e) => setHover({ type: "forecast", segment: f, pr }, e)}
-            onMouseLeave={leave}
           />
         );
       })}
@@ -120,13 +119,7 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
       {pr.markers
         .filter((m) => BAR_MARKERS.has(m.kind))
         .map((m) => (
-          <div
-            key={`${m.kind}-${m.at}`}
-            className={`marker marker-${m.kind}`}
-            style={{ left: scale.x(ms(m.at)) }}
-            onMouseMove={(e) => setHover({ type: "marker", marker: m }, e)}
-            onMouseLeave={leave}
-          />
+          <Hint key={`${m.kind}-${m.at}`} content={<MarkerTip marker={m} />} className={`marker marker-${m.kind}`} style={{ left: scale.x(ms(m.at)) }} />
         ))}
 
       {!history &&
@@ -134,12 +127,11 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
           (s.branchActivity[pr.branch] ?? []).map((b) => {
             const left = scale.x(ms(b[0]));
             return (
-              <div
+              <Hint
                 key={`${s.id}-${b[0]}`}
+                content={<ActivityTip session={s} burst={b} />}
                 className={`activity${workingOn(s, pr.branch) && b[1] === s.end ? " activity-live" : ""}`}
                 style={{ left, width: Math.max(3, scale.x(ms(b[1])) - left) }}
-                onMouseMove={(e) => setHover({ type: "activity", session: s, burst: b }, e)}
-                onMouseLeave={leave}
               />
             );
           }),
@@ -148,12 +140,11 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
         locals.map((s) => {
           const left = scale.x(ms(s.start));
           return (
-            <div
+            <Hint
               key={`l-${s.start}`}
+              content={<SpanTip span={s} snap={snap} now={now} />}
               className={`local-run${s.outcome === "failure" ? " failed" : ""}`}
               style={{ left, width: Math.max(3, scale.x(ms(s.end!)) - left) }}
-              onMouseMove={(e) => setHover({ type: "span", span: s, pr }, e)}
-              onMouseLeave={leave}
             />
           );
         })}
@@ -161,13 +152,7 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
         pr.markers
           .filter((m) => LOCAL_MARKERS.has(m.kind) && !m.ok && (m.durationMs ?? 0) <= LONG_LOCAL_MS)
           .map((m) => (
-            <div
-              key={`lm-${m.kind}-${m.at}`}
-              className="tick"
-              style={{ left: scale.x(ms(m.at)) }}
-              onMouseMove={(e) => setHover({ type: "marker", marker: m }, e)}
-              onMouseLeave={leave}
-            />
+            <Hint key={`lm-${m.kind}-${m.at}`} content={<MarkerTip marker={m} />} className="tick" style={{ left: scale.x(ms(m.at)) }} />
           ))}
     </div>
   );

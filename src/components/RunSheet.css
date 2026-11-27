@@ -1,12 +1,10 @@
+/* The run graph takes the whole window: it is a place you go into, then leave with Esc. */
 .sheet {
   position: fixed;
-  left: 24px;
-  right: 24px;
-  bottom: 24px;
+  inset: 12px;
   z-index: 40;
   display: flex;
   flex-direction: column;
-  height: min(62vh, 640px);
   border-radius: var(--radius);
   background: var(--surface-2);
   box-shadow: 0 -12px 64px rgba(0, 0, 0, 0.65);
@@ -99,6 +97,7 @@
 .sheet-body {
   flex: 1;
   overflow: auto;
+  contain: strict;
 }
 .graph {
   position: relative;
@@ -112,13 +111,30 @@
   stroke: var(--hairline-strong);
   stroke-width: 1.5;
 }
+
 .edges path.critical {
   stroke: var(--queue);
   stroke-width: 2;
 }
+.edges path.lit {
+  stroke: var(--text-2);
+  stroke-width: 2;
+}
+.edges path.critical.lit {
+  stroke: var(--queue);
+}
+.edges path.dim {
+  opacity: 0.12;
+}
 
 .node {
   position: absolute;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: opacity 120ms var(--ease);
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -195,4 +211,14 @@
   margin-left: -1px;
   border-radius: 1px;
   background: var(--text-2);
+}
+
+.node:hover:not(.inert) {
+  background: color-mix(in srgb, var(--text) 8%, var(--surface-3));
+}
+.node.inert {
+  cursor: default;
+}
+.node.dim {
+  opacity: 0.25;
 }
