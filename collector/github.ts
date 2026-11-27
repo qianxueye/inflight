@@ -1,12 +1,45 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { execFileSync } from "node:child_process";
 
-const run = promisify(execFile);
-const MAX_BUFFER = 256 * 1024 * 1024;
+const API = "https://api.github.com";
+const PER_PAGE = 100;
 
-export async function ghJson<T>(args: string[]): Promise<T> {
-  const { stdout } = await run("gh", args, { maxBuffer: MAX_BUFFER });
-  return JSON.parse(stdout) as T;
+/** The gh CLI's own login, read once: one credential for the Mac and the server, nothing extra to configure. */
+let cachedToken: string | null = null;
+function token(): string {
+  cachedToken ??= process.env.GITHUB_TOKEN ?? execFileSync("gh", ["auth", "token"], { encoding: "utf8" }).trim();
+  return cachedToken;
+}
+
+async function request(url: string, init: { method?: string; body?: string } = {}): Promise<Response> {
+  const res = await fetch(url.startsWith("http") ? url : `${API}/${url}`, {
+    ...init,
+    headers: { authorization: `Bearer ${token()}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
+  });
+  if (!res.ok) throw new Error(`GitHub ${res.status} for ${url}: ${(await res.text()).slice(0, 300)}`);
+  return res;
+}
+
+export async function getJson<T>(path: string): Promise<T> {
+  return (await (await request(path)).json()) as T;
+}
+
+/** Every page of a list endpoint, following the Link header. */
+async function allPages<T>(path: string, pick: (page: unknown) => T[]): Promise<T[]> {
+  const out: T[] = [];
+  let next: string | null = `${path}${path.includes("?") ? "&" : "?"}per_page=${PER_PAGE}`;
+  while (next) {
+    const res: Response = await request(next);
+    out.push(...pick(await res.json()));
+    next = /<([^>]+)>;\s*rel="next"/.exec(res.headers.get("link") ?? "")?.[1] ?? null;
+  }
+  return out;
+}
+
+async function graphql<T>(query: string): Promise<T> {
+  const res = await request("graphql", { method: "POST", body: JSON.stringify({ query }) });
+  const body = (await res.json()) as { data: T; errors?: unknown };
+  if (body.errors) throw new Error(`GitHub GraphQL: ${JSON.stringify(body.errors).slice(0, 300)}`);
+  return body.data;
 }
 
 export async function pool<I, O>(items: I[], size: number, fn: (item: I) => Promise<O>): Promise<O[]> {
@@ -46,23 +79,11 @@ export interface GhJob {
 }
 
 export async function listCiRuns(repo: string, since: string, extra = ""): Promise<GhRun[]> {
-  const pages = await ghJson<Array<{ workflow_runs: GhRun[] }>>([
-    "api",
-    "--paginate",
-    "--slurp",
-    `repos/${repo}/actions/workflows/ci.yml/runs?per_page=100&created=>=${since}${extra}`,
-  ]);
-  return pages.flatMap((p) => p.workflow_runs);
+  return allPages(`repos/${repo}/actions/workflows/ci.yml/runs?created=>=${since}${extra}`, (p) => (p as { workflow_runs: GhRun[] }).workflow_runs);
 }
 
 export async function listJobs(repo: string, runId: number): Promise<GhJob[]> {
-  const pages = await ghJson<Array<{ jobs: GhJob[] }>>([
-    "api",
-    "--paginate",
-    "--slurp",
-    `repos/${repo}/actions/runs/${runId}/jobs?per_page=100`,
-  ]);
-  return pages.flatMap((p) => p.jobs);
+  return allPages(`repos/${repo}/actions/runs/${runId}/jobs`, (p) => (p as { jobs: GhJob[] }).jobs);
 }
 
 export interface GqlPr {
@@ -111,21 +132,16 @@ export async function fetchPrs(repo: string, numbers: number[]): Promise<GqlPr[]
   const results = await pool(chunks, 3, async (chunk) => {
     const body = chunk.map((n) => `pr${n}: pullRequest(number: ${n}) { ${PR_FIELDS} }`).join("\n");
     const query = `query { repository(owner: "${owner}", name: "${name}") { ${body} } }`;
-    const res = await ghJson<{ data: { repository: Record<string, GqlPr> } }>([
-      "api",
-      "graphql",
-      "-f",
-      `query=${query}`,
-    ]);
-    return Object.values(res.data.repository);
+    const res = await graphql<{ repository: Record<string, GqlPr> }>(query);
+    return Object.values(res.repository);
   });
   return results.flat();
 }
 
 export async function listPrNumbers(repo: string, sinceDate: string): Promise<number[]> {
-  const fields = ["--json", "number", "--jq", ".[].number", "--limit", "200", "--repo", repo];
-  const touched = await run("gh", ["pr", "list", "--state", "all", "--search", `updated:>=${sinceDate}`, ...fields]);
-  const open = await run("gh", ["pr", "list", "--state", "open", ...fields]);
-  const all = `${touched.stdout}\n${open.stdout}`.split("\n").filter(Boolean).map(Number);
-  return [...new Set(all)].sort((a, b) => b - a);
+  const [touched, open] = await Promise.all([
+    allPages(`search/issues?q=${encodeURIComponent(`repo:${repo} is:pr updated:>=${sinceDate}`)}`, (p) => (p as { items: Array<{ number: number }> }).items),
+    allPages(`repos/${repo}/pulls?state=open`, (p) => p as Array<{ number: number }>),
+  ]);
+  return [...new Set([...touched, ...open].map((x) => x.number))].sort((a, b) => b - a);
 }

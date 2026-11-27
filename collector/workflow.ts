@@ -1,6 +1,6 @@
 import { parse } from "yaml";
 import type { WorkflowJob } from "../src/model.ts";
-import { ghJson } from "./github.ts";
+import { getJson } from "./github.ts";
 
 interface JobDef {
   name?: unknown;
@@ -26,7 +26,7 @@ function needsOf(def: JobDef): string[] {
 }
 
 export async function fetchWorkflow(repo: string, path: string): Promise<WorkflowJob[]> {
-  const file = await ghJson<{ content: string }>(["api", `repos/${repo}/contents/${path}`]);
+  const file = await getJson<{ content: string }>(`repos/${repo}/contents/${path}`);
   const doc = parse(Buffer.from(file.content, "base64").toString("utf8")) as { jobs?: Record<string, JobDef> };
   return Object.entries(doc.jobs ?? {}).map(([id, def]) => {
     const label = literalName(def.name) ?? id;
