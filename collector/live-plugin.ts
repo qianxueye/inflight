@@ -87,6 +87,8 @@ export function livePlugin(): Plugin {
   const cache = emptyCache();
   const saved = loadState();
   let github: GithubData | null = saved.github;
+  // Finished runs' jobs never change: seed the cache from the saved state so a restart re-fetches only live runs.
+  for (const r of saved.github?.runs ?? []) if (r.status === "completed" && saved.github!.jobsByRun[r.id]) cache.jobs.set(r.id, saved.github!.jobsByRun[r.id]);
   let local: LocalData = saved.local ?? EMPTY_LOCAL;
   let snapshot: Snapshot | null = null;
   let refreshing: Promise<void> | null = null;
