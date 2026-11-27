@@ -77,7 +77,9 @@ function StageDetail({ row, showState }: { row: Row; showState: boolean }) {
   const { status, progress } = row;
   const live = status.kind === "checks" || status.kind === "building" || (status.kind === "queued" && progress && progress.left + progress.running > 0);
   if (live && progress) return <RunBar p={progress} />;
-  if (status.kind === "failed" || status.kind === "ejected") return <span className="detail-line danger num">{status.fact}</span>;
+  // The failing job is already the right column's headline; the second line says who is on it.
+  if (status.kind === "failed" || status.kind === "ejected")
+    return status.tone === "danger" ? <span className="detail-line num">no agent on it</span> : <span className="detail-line num">agent fixing</span>;
   if (status.kind === "queued" && status.fact) return <span className="detail-line num"><Linked text={status.fact} /></span>;
   if (status.kind === "green" && status.next?.startsWith("lands with")) return <span className="detail-line num"><Linked text={status.next} /></span>;
   if (showState && status.fact) return <span className="detail-line num"><Linked text={status.fact} /></span>;

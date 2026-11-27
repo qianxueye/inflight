@@ -1,5 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import type { Plugin } from "vite";
 import type { Snapshot } from "../src/model.ts";
 import { assemble, type GithubData, type LocalData } from "./assemble.ts";
@@ -16,6 +19,19 @@ const MAX_BODY_BYTES = 25 * 1024 * 1024;
  * (Tailscale Funnel) can point at it while the board itself stays on the tailnet.
  */
 const WEBHOOK_PORT = Number(process.env.INFLIGHT_WEBHOOK_PORT ?? 5198);
+
+/** The last GitHub and Mac data, on disk, so a restart shows the board as it was instead of a blank one. */
+const STATE_FILE = process.env.INFLIGHT_STATE ?? join(homedir(), ".cache/inflight/state.json");
+
+function loadState(): { github: GithubData | null; local: LocalData | null } {
+  if (!existsSync(STATE_FILE)) return { github: null, local: null };
+  return JSON.parse(readFileSync(STATE_FILE, "utf8")) as { github: GithubData | null; local: LocalData | null };
+}
+
+function saveState(github: GithubData | null, local: LocalData): void {
+  mkdirSync(dirname(STATE_FILE), { recursive: true });
+  writeFileSync(STATE_FILE, JSON.stringify({ github, local }));
+}
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void;
 /**
@@ -69,8 +85,9 @@ const json = (res: ServerResponse, status: number, body: unknown) => {
 export function livePlugin(): Plugin {
   const secret = process.env.INFLIGHT_WEBHOOK_SECRET;
   const cache = emptyCache();
-  let github: GithubData | null = null;
-  let local: LocalData = EMPTY_LOCAL;
+  const saved = loadState();
+  let github: GithubData | null = saved.github;
+  let local: LocalData = saved.local ?? EMPTY_LOCAL;
   let snapshot: Snapshot | null = null;
   let refreshing: Promise<void> | null = null;
   let debounce: NodeJS.Timeout | undefined;
@@ -79,6 +96,7 @@ export function livePlugin(): Plugin {
   const publish = () => {
     if (!github) return;
     snapshot = assemble(github, local);
+    saveState(github, local);
     const msg = `data: ${JSON.stringify({ generatedAt: snapshot.generatedAt })}\n\n`;
     for (const c of clients) c.write(msg);
   };
@@ -103,6 +121,7 @@ export function livePlugin(): Plugin {
   return {
     name: "inflight-live",
     configureServer(server) {
+      publish();
       void refreshGithub();
       webhookListener((req, res) => {
         if (req.method === "POST" && req.url?.split("?")[0] === "/api/github")
