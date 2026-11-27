@@ -81,7 +81,6 @@ function StageDetail({ row, showState }: { row: Row; showState: boolean }) {
   if (status.kind === "failed" || status.kind === "ejected")
     return status.tone === "danger" ? <span className="detail-line num">no agent on it</span> : <span className="detail-line num">agent fixing</span>;
   if (status.kind === "queued" && status.fact) return <span className="detail-line num"><Linked text={status.fact} /></span>;
-  if (status.kind === "green" && status.next?.startsWith("lands with")) return <span className="detail-line num"><Linked text={status.next} /></span>;
   if (showState && status.fact) return <span className="detail-line num"><Linked text={status.fact} /></span>;
   return null;
 }
