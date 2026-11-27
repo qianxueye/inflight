@@ -297,7 +297,8 @@ export function status(pr: Pr, sessions: Session[], f: Forecast, now: number, pa
   const live = runningSpan(pr);
   if (st.kind === "queued") return { ...st, brief: st.text };
   if (st.kind === "checks" && live) return { ...st, brief: `running ${formatDuration(now - ms(live.start))}` };
-  if (st.kind === "building" || st.kind === "deploying") return { ...st, brief: st.text };
+  // A merged PR still waiting for master's run says why; a running build says which job it is on.
+  if (st.kind === "building" || st.kind === "deploying") return { ...st, brief: st.text === "Merged" ? "waiting for master" : st.text };
   return { ...st, brief: st.fact === st.next ? null : st.fact };
 }
 

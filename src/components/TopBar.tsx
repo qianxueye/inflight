@@ -5,7 +5,7 @@ import { GROUP_LABEL, type GroupBy, ORDER_LABEL, type OrderBy, type Summary } fr
 import { formatClock, formatIn } from "../lib/time.ts";
 import "./TopBar.css";
 
-const NEXT_SHOWN = 4;
+const NEXT_SHOWN = 3;
 
 interface Props {
   summary: Summary;
