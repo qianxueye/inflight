@@ -1,0 +1,114 @@
+:root {
+  --bg: #0c0c0d;
+  --bg-raised: #131315;
+  --bg-hover: #17171a;
+  --bg-selected: #1b1b1f;
+  --line: #1f1f23;
+  --line-strong: #2a2a2f;
+  --text: #e7e7ea;
+  --text-2: #9b9ba4;
+  --text-3: #63636d;
+  --text-4: #44444c;
+
+  --attention: #e2a336;
+  --danger: #e5484d;
+  --live: #4cc38a;
+  --queue: #8b93ff;
+  --now: #e7e7ea;
+
+  --stage-local: #26262b;
+  --stage-checks: #2c2e35;
+  --stage-ready: rgba(226, 163, 54, 0.09);
+  --stage-queue: rgba(139, 147, 255, 0.17);
+  --stage-verify: rgba(139, 147, 255, 0.09);
+  --stage-deploy: rgba(76, 195, 138, 0.18);
+  --stage-failure: rgba(229, 72, 77, 0.16);
+
+  --gutter: 440px;
+  --row: 60px;
+  --header: 52px;
+  --axis: 40px;
+
+  --font: "Inter", "Inter Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --mono: "Berkeley Mono", "SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  color-scheme: dark;
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text);
+  background: var(--bg);
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: -0.01em;
+}
+
+.tone-neutral {
+  color: var(--text-2);
+}
+.tone-attention {
+  color: var(--attention);
+}
+.tone-danger {
+  color: var(--danger);
+}
+.tone-live {
+  color: var(--live);
+}
+.tone-muted {
+  color: var(--text-3);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: #232327;
+  border-radius: 10px;
+  border: 3px solid var(--bg);
+}
+::-webkit-scrollbar-corner,
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.boot {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--text-3);
+}

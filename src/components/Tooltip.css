@@ -1,0 +1,83 @@
+.tooltip {
+  position: fixed;
+  z-index: 50;
+  min-width: 220px;
+  max-width: 360px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(24, 24, 27, 0.92);
+  backdrop-filter: blur(16px) saturate(1.4);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.07),
+    0 12px 32px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+  font-size: 12px;
+  animation: tt-in 120ms var(--ease);
+}
+@keyframes tt-in {
+  from {
+    opacity: 0;
+    translate: 0 2px;
+  }
+}
+
+.tt-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+  font-weight: 500;
+  color: var(--text);
+}
+.tt-outcome {
+  color: var(--text-3);
+  font-weight: 400;
+}
+.tt-row {
+  color: var(--text-2);
+}
+.tt-dim {
+  color: var(--text-3);
+}
+
+.tt-lanes {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-strong);
+  display: grid;
+  gap: 4px;
+}
+.tt-lane {
+  display: grid;
+  grid-template-columns: 150px 1fr 40px;
+  align-items: center;
+  gap: 8px;
+}
+.tt-lane-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+.tt-lane-track {
+  height: 4px;
+}
+.tt-lane-bar {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--text-4);
+}
+.tt-lane-bar.o-failure {
+  background: var(--danger);
+}
+.tt-lane-bar.o-running {
+  background: var(--text-2);
+}
+.tt-lane-dur {
+  text-align: right;
+  color: var(--text-3);
+}
+.tt-more {
+  color: var(--text-4);
+}

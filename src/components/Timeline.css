@@ -1,0 +1,195 @@
+.scroller {
+  height: calc(100% - var(--header));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.canvas {
+  position: relative;
+  min-height: 100%;
+}
+
+.axis-row {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  height: var(--axis);
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.corner {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  flex: none;
+  width: var(--gutter);
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+}
+.axis {
+  position: relative;
+  flex: none;
+}
+.tick-label {
+  position: absolute;
+  bottom: 9px;
+  translate: -50% 0;
+  font-size: 11px;
+  color: var(--text-4);
+  white-space: nowrap;
+}
+.tick-label.hour {
+  color: var(--text-3);
+}
+.tick-label .day {
+  color: var(--text-2);
+  font-weight: 500;
+}
+.now-label {
+  position: absolute;
+  bottom: 6px;
+  translate: -50% 0;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--now);
+  color: var(--bg);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.body {
+  position: relative;
+}
+.grid {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--gutter);
+  pointer-events: none;
+}
+.gridline {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed var(--line);
+}
+.gridline.midnight {
+  border-left: 1px solid var(--line-strong);
+}
+.future {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  background: repeating-linear-gradient(-45deg, transparent 0 6px, rgba(255, 255, 255, 0.012) 6px 12px);
+}
+.now-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--now);
+  opacity: 0.55;
+}
+
+.group-head {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  text-align: left;
+}
+.group:first-of-type .group-head {
+  border-top: 0;
+}
+.group-title {
+  position: sticky;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 20px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.group-needs .group-title {
+  color: var(--attention);
+}
+.group-count {
+  color: var(--text-3);
+  font-weight: 400;
+}
+.chev {
+  color: var(--text-3);
+  transition: rotate 160ms var(--ease);
+}
+.chev.open {
+  rotate: 90deg;
+}
+
+.row {
+  position: relative;
+  display: flex;
+  height: var(--row);
+}
+.row:hover {
+  background: rgba(255, 255, 255, 0.015);
+}
+.row.selected {
+  background: rgba(255, 255, 255, 0.03);
+}
+.gutter {
+  position: sticky;
+  left: 0;
+  z-index: 5;
+  flex: none;
+  width: var(--gutter);
+  height: 100%;
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+}
+.row:hover .gutter {
+  background: var(--bg-hover);
+}
+.row.selected .gutter {
+  background: var(--bg-selected);
+  box-shadow: inset 2px 0 0 var(--text-2);
+}
+.group-landed .row,
+.group-quiet .row {
+  opacity: 0.72;
+}
+.group-landed .row:hover,
+.group-quiet .row:hover,
+.group-landed .row.selected {
+  opacity: 1;
+}
+
+/* Landed and quiet work is history: one line, the rail only. */
+.group-landed .row,
+.group-quiet .row {
+  height: 38px;
+}
+.group-landed .row-label .line2,
+.group-quiet .row-label .line2 {
+  display: none;
+}
+.group-landed .track,
+.group-quiet .track {
+  height: 38px;
+  --rail-top: 9px;
+}
+.group-landed .activity,
+.group-landed .local-run,
+.group-landed .tick,
+.group-quiet .activity,
+.group-quiet .local-run,
+.group-quiet .tick {
+  display: none;
+}

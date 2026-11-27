@@ -1,0 +1,43 @@
+import type { Outcome, StageKind, StageMedians } from "../model.ts";
+
+export const STAGE_LABEL: Record<StageKind, string> = {
+  local: "Local",
+  checks: "Checks",
+  ready: "Ready",
+  queue: "Queue",
+  verify: "Master",
+  deploy: "Deploy",
+};
+
+export const STAGE_FILL: Record<StageKind, string> = {
+  local: "var(--stage-local)",
+  checks: "var(--stage-checks)",
+  ready: "var(--stage-ready)",
+  queue: "var(--stage-queue)",
+  verify: "var(--stage-verify)",
+  deploy: "var(--stage-deploy)",
+};
+
+export const STAGE_INK: Record<StageKind, string> = {
+  local: "var(--text-3)",
+  checks: "var(--text-2)",
+  ready: "var(--attention)",
+  queue: "var(--queue)",
+  verify: "#a4aaf5",
+  deploy: "var(--live)",
+};
+
+export const OUTCOME_LABEL: Record<Outcome, string> = {
+  success: "passed",
+  failure: "failed",
+  cancelled: "cancelled",
+  running: "running",
+  queued: "waiting for a runner",
+};
+
+export const MEDIAN_OF: Partial<Record<StageKind, keyof StageMedians>> = {
+  checks: "checks",
+  queue: "queue",
+  verify: "verify",
+  deploy: "deploy",
+};

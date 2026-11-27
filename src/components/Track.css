@@ -1,0 +1,180 @@
+.track {
+  --rail-top: 14px;
+  position: relative;
+  height: var(--row);
+  flex: none;
+}
+
+/* The PR's whole life: a quiet rail the stages sit on. */
+.bar {
+  position: absolute;
+  top: var(--rail-top);
+  height: 22px;
+  border-radius: 6px;
+  background: var(--bg-raised);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.bar-merged,
+.bar-closed {
+  background: transparent;
+}
+
+.seg {
+  position: absolute;
+  top: var(--rail-top);
+  height: 22px;
+  border-radius: 6px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  cursor: default;
+  transition: filter 120ms var(--ease);
+}
+.seg:hover {
+  filter: brightness(1.35);
+}
+.seg-failure {
+  box-shadow: inset 0 0 0 1px rgba(229, 72, 77, 0.45);
+}
+.seg-cancelled {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 4px,
+    rgba(255, 255, 255, 0.035) 4px 8px
+  ) !important;
+  color: var(--text-3) !important;
+}
+.seg-live::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+  background-size: 200% 100%;
+  animation: sweep 2.4s linear infinite;
+}
+@keyframes sweep {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+.seg-label {
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  letter-spacing: 0.005em;
+}
+
+/* What the machines will do next, from the last week's runs. */
+.seg-forecast {
+  position: absolute;
+  top: var(--rail-top);
+  height: 22px;
+  border-radius: 6px;
+  border: 1px dashed currentColor;
+  opacity: 0.45;
+  background: linear-gradient(90deg, color-mix(in srgb, currentColor 10%, transparent), transparent);
+}
+.seg-forecast.overdue {
+  color: var(--danger) !important;
+  opacity: 0.8;
+}
+.eta {
+  position: absolute;
+  top: calc(var(--rail-top) + 3px);
+  font-size: 11px;
+  color: var(--text-2);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.marker {
+  position: absolute;
+  top: calc(var(--rail-top) + 11px);
+  width: 9px;
+  height: 9px;
+  margin: -4.5px 0 0 -4.5px;
+  transform: rotate(45deg);
+  border-radius: 1.5px;
+  z-index: 2;
+}
+.marker::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+.marker-opened {
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  background: var(--text-3);
+}
+.marker-enqueued {
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1.5px var(--queue);
+}
+.marker-ejected {
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1.5px var(--danger);
+}
+.marker-merged {
+  background: var(--text);
+}
+.marker-deployed {
+  background: var(--live);
+  border-radius: 50%;
+  transform: none;
+}
+
+/* Under the rail: when an agent was working this branch, and what it ran locally. */
+.activity {
+  position: absolute;
+  top: 44px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--text-4);
+}
+.activity::before {
+  content: "";
+  position: absolute;
+  inset: -5px 0;
+}
+.activity-live {
+  background: var(--text-2);
+}
+.local-run {
+  position: absolute;
+  top: 42px;
+  height: 6px;
+  border-radius: 3px;
+  background: #3a3a42;
+  z-index: 1;
+}
+.local-run.failed {
+  background: rgba(229, 72, 77, 0.55);
+}
+.tick {
+  position: absolute;
+  top: 41px;
+  width: 2px;
+  height: 8px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text-3);
+  z-index: 1;
+}
+.tick::before {
+  content: "";
+  position: absolute;
+  inset: -4px -4px;
+}
+.tick-commit {
+  background: var(--text-2);
+}
+.tick.failed {
+  background: var(--danger);
+}

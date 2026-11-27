@@ -1,0 +1,291 @@
+import { execFileSync } from "node:child_process";
+import { createReadStream, existsSync, readdirSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
+import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
+import type { MarkerKind, Session, Tool } from "../src/model.ts";
+
+const HOME = homedir();
+const CLAUDE_PROJECTS = join(HOME, ".claude/projects");
+const CONDUCTOR_DB = join(HOME, "Library/Application Support/com.conductor.app/conductor.db");
+const OPENCODE_DB = join(HOME, ".local/share/opencode/opencode.db");
+const ACTIVITY_GAP_MS = 10 * 60 * 1000;
+
+/** A command an agent ran locally that matters to a PR's path to master. */
+export interface LocalEvent {
+  sessionId: string;
+  branch: string | null;
+  kind: Extract<MarkerKind, "commit" | "push" | "gate">;
+  at: string;
+  durationMs: number;
+  ok: boolean;
+  label: string;
+}
+
+export interface SessionData {
+  sessions: Session[];
+  /** Every branch each session was on while it worked, for linking to PRs. */
+  branchesBySession: Map<string, Set<string>>;
+  /** Conductor's own workspace-to-PR links. */
+  prsBySession: Map<string, Set<number>>;
+  localEvents: LocalEvent[];
+}
+
+const GATE_PATTERNS: Array<[RegExp, string]> = [
+  [/mise (?:run )?ci:local(?:\s+--only[ =](\S+))?/, "ci:local"],
+  [/mise (?:run )?test:one/, "test:one"],
+  [/mise (?:run )?mutation:one/, "mutation:one"],
+  [/mise (?:run )?(?:lint:py|lint|type-check|ratchets)\b/, "lint"],
+  [/mise (?:run )?pre-commit\b/, "pre-commit"],
+];
+
+function classify(command: string): { kind: LocalEvent["kind"]; label: string } | null {
+  if (/\bgit commit\b/.test(command)) return { kind: "commit", label: "commit + hooks" };
+  if (/\bgit push\b/.test(command)) return { kind: "push", label: "push" };
+  for (const [re, name] of GATE_PATTERNS) {
+    const m = command.match(re);
+    if (m) return { kind: "gate", label: m[1] ? `${name} ${m[1]}` : name };
+  }
+  return null;
+}
+
+function isGaiaPath(path: string): boolean {
+  return path.split("/").some((seg) => seg === "gaia" || seg.startsWith("gaia."));
+}
+
+function bursts(times: number[]): Array<[string, string]> {
+  const sorted = [...times].sort((a, b) => a - b);
+  const out: Array<[string, string]> = [];
+  let start = sorted[0];
+  let prev = sorted[0];
+  for (const t of sorted.slice(1)) {
+    if (t - prev > ACTIVITY_GAP_MS) {
+      out.push([new Date(start).toISOString(), new Date(prev).toISOString()]);
+      start = t;
+    }
+    prev = t;
+  }
+  if (start !== undefined) out.push([new Date(start).toISOString(), new Date(prev).toISOString()]);
+  return out;
+}
+
+interface ConductorSession {
+  id: string;
+  title: string;
+  claudeSessionId: string | null;
+  status: string;
+  model: string | null;
+  workspaceId: string;
+  folder: string;
+  branch: string | null;
+  prs: number[];
+}
+
+function readConductor(): Map<string, ConductorSession> {
+  const db = new DatabaseSync(CONDUCTOR_DB, { readOnly: true });
+  const links = new Map<string, number[]>();
+  for (const row of db
+    .prepare("select workspace_id, number from workspace_pull_requests where unlinked_at is null")
+    .all() as Array<{ workspace_id: string; number: number }>) {
+    links.set(row.workspace_id, [...(links.get(row.workspace_id) ?? []), row.number]);
+  }
+  const rows = db
+    .prepare(
+      `select s.id, s.title, s.claude_session_id, s.status, s.model, w.id as workspace_id,
+              w.directory_name, w.branch
+         from sessions s join workspaces w on w.id = s.workspace_id`,
+    )
+    .all() as Array<Record<string, string | null>>;
+  db.close();
+  const byClaudeId = new Map<string, ConductorSession>();
+  for (const r of rows) {
+    if (!r.claude_session_id) continue;
+    byClaudeId.set(r.claude_session_id, {
+      id: r.id as string,
+      title: r.title as string,
+      claudeSessionId: r.claude_session_id,
+      status: r.status as string,
+      model: r.model,
+      workspaceId: r.workspace_id as string,
+      folder: r.directory_name as string,
+      branch: r.branch,
+      prs: links.get(r.workspace_id as string) ?? [],
+    });
+  }
+  return byClaudeId;
+}
+
+interface TranscriptRead {
+  cwd: string;
+  title: string | null;
+  firstPrompt: string | null;
+  times: number[];
+  timesByBranch: Map<string, number[]>;
+  branches: Set<string>;
+  lastBranch: string | null;
+  events: LocalEvent[];
+}
+
+async function readTranscript(path: string, sessionId: string, sinceMs: number): Promise<TranscriptRead | null> {
+  const pending = new Map<string, { at: string; branch: string | null; kind: LocalEvent["kind"]; label: string }>();
+  const out: TranscriptRead = {
+    cwd: "",
+    title: null,
+    firstPrompt: null,
+    times: [],
+    timesByBranch: new Map(),
+    branches: new Set(),
+    lastBranch: null,
+    events: [],
+  };
+  const lines = createInterface({ input: createReadStream(path), crlfDelay: Infinity });
+  for await (const line of lines) {
+    if (!line) continue;
+    let d: Record<string, unknown>;
+    try {
+      d = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue; // a transcript being written can end mid-line
+    }
+    if (d.type === "ai-title" && typeof d.aiTitle === "string") out.title ??= d.aiTitle;
+    if (d.type === "custom-title" && typeof d.customTitle === "string") out.title = d.customTitle;
+    if (d.type !== "user" && d.type !== "assistant") continue;
+    if (d.isSidechain) continue;
+    if (typeof d.cwd === "string") out.cwd = d.cwd;
+    const ts = typeof d.timestamp === "string" ? Date.parse(d.timestamp) : NaN;
+    const branch = typeof d.gitBranch === "string" && d.gitBranch !== "HEAD" ? d.gitBranch : null;
+    if (Number.isNaN(ts) || ts < sinceMs) continue;
+    out.times.push(ts);
+    if (branch) {
+      const branchTimes = out.timesByBranch.get(branch) ?? [];
+      branchTimes.push(ts);
+      out.timesByBranch.set(branch, branchTimes);
+      out.branches.add(branch);
+      out.lastBranch = branch;
+    }
+    const content = (d.message as { content?: unknown } | undefined)?.content;
+    if (typeof content === "string" && d.type === "user") out.firstPrompt ??= content.slice(0, 120);
+    if (!Array.isArray(content)) continue;
+    for (const block of content as Array<Record<string, unknown>>) {
+      if (block.type === "tool_use" && block.name === "Bash") {
+        const command = String((block.input as { command?: string })?.command ?? "");
+        const c = classify(command);
+        if (c) pending.set(block.id as string, { at: d.timestamp as string, branch, ...c });
+      }
+      if (block.type === "tool_result") {
+        const p = pending.get(block.tool_use_id as string);
+        if (!p) continue;
+        pending.delete(block.tool_use_id as string);
+        out.events.push({
+          sessionId,
+          branch: p.branch,
+          kind: p.kind,
+          at: p.at,
+          durationMs: ts - Date.parse(p.at),
+          ok: block.is_error !== true,
+          label: p.label,
+        });
+      }
+    }
+  }
+  return out.times.length ? out : null;
+}
+
+function currentBranch(dir: string): string | null {
+  if (!existsSync(dir)) return null;
+  try {
+    return execFileSync("git", ["-C", dir, "branch", "--show-current"], { encoding: "utf8" }).trim() || null;
+  } catch {
+    return null; // the folder is no longer a git checkout
+  }
+}
+
+function readOpenCode(sinceMs: number): Session[] {
+  if (!existsSync(OPENCODE_DB)) return [];
+  const db = new DatabaseSync(OPENCODE_DB, { readOnly: true });
+  const rows = db
+    .prepare(
+      `select id, title, directory, model, time_created, time_updated, time_busy
+         from session_v2 where time_updated >= ? and parent_id is null and time_archived is null and tokens_input > 0`,
+    )
+    .all(sinceMs) as Array<Record<string, string | number | null>>;
+  db.close();
+  return rows
+    .filter((r) => isGaiaPath(String(r.directory)))
+    .map((r) => {
+      const start = new Date(Number(r.time_created)).toISOString();
+      const end = new Date(Number(r.time_updated)).toISOString();
+      const model = r.model ? (JSON.parse(String(r.model)) as { id?: string }).id ?? null : null;
+      return {
+        id: String(r.id),
+        tool: "opencode" as const,
+        title: String(r.title || "Untitled"),
+        folder: basename(String(r.directory)),
+        branch: currentBranch(String(r.directory)),
+        state: r.time_busy ? ("running" as const) : ("idle" as const),
+        model,
+        start,
+        end,
+        activity: [[start, end]] as Array<[string, string]>,
+        branchActivity: {} as Record<string, Array<[string, string]>>,
+      };
+    });
+}
+
+function conductorState(status: string): Session["state"] {
+  if (status === "working") return "running";
+  if (status === "needs_user" || status === "waiting_for_user") return "waiting";
+  return "idle";
+}
+
+export async function collectSessions(sinceMs: number): Promise<SessionData> {
+  const conductor = readConductor();
+  const data: SessionData = {
+    sessions: [],
+    branchesBySession: new Map(),
+    prsBySession: new Map(),
+    localEvents: [],
+  };
+  const files = readdirSync(CLAUDE_PROJECTS, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .flatMap((d) => {
+      const full = join(CLAUDE_PROJECTS, d.name);
+      return readdirSync(full)
+        .filter((f) => f.endsWith(".jsonl"))
+        .map((f) => join(full, f));
+    });
+  for (const file of files) {
+    if (statSync(file).mtimeMs < sinceMs) continue;
+    const claudeId = basename(file, ".jsonl");
+    const t = await readTranscript(file, claudeId, sinceMs);
+    if (!t || !isGaiaPath(t.cwd)) continue;
+    const c = conductor.get(claudeId);
+    const tool: Tool = c ? "conductor" : t.cwd.includes("/.bb-plugins/") ? "bb" : "claude-code";
+    const id = c?.id ?? claudeId;
+    const times = t.times;
+    data.sessions.push({
+      id,
+      tool,
+      title: c?.title ?? t.title ?? t.firstPrompt ?? "Untitled",
+      folder: c?.folder ?? basename(t.cwd),
+      branch: t.lastBranch ?? c?.branch ?? null,
+      state: c ? conductorState(c.status) : Date.now() - Math.max(...times) < 2 * 60 * 1000 ? "running" : "idle",
+      model: c?.model ?? null,
+      start: new Date(Math.min(...times)).toISOString(),
+      end: new Date(Math.max(...times)).toISOString(),
+      activity: bursts(times),
+      branchActivity: Object.fromEntries([...t.timesByBranch].map(([b, ts]) => [b, bursts(ts)])),
+      url: c ? `conductor://workspace?id=${c.workspaceId}&session=${c.id}` : undefined,
+    });
+    data.branchesBySession.set(id, t.branches);
+    if (c) data.prsBySession.set(id, new Set(c.prs));
+    data.localEvents.push(...t.events.map((e) => ({ ...e, sessionId: id })));
+  }
+  for (const s of readOpenCode(sinceMs)) {
+    if (s.branch) s.branchActivity[s.branch] = s.activity;
+    data.sessions.push(s);
+    data.branchesBySession.set(s.id, new Set(s.branch ? [s.branch] : []));
+  }
+  return data;
+}
