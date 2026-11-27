@@ -1,69 +1,156 @@
 .topbar {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 28px;
+  gap: 24px;
   height: var(--header);
-  padding: 0 16px 0 20px;
-  border-bottom: 1px solid var(--line);
+  padding: 0 20px 0 24px;
 }
-.brand {
+
+.stats {
   display: flex;
-  align-items: baseline;
+  gap: 20px;
+}
+.stat {
+  display: flex;
+  align-items: center;
   gap: 8px;
-  width: calc(var(--gutter) - 48px);
-}
-.wordmark {
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-.repo {
-  color: var(--text-3);
-}
-.facts {
-  flex: 1;
-  display: flex;
-  gap: 22px;
-  color: var(--text-2);
   white-space: nowrap;
+}
+.stat-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.stat-n {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  font-variation-settings: "ROND" 80, "opsz" 32;
+}
+.stat-label {
+  color: var(--text-2);
+}
+.stat.zero .stat-n,
+.stat.zero .stat-label {
+  color: var(--text-4);
+}
+
+.queue-lane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 28px;
+  border-left: 1px solid var(--hairline);
   overflow: hidden;
 }
-.fact.zero {
-  color: var(--text-3);
+.queue-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-right: 4px;
+  color: var(--queue);
+  font-weight: 550;
+  white-space: nowrap;
 }
-.fact-n {
-  font-weight: 600;
+.queue-empty {
+  color: var(--text-4);
 }
+.queue-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px 0 5px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--stage-queue);
+  color: var(--text);
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 150ms var(--ease);
+}
+.queue-chip:hover {
+  background: rgba(154, 161, 255, 0.3);
+}
+.queue-chip.slow {
+  background: var(--stage-failure);
+}
+.queue-pos {
+  display: grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--queue);
+  font-size: 12px;
+}
+.queue-eta {
+  color: var(--text-2);
+  font-weight: 450;
+}
+
 .controls {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.stamp {
-  margin-right: 6px;
+.segmented {
+  display: flex;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--surface-2);
+}
+.segmented button {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.segmented button.on {
+  background: var(--surface-3);
+  color: var(--text);
 }
 .ctl {
-  height: 26px;
-  padding: 0 10px;
+  height: 34px;
+  padding: 0 14px;
   border: 0;
-  border-radius: 7px;
-  background: var(--bg-raised);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+  border-radius: 11px;
+  background: var(--surface-2);
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
 }
 .ctl:hover {
+  background: var(--surface-3);
   color: var(--text);
-  background: var(--bg-selected);
 }
 .ctl.icon {
   display: grid;
   place-items: center;
-  width: 26px;
+  width: 34px;
   padding: 0;
 }
 .zoom {
   display: flex;
-  gap: 2px;
+  gap: 4px;
+}
+.stamp {
+  margin-left: 6px;
+  color: var(--text-3);
+  font-size: 13px;
+  white-space: nowrap;
 }

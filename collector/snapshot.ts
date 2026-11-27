@@ -135,7 +135,7 @@ function buildPr(
   for (const at of enqueues) {
     const green = greenChecks.filter((s) => s.end! <= at).at(-1);
     if (green && green.end! > previousEnqueue)
-      spans.push({ kind: "ready", start: green.end!, end: at, outcome: "success", label: "Ready to merge" });
+      spans.push({ kind: "ready", start: green.end!, end: at, outcome: "success", label: "Green, waiting to queue" });
     previousEnqueue = at;
   }
   const inQueue = g.mergeQueueEntry !== null;
@@ -144,7 +144,7 @@ function buildPr(
   const waitingToQueue =
     g.state === "OPEN" && !g.isDraft && !inQueue && lastGreen !== undefined && lastCi === lastGreen && lastGreen.end! > previousEnqueue;
   if (waitingToQueue)
-    spans.push({ kind: "ready", start: lastGreen.end!, end: null, outcome: "running", label: "Ready to merge" });
+    spans.push({ kind: "ready", start: lastGreen.end!, end: null, outcome: "running", label: "Green, waiting to queue" });
 
   let master: GhRun | null = null;
   if (g.mergeCommit && g.state === "MERGED") {

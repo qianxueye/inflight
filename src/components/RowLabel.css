@@ -3,14 +3,12 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 3px;
-  width: 100%;
+  gap: 4px;
   height: 100%;
-  padding: 0 20px;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  cursor: default;
+  padding: 0 20px 0 22px;
+}
+.row-label.stack-child {
+  padding-left: 42px;
 }
 
 .line1,
@@ -18,21 +16,7 @@
   display: flex;
   align-items: center;
   min-width: 0;
-  gap: 8px;
-}
-
-.dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.dot.tone-neutral {
-  color: var(--text-3);
-}
-.dot.tone-muted {
-  color: var(--text-4);
+  gap: 9px;
 }
 
 .title {
@@ -41,58 +25,112 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 500;
+  font-size: 14.5px;
+  font-weight: 550;
   color: var(--text);
-}
-.state-merged .title,
-.state-closed .title {
-  color: var(--text-2);
-  font-weight: 450;
 }
 
 .status {
   flex: none;
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
 }
 
 .line2 {
-  padding-left: 14px;
-  font-size: 12px;
+  padding-left: 25px;
+  font-size: 13px;
   color: var(--text-3);
 }
 .pr-number {
   flex: none;
   color: var(--text-3);
 }
-.who {
-  flex: none;
+.agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   color: var(--text-3);
 }
-.who.live {
-  color: var(--text-2);
-}
-.who.none {
-  color: var(--text-4);
-}
-.session-title {
-  min-width: 0;
+.agent-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-3);
 }
-.more,
-.stack-ref {
-  flex: none;
+.agent.live {
+  color: var(--text-2);
+}
+.agent.none {
   color: var(--text-4);
 }
+.more {
+  color: var(--text-4);
+}
+.chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 550;
+}
+.stack-chip {
+  color: var(--stack);
+  background: color-mix(in srgb, var(--stack) 14%, transparent);
+}
+.detail {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-3);
+  white-space: nowrap;
+}
 
-.stack-elbow {
+/* A stack is one thread of colour down the left edge, with an elbow into each upper PR. */
+.stack-rail {
   position: absolute;
+  left: 9px;
   top: 0;
-  width: 9px;
-  height: 22px;
-  border-left: 1px solid var(--line-strong);
-  border-bottom: 1px solid var(--line-strong);
-  border-bottom-left-radius: 5px;
+  bottom: 0;
+  width: 2px;
+  background: var(--stack);
+  opacity: 0.55;
+}
+.row-label:not(.stack-child) .stack-rail {
+  top: 50%;
+}
+.stack-child .stack-rail::after {
+  content: "";
+  position: absolute;
+  top: 18px;
+  left: 0;
+  width: 14px;
+  height: 2px;
+  background: var(--stack);
+}
+
+.row-label.history {
+  padding-left: 22px;
+}
+.history .line1 {
+  gap: 10px;
+}
+.history .pr-number {
+  font-size: 13px;
+}
+.history .title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.history .status {
+  font-size: 13px;
+  font-weight: 550;
 }

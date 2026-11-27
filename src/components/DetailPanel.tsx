@@ -1,8 +1,9 @@
-import { ArrowUpRight, X } from "lucide-react";
+import { ArrowUpRight01Icon, Cancel01Icon, Github01Icon } from "@theexperiencecompany/gaia-icons/stroke-rounded";
 import type { Snapshot, Span } from "../model.ts";
 import type { Row } from "../lib/derive.ts";
 import { MEDIAN_OF, STAGE_INK } from "../lib/stage.ts";
 import { TOOL_NAME } from "../lib/tools.ts";
+import { PrStateIcon, StatusIcon, ToolIcon } from "./icons.tsx";
 import { formatClock, formatDuration, ms } from "../lib/time.ts";
 import "./DetailPanel.css";
 
@@ -36,29 +37,35 @@ export function DetailPanel({ row, snap, now, onClose, onJump }: Props) {
   const { pr, sessions, status, forecast } = row;
   const path = pr.spans.filter((s) => s.kind !== "local");
   const local = pr.markers.filter((m) => m.kind === "commit" || m.kind === "gate");
+  const commits = local.filter((m) => m.kind === "commit").length;
   const hookTime = local.filter((m) => m.kind === "commit").reduce((a, m) => a + (m.durationMs ?? 0), 0);
   return (
     <aside className="panel">
       <header className="panel-head">
         <div className="panel-meta">
-          <span className="mono">#{pr.number}</span>
+          <PrStateIcon pr={pr} />
+          <span className="num">#{pr.number}</span>
           <span className="mono branch">{pr.branch}</span>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
-            <X size={14} />
+            <Cancel01Icon size={16} strokeWidth={2} />
           </button>
         </div>
         <h2>{pr.title}</h2>
-        <div className={`panel-status tone-${status.tone}`}>{status.text}</div>
+        <div className={`panel-status tone-${status.tone}`}>
+          <StatusIcon kind={status.kind} />
+          <span>{status.text}</span>
+          {status.detail && <span className="panel-detail">· {status.detail}</span>}
+        </div>
         <div className="panel-links">
           <a href={pr.url} target="_blank" rel="noreferrer">
-            GitHub <ArrowUpRight size={12} />
+            <Github01Icon size={15} strokeWidth={1.9} /> GitHub <ArrowUpRight01Icon size={13} strokeWidth={2} />
           </a>
           {sessions
             .filter((s) => s.url)
             .slice(0, 1)
             .map((s) => (
               <a key={s.id} href={s.url}>
-                Open in {TOOL_NAME[s.tool]} <ArrowUpRight size={12} />
+                <ToolIcon tool={s.tool} /> Open in {TOOL_NAME[s.tool]} <ArrowUpRight01Icon size={13} strokeWidth={2} />
               </a>
             ))}
           <span className="diffstat num">
@@ -96,7 +103,7 @@ export function DetailPanel({ row, snap, now, onClose, onJump }: Props) {
                       <span className="tone-danger">failed in {failedLanes.slice(0, 3).join(", ")}</span>
                     )}
                     {s.outcome === "cancelled" && <span>cancelled by a newer push</span>}
-                    {s.outcome === "running" && <span>running now</span>}
+                    {s.outcome === "running" && <span>{s.kind === "ready" ? "waiting for you to queue it" : "running now"}</span>}
                     {s.behindPr !== undefined && (
                       <span>
                         behind <PrLink n={s.behindPr} onJump={onJump} /> in the queue
@@ -157,17 +164,18 @@ export function DetailPanel({ row, snap, now, onClose, onJump }: Props) {
         <h3>Agents</h3>
         {sessions.length === 0 && <p className="panel-empty">No local session worked on this branch in the window.</p>}
         {sessions.map((s) => {
-          const active = s.activity.reduce((a, [b, e]) => a + ms(e) - ms(b), 0);
+          const active = (s.branchActivity[pr.branch] ?? []).reduce((a, [b, e]) => a + ms(e) - ms(b), 0);
           return (
-            <div key={s.id} className="agent">
-              <div className="agent-line">
-                <span className={`dot ${s.state === "running" ? "tone-live" : "tone-muted"}`} />
-                <span className="agent-title">{s.title}</span>
+            <div key={s.id} className="panel-agent">
+              <div className="panel-agent-line">
+                <ToolIcon tool={s.tool} size={16} />
+                <span className="panel-agent-title">{s.title}</span>
               </div>
-              <div className="agent-sub num">
-                {TOOL_NAME[s.tool]} · {s.folder}
-                {s.model && ` · ${s.model}`} · {s.state === "running" ? "working now" : `last active ${formatClock(ms(s.end))}`} ·{" "}
-                {formatDuration(active)} active
+              <div className="panel-agent-sub num">
+                {TOOL_NAME[s.tool]} · {s.folder} · on {s.branch ?? "no branch"}
+                {s.model && ` · ${s.model}`}
+                <br />
+                {s.state === "running" ? "working now" : `last active ${formatClock(ms(s.end))}`} · {formatDuration(active)} active on this PR
               </div>
             </div>
           );
@@ -179,7 +187,7 @@ export function DetailPanel({ row, snap, now, onClose, onJump }: Props) {
           <h3>
             On the agent's machine
             <span className="h3-aside num">
-              {local.filter((m) => m.kind === "commit").length} commits · {formatDuration(hookTime)} in hooks
+              {commits} {commits === 1 ? "commit" : "commits"} · {formatDuration(hookTime)} in hooks
             </span>
           </h3>
           <ul className="local-list">

@@ -3,7 +3,7 @@ import type { Outcome, StageKind, StageMedians } from "../model.ts";
 export const STAGE_LABEL: Record<StageKind, string> = {
   local: "Local",
   checks: "Checks",
-  ready: "Ready",
+  ready: "Waiting",
   queue: "Queue",
   verify: "Master",
   deploy: "Deploy",
@@ -41,3 +41,5 @@ export const MEDIAN_OF: Partial<Record<StageKind, keyof StageMedians>> = {
   verify: "verify",
   deploy: "deploy",
 };
+
+export const stackColor = (hue: number): string => `hsl(${hue} 70% 68%)`;

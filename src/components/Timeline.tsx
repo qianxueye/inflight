@@ -1,19 +1,20 @@
-import { ChevronRight } from "lucide-react";
+import { ArrowRight01Icon } from "@theexperiencecompany/gaia-icons/stroke-rounded";
 import { type RefObject, useState } from "react";
-import { GROUP_TITLES, type GroupKey, type Row } from "../lib/derive.ts";
-import { formatClock, formatDay, HOUR, type Scale, tickStep } from "../lib/time.ts";
+import { type Group, lastSpanOf } from "../lib/derive.ts";
+import { formatClock, formatDay, HOUR, ms, type Scale, tickStep } from "../lib/time.ts";
 import type { OnHover } from "./hover.ts";
+import { ToolIcon } from "./icons.tsx";
+import { Legend } from "./Legend.tsx";
 import { RowLabel } from "./RowLabel.tsx";
 import { Track } from "./Track.tsx";
 import "./Timeline.css";
 
-const COLLAPSED_BY_DEFAULT: GroupKey[] = ["quiet"];
-
 interface Props {
-  groups: Map<GroupKey, Row[]>;
+  groups: Group[];
   scale: Scale;
   now: number;
   selected: number | null;
+  showAgent: boolean;
   onSelect: (pr: number) => void;
   onHover: OnHover;
   scrollRef: RefObject<HTMLDivElement | null>;
@@ -21,16 +22,15 @@ interface Props {
 
 function Axis({ scale, now }: { scale: Scale; now: number }) {
   const step = tickStep(scale.pxPerMin);
-  const first = Math.ceil(scale.start / step) * step;
   const ticks: number[] = [];
-  for (let t = first; t <= scale.end; t += step) ticks.push(t);
+  for (let t = Math.ceil(scale.start / step) * step; t <= scale.end; t += step) ticks.push(t);
   return (
     <div className="axis" style={{ width: scale.width }}>
       {ticks.map((t) => {
-        const midnight = new Date(t).getHours() === 0 && new Date(t).getMinutes() === 0;
-        const onHour = t % HOUR === 0;
+        const d = new Date(t);
+        const midnight = d.getHours() === 0 && d.getMinutes() === 0;
         return (
-          <div key={t} className={`tick-label num${onHour ? " hour" : ""}`} style={{ left: scale.x(t) }}>
+          <div key={t} className={`tick-label num${t % HOUR === 0 ? " hour" : ""}`} style={{ left: scale.x(t) }}>
             {midnight ? <span className="day">{formatDay(t)}</span> : formatClock(t)}
           </div>
         );
@@ -43,9 +43,9 @@ function Axis({ scale, now }: { scale: Scale; now: number }) {
 }
 
 function Grid({ scale, now }: { scale: Scale; now: number }) {
-  const first = Math.ceil(scale.start / HOUR) * HOUR;
+  const step = Math.max(HOUR, tickStep(scale.pxPerMin));
   const lines: number[] = [];
-  for (let t = first; t <= scale.end; t += HOUR) lines.push(t);
+  for (let t = Math.ceil(scale.start / step) * step; t <= scale.end; t += step) lines.push(t);
   return (
     <div className="grid" style={{ width: scale.width }}>
       {lines.map((t) => (
@@ -57,54 +57,79 @@ function Grid({ scale, now }: { scale: Scale; now: number }) {
   );
 }
 
-export function Timeline({ groups, scale, now, selected, onSelect, onHover, scrollRef }: Props) {
-  const [collapsed, setCollapsed] = useState<Set<GroupKey>>(new Set(COLLAPSED_BY_DEFAULT));
-  const toggle = (k: GroupKey) =>
-    setCollapsed((prev) => {
+function latestLive(group: Group): number | null {
+  const ends = group.rows.map((r) => lastSpanOf(r.pr, ["deploy"])).filter((d) => d?.outcome === "success" && d.end);
+  return ends.length ? Math.max(...ends.map((d) => ms(d!.end!))) : null;
+}
+
+function GroupTitle({ group, collapsed }: { group: Group; collapsed: boolean }) {
+  const s = group.session;
+  const lastLive = group.history && collapsed ? latestLive(group) : null;
+  return (
+    <span className="group-title">
+      <ArrowRight01Icon size={14} strokeWidth={2.2} className={`chev${collapsed ? "" : " open"}`} />
+      {s && <ToolIcon tool={s.tool} size={16} />}
+      <span className={`group-name tone-${group.tone === "muted" || group.tone === "neutral" ? "plain" : group.tone}`}>{group.title}</span>
+      <span className="group-count num">{group.rows.length}</span>
+      {s && (
+        <span className={`group-meta${s.state === "running" ? " live" : ""}`}>
+          {s.state === "running" ? "working now" : `idle since ${formatClock(ms(s.end))}`}
+        </span>
+      )}
+      {lastLive && <span className="group-meta num">latest live {formatClock(lastLive)}</span>}
+    </span>
+  );
+}
+
+export function Timeline({ groups, scale, now, selected, showAgent, onSelect, onHover, scrollRef }: Props) {
+  const [toggled, setToggled] = useState<Set<string>>(new Set());
+  const isCollapsed = (g: Group) => g.history !== toggled.has(g.key);
+  const toggle = (key: string) =>
+    setToggled((prev) => {
       const next = new Set(prev);
-      if (next.has(k)) next.delete(k);
-      else next.add(k);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
   return (
-    <div className="scroller" ref={scrollRef}>
-      <div className="canvas" style={{ width: `calc(var(--gutter) + ${scale.width}px)` }}>
-        <div className="axis-row">
-          <div className="corner" />
-          <Axis scale={scale} now={now} />
-        </div>
-        <div className="body">
-          <Grid scale={scale} now={now} />
-          {[...groups].map(([key, rows]) => {
-            const isCollapsed = collapsed.has(key);
-            return (
-              <div key={key} className={`group group-${key}`}>
-                <button type="button" className="group-head" onClick={() => toggle(key)}>
-                  <span className="group-title">
-                    <ChevronRight size={12} className={`chev${isCollapsed ? "" : " open"}`} />
-                    {GROUP_TITLES[key]}
-                    <span className="group-count num">{rows.length}</span>
-                  </span>
-                </button>
-                {!isCollapsed &&
-                  rows.map((row) => (
-                    <div
-                      key={row.pr.number}
-                      data-pr={row.pr.number}
-                      className={`row${selected === row.pr.number ? " selected" : ""}`}
-                      onClick={() => onSelect(row.pr.number)}
-                    >
-                      <div className="gutter">
-                        <RowLabel row={row} selected={selected === row.pr.number} />
+    <main className="board">
+      <div className="scroller" ref={scrollRef}>
+        <div className="canvas" style={{ width: `calc(var(--gutter) + ${scale.width}px)` }}>
+          <div className="axis-row">
+            <div className="corner">
+              <Legend />
+            </div>
+            <Axis scale={scale} now={now} />
+          </div>
+          <div className="body">
+            <Grid scale={scale} now={now} />
+            {groups.map((g) => {
+              const collapsed = isCollapsed(g);
+              return (
+                <section key={g.key} className={`group${g.history ? " history" : ""}`}>
+                  <button type="button" className="group-head" onClick={() => toggle(g.key)} aria-expanded={!collapsed}>
+                    <GroupTitle group={g} collapsed={collapsed} />
+                  </button>
+                  {!collapsed &&
+                    g.rows.map((row) => (
+                      <div
+                        key={row.pr.number}
+                        data-pr={row.pr.number}
+                        className={`row${selected === row.pr.number ? " selected" : ""}`}
+                        onClick={() => onSelect(row.pr.number)}
+                      >
+                        <div className="gutter">
+                          <RowLabel row={row} history={g.history} showAgent={showAgent} />
+                        </div>
+                        <Track row={row} scale={scale} now={now} onHover={onHover} history={g.history} />
                       </div>
-                      <Track row={row} scale={scale} now={now} onHover={onHover} />
-                    </div>
-                  ))}
-              </div>
-            );
-          })}
+                    ))}
+                </section>
+              );
+            })}
+          </div>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

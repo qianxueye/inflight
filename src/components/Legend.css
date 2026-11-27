@@ -1,0 +1,29 @@
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  gap: 6px 14px;
+  height: 100%;
+  padding: 0 22px;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.sw {
+  width: 16px;
+  height: 10px;
+  border-radius: 4px;
+}
+.sw-forecast {
+  border: 1px dashed var(--text-3);
+}
+.sw-agent {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--text-2);
+}

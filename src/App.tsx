@@ -3,123 +3,130 @@ import { DetailPanel } from "./components/DetailPanel.tsx";
 import type { HoverState, OnHover } from "./components/hover.ts";
 import { Timeline } from "./components/Timeline.tsx";
 import { Tooltip } from "./components/Tooltip.tsx";
-import { TopBar } from "./components/TopBar.tsx";
-import { buildRows, summarize } from "./lib/derive.ts";
-import { HOUR, makeScale, ms } from "./lib/time.ts";
+import { type GroupMode, TopBar } from "./components/TopBar.tsx";
+import { buildRows, groupByAgent, groupByStatus, summarize } from "./lib/derive.ts";
+import { HOUR, makeScale, MINUTE, ms } from "./lib/time.ts";
 import type { Snapshot } from "./model.ts";
 
 const SNAPSHOT_URL = "/snapshot.json";
-const ZOOM_LEVELS = [0.75, 1.5, 3, 6, 12];
-const DEFAULT_ZOOM = 2;
 const FUTURE = 3 * HOUR;
-const NOW_AT = 0.68;
+/** On load the board shows this much history, so a second display needs no scrolling. */
+const FIT_PAST = 7 * HOUR;
+const FIT_FUTURE = 1.25 * HOUR;
+const NOW_AT = FIT_PAST / (FIT_PAST + FIT_FUTURE);
+const MIN_PX_PER_MIN = 0.3;
+const MAX_PX_PER_MIN = 24;
+/** Trackpad pinch arrives as ctrl+wheel with small deltas; this turns them into a smooth scale factor. */
+const PINCH_SENSITIVITY = 0.012;
+
+const gutterWidth = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--gutter"));
+const clampZoom = (z: number) => Math.min(MAX_PX_PER_MIN, Math.max(MIN_PX_PER_MIN, z));
 
 function Board({ snap }: { snap: Snapshot }) {
   const now = ms(snap.generatedAt);
-  const [zoom, setZoom] = useState(DEFAULT_ZOOM);
+  const [pxPerMin, setPxPerMin] = useState<number | null>(null);
+  const [mode, setMode] = useState<GroupMode>("status");
   const [selected, setSelected] = useState<number | null>(null);
   const [hover, setHover] = useState<HoverState | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ t: number; offset: number } | null>(null);
 
-  const groups = useMemo(() => buildRows(snap, now), [snap, now]);
-  const summary = useMemo(() => summarize(groups), [groups]);
-  const ordered = useMemo(() => [...groups.values()].flat(), [groups]);
+  const rows = useMemo(() => buildRows(snap, now), [snap, now]);
+  const groups = useMemo(() => (mode === "status" ? groupByStatus(rows) : groupByAgent(rows)), [rows, mode]);
+  const summary = useMemo(() => summarize(rows), [rows]);
+  const ordered = useMemo(() => groups.flatMap((g) => (g.history ? [] : g.rows)), [groups]);
   const start = Math.floor(ms(snap.windowStart) / HOUR) * HOUR;
-  const scale = useMemo(() => makeScale(start, now + FUTURE, ZOOM_LEVELS[zoom]), [start, now, zoom]);
-  const gutter = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--gutter"));
 
-  const scrollToTime = useCallback(
-    (t: number, at: number) => {
-      const el = scrollRef.current;
-      if (!el) return;
-      const track = el.clientWidth - gutter();
-      el.scrollLeft = scale.x(t) - track * at;
-    },
-    [scale],
-  );
-
-  // Keep the moment under the pointer (or the middle) fixed while zooming.
+  // First paint: fit the last few hours and the next one into whatever width this display has.
   useLayoutEffect(() => {
-    if (anchor.current) {
-      const el = scrollRef.current!;
-      el.scrollLeft = scale.x(anchor.current.t) - anchor.current.offset;
-      anchor.current = null;
-    }
-  }, [scale]);
+    if (pxPerMin !== null || !scrollRef.current) return;
+    const track = scrollRef.current.clientWidth - gutterWidth();
+    setPxPerMin(clampZoom(track / ((FIT_PAST + FIT_FUTURE) / MINUTE)));
+    anchor.current = { t: now, offset: track * NOW_AT };
+  }, [pxPerMin, now]);
 
-  const placed = useRef(false);
+  const scale = useMemo(() => makeScale(start, now + FUTURE, pxPerMin ?? 1), [start, now, pxPerMin]);
+
   useLayoutEffect(() => {
-    if (placed.current) return;
-    placed.current = true;
-    scrollToTime(now, NOW_AT);
-  }, [scrollToTime, now]);
+    if (!anchor.current || !scrollRef.current || pxPerMin === null) return;
+    scrollRef.current.scrollLeft = scale.x(anchor.current.t) - anchor.current.offset;
+    anchor.current = null;
+  }, [scale, pxPerMin]);
 
-  const zoomBy = useCallback(
-    (dir: 1 | -1, pointerX?: number) => {
+  const zoomAt = useCallback(
+    (factor: number, clientX?: number) => {
       const el = scrollRef.current;
-      if (!el) return;
-      const offset = (pointerX ?? el.clientWidth / 2 + gutter() / 2) - el.getBoundingClientRect().left - gutter();
-      const t = scale.start + ((el.scrollLeft + offset) / scale.pxPerMin) * 60_000;
+      if (!el || pxPerMin === null) return;
+      const rect = el.getBoundingClientRect();
+      const offset = (clientX ?? rect.left + gutterWidth() + (rect.width - gutterWidth()) / 2) - rect.left - gutterWidth();
+      const t = scale.start + ((el.scrollLeft + offset) / scale.pxPerMin) * MINUTE;
       anchor.current = { t, offset };
-      setZoom((z) => Math.min(ZOOM_LEVELS.length - 1, Math.max(0, z + dir)));
+      setPxPerMin(clampZoom(pxPerMin * factor));
     },
-    [scale],
+    [pxPerMin, scale],
   );
 
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (!(e.metaKey || e.ctrlKey)) return;
+      if (!(e.ctrlKey || e.metaKey)) return;
       e.preventDefault();
-      zoomBy(e.deltaY < 0 ? 1 : -1, e.clientX);
+      zoomAt(Math.exp(-e.deltaY * PINCH_SENSITIVITY), e.clientX);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [zoomBy]);
+  }, [zoomAt]);
 
-  const select = useCallback((pr: number | null) => {
+  const toNow = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollLeft = scale.x(now) - (el.clientWidth - gutterWidth()) * NOW_AT;
+  }, [now, scale]);
+
+  const jump = useCallback((pr: number | null) => {
     setSelected(pr);
-    if (pr === null) return;
-    scrollRef.current?.querySelector(`[data-pr="${pr}"]`)?.scrollIntoView({ block: "nearest" });
+    if (pr !== null) scrollRef.current?.querySelector(`[data-pr="${pr}"]`)?.scrollIntoView({ block: "nearest" });
   }, []);
+  const toggle = useCallback((pr: number) => setSelected((cur) => (cur === pr ? null : pr)), []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || !ordered.length) return;
       const i = ordered.findIndex((r) => r.pr.number === selected);
-      if (e.key === "j" || e.key === "ArrowDown") select(ordered[Math.min(ordered.length - 1, i + 1)].pr.number);
-      else if (e.key === "k" || e.key === "ArrowUp") select(ordered[Math.max(0, i - 1)].pr.number);
-      else if (e.key === "Escape") select(null);
-      else if (e.key === "n") scrollToTime(now, NOW_AT);
-      else if (e.key === "=" || e.key === "+") zoomBy(1);
-      else if (e.key === "-") zoomBy(-1);
+      if (e.key === "j" || e.key === "ArrowDown") jump(ordered[Math.min(ordered.length - 1, i + 1)].pr.number);
+      else if (e.key === "k" || e.key === "ArrowUp") jump(ordered[Math.max(0, i - 1)].pr.number);
+      else if (e.key === "Escape") jump(null);
+      else if (e.key === "n") toNow();
+      else if (e.key === "=" || e.key === "+") zoomAt(1.4);
+      else if (e.key === "-") zoomAt(1 / 1.4);
+      else if (e.key === "g") setMode((m) => (m === "status" ? "agent" : "status"));
       else return;
       e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [ordered, selected, select, scrollToTime, now, zoomBy]);
+  }, [ordered, selected, jump, toNow, zoomAt]);
 
   const onHover: OnHover = useCallback((target, e) => {
     setHover(target && e ? { target, x: e.clientX, y: e.clientY } : null);
   }, []);
 
-  const selectedRow = ordered.find((r) => r.pr.number === selected);
+  const selectedRow = rows.find((r) => r.pr.number === selected);
   return (
     <>
-      <TopBar summary={summary} now={now} onZoom={zoomBy} onNow={() => scrollToTime(now, NOW_AT)} />
+      <TopBar summary={summary} now={now} mode={mode} onMode={setMode} onZoom={(f) => zoomAt(f)} onNow={toNow} onJump={jump} />
       <Timeline
         groups={groups}
         scale={scale}
         now={now}
         selected={selected}
-        onSelect={select}
+        showAgent={mode === "status"}
+        onSelect={toggle}
         onHover={onHover}
         scrollRef={scrollRef}
       />
-      {selectedRow && <DetailPanel row={selectedRow} snap={snap} now={now} onClose={() => select(null)} onJump={select} />}
+      {selectedRow && <DetailPanel row={selectedRow} snap={snap} now={now} onClose={() => jump(null)} onJump={jump} />}
       {hover && <Tooltip hover={hover} now={now} medians={snap.medians} p90={snap.p90} />}
     </>
   );

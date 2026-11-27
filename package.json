@@ -11,9 +11,10 @@
     "collect": "node collector/snapshot.ts"
   },
   "dependencies": {
-    "lucide-react": "^1.81.0",
+    "@theexperiencecompany/gaia-icons": "^1.9.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "simple-icons": "^16.38.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

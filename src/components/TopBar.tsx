@@ -1,54 +1,93 @@
-import { Minus, Plus } from "lucide-react";
-import type { Summary } from "../lib/derive.ts";
+import {
+  AlertCircleIcon,
+  Loading03Icon,
+  MinusSignIcon,
+  PlusSignIcon,
+  Queue01Icon,
+  Rocket01Icon,
+  ServerStack01Icon,
+} from "@theexperiencecompany/gaia-icons/stroke-rounded";
+import type { ComponentType } from "react";
+import type { Summary, Tone } from "../lib/derive.ts";
 import { formatClock } from "../lib/time.ts";
 import "./TopBar.css";
+
+export type GroupMode = "status" | "agent";
 
 interface Props {
   summary: Summary;
   now: number;
-  onZoom: (dir: 1 | -1) => void;
+  mode: GroupMode;
+  onMode: (m: GroupMode) => void;
+  onZoom: (factor: number) => void;
   onNow: () => void;
+  onJump: (pr: number) => void;
 }
 
-export function TopBar({ summary, now, onZoom, onNow }: Props) {
-  const facts: Array<{ n: number; text: string; tone: string }> = [
-    { n: summary.needs, text: summary.needs === 1 ? "needs you" : "need you", tone: "attention" },
-    { n: summary.checks, text: "running checks", tone: "neutral" },
-    { n: summary.inQueue, text: "in the merge queue", tone: "neutral" },
-    { n: summary.deploying, text: "deploying", tone: "neutral" },
+interface Stat {
+  n: number;
+  label: string;
+  tone: Tone;
+  Icon: ComponentType<{ size?: number; strokeWidth?: number; className?: string }>;
+  spin?: boolean;
+}
+
+export function TopBar({ summary, now, mode, onMode, onZoom, onNow, onJump }: Props) {
+  const stats: Stat[] = [
+    { n: summary.needs, label: "need you", tone: "attention", Icon: AlertCircleIcon },
+    { n: summary.checks, label: "checks running", tone: "neutral", Icon: Loading03Icon, spin: true },
+    { n: summary.shipping, label: "shipping", tone: "queue", Icon: ServerStack01Icon },
+    { n: summary.shippedToday, label: "landed", tone: "live", Icon: Rocket01Icon },
   ];
   return (
     <header className="topbar">
-      <div className="brand">
-        <span className="wordmark">inflight</span>
-        <span className="repo">gaia</span>
-      </div>
-      <div className="facts">
-        {facts.map((f) => (
-          <span key={f.text} className={`fact${f.n === 0 ? " zero" : ""}`}>
-            <span className={`num fact-n tone-${f.n ? f.tone : "muted"}`}>{f.n}</span> {f.text}
-          </span>
+      <div className="stats">
+        {stats.map(({ n, label, tone, Icon, spin }) => (
+          <div key={label} className={`stat${n === 0 ? " zero" : ""}`}>
+            <span className={`stat-icon tone-${n ? tone : "muted"}`}>
+              <Icon size={16} strokeWidth={1.9} className={spin && n ? "spin" : undefined} />
+            </span>
+            <span className="stat-n num">{n}</span>
+            <span className="stat-label">{label}</span>
+          </div>
         ))}
-        {summary.nextLanding && (
-          <span className="fact">
-            next live <span className="mono">#{summary.nextLanding.pr}</span>{" "}
-            <span className="num">~{formatClock(summary.nextLanding.at)}</span>
-          </span>
-        )}
       </div>
+
+      <div className="queue-lane">
+        <span className="queue-title">
+          <Queue01Icon size={16} strokeWidth={1.9} />
+          Merge queue
+        </span>
+        {summary.queue.length === 0 && <span className="queue-empty">empty</span>}
+        {summary.queue.map((q) => (
+          <button type="button" key={q.pr} className={`queue-chip${q.slow ? " slow" : ""}`} onClick={() => onJump(q.pr)}>
+            <span className="queue-pos num">{q.position}</span>
+            <span className="num">#{q.pr}</span>
+            {q.landsAt && <span className="queue-eta num">live ~{formatClock(q.landsAt)}</span>}
+          </button>
+        ))}
+      </div>
+
       <div className="controls">
-        <span className="stamp num">snapshot {formatClock(now)}</span>
+        <div className="segmented" role="tablist" aria-label="Group rows by">
+          {(["status", "agent"] as const).map((m) => (
+            <button key={m} type="button" role="tab" aria-selected={mode === m} className={mode === m ? "on" : ""} onClick={() => onMode(m)}>
+              {m === "status" ? "By status" : "By agent"}
+            </button>
+          ))}
+        </div>
+        <div className="zoom">
+          <button type="button" className="ctl icon" onClick={() => onZoom(1 / 1.4)} aria-label="Zoom out">
+            <MinusSignIcon size={15} strokeWidth={2} />
+          </button>
+          <button type="button" className="ctl icon" onClick={() => onZoom(1.4)} aria-label="Zoom in">
+            <PlusSignIcon size={15} strokeWidth={2} />
+          </button>
+        </div>
         <button type="button" className="ctl" onClick={onNow}>
           Now
         </button>
-        <div className="zoom">
-          <button type="button" className="ctl icon" onClick={() => onZoom(-1)} aria-label="Zoom out">
-            <Minus size={13} />
-          </button>
-          <button type="button" className="ctl icon" onClick={() => onZoom(1)} aria-label="Zoom in">
-            <Plus size={13} />
-          </button>
-        </div>
+        <span className="stamp num">updated {formatClock(now)}</span>
       </div>
     </header>
   );

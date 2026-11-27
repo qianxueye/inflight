@@ -1,0 +1,40 @@
+.pr-icon {
+  flex: none;
+}
+.pr-icon.open {
+  color: var(--pr-open);
+}
+.pr-icon.draft {
+  color: var(--text-3);
+}
+.pr-icon.merged {
+  color: var(--pr-merged);
+}
+.pr-icon.closed {
+  color: var(--danger);
+}
+
+.tool-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.tool-icon img {
+  border-radius: 4px;
+}
+
+.spin {
+  animation: spin 1.6s linear infinite;
+}
+@keyframes spin {
+  to {
+    rotate: 360deg;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}

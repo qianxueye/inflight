@@ -35,6 +35,7 @@ interface Props {
   scale: Scale;
   now: number;
   onHover: OnHover;
+  history: boolean;
 }
 
 function extent(row: Row, now: number): [number, number] {
@@ -58,7 +59,7 @@ function spanStyle(span: Span, scale: Scale, now: number): CSSProperties {
   };
 }
 
-export function Track({ row, scale, now, onHover }: Props) {
+export function Track({ row, scale, now, onHover, history }: Props) {
   const { pr, forecast } = row;
   const [start, end] = extent(row, now);
   const barLeft = scale.x(start);
@@ -69,7 +70,7 @@ export function Track({ row, scale, now, onHover }: Props) {
   const leave = () => onHover(null);
 
   return (
-    <div className="track" style={{ width: scale.width }}>
+    <div className={`track${history ? " history" : ""}`} style={{ width: scale.width }}>
       <div className={`bar bar-${pr.state}`} style={{ left: barLeft, width: barWidth }} />
       {stages.map((s) => {
         const style = spanStyle(s, scale, now);
@@ -117,7 +118,8 @@ export function Track({ row, scale, now, onHover }: Props) {
           />
         ))}
 
-      {row.sessions.flatMap((s) =>
+      {!history &&
+        row.sessions.flatMap((s) =>
         (s.branchActivity[pr.branch] ?? []).map((b) => {
           const left = scale.x(ms(b[0]));
           return (
