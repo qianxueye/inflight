@@ -160,32 +160,32 @@ pr({
   markers: [mark("enqueued", 30, "added to merge queue")],
 });
 pr({
-  openedMinAgo: 210,
+  openedMinAgo: 150,
   queue: { position: 3, state: "QUEUED", etaSeconds: null },
   sessions: ["s-conductor-2"],
   spans: [
-    run("checks", 200, { took: 16 }),
-    ready(184, 120),
-    run("queue", 120, { took: 21, outcome: "failure", failLane: "test-python" }),
-    run("checks", 90, { took: 15 }),
-    ready(75, 8),
+    run("checks", 140, { took: 16 }),
+    ready(124, 95),
+    run("queue", 95, { took: 21, outcome: "failure", failLane: "test-python" }),
+    run("checks", 70, { took: 15 }),
+    ready(55, 8),
   ],
-  markers: [mark("enqueued", 120, "added to merge queue"), mark("ejected", 99, "ejected: failed checks", false), mark("enqueued", 8, "added to merge queue")],
+  markers: [mark("enqueued", 95, "added to merge queue"), mark("ejected", 74, "ejected: failed checks", false), mark("enqueued", 8, "added to merge queue")],
 });
 
 // Green, not queued: a two-PR stack and one on its own.
 const base = pr({
-  openedMinAgo: 260,
+  openedMinAgo: 150,
   needsYou: ["ready-to-merge"],
   sessions: ["s-conductor-2"],
-  spans: [run("checks", 250, { took: 16 }), ready(234, null)],
+  spans: [run("checks", 140, { took: 16 }), ready(124, null)],
   stackChildren: [],
 });
 const child = pr({
-  openedMinAgo: 230,
+  openedMinAgo: 120,
   needsYou: ["ready-to-merge"],
   sessions: ["s-conductor-2"],
-  spans: [run("checks", 140, { took: 18 }), ready(122, null)],
+  spans: [run("checks", 110, { took: 18 }), ready(92, null)],
   stackParent: base.number,
   threads: 1,
 });
@@ -199,32 +199,32 @@ pr({ openedMinAgo: 25, draft: true, sessions: ["s-opencode-1"], spans: [run("che
 
 // Failing: nobody on it, and an ejection an agent is already fixing.
 pr({
-  openedMinAgo: 300,
+  openedMinAgo: 140,
   needsYou: ["failed-unattended"],
-  spans: [run("checks", 290, { took: 14 }), run("checks", 50, { took: 13, outcome: "failure", failLane: "lint-python" })],
+  spans: [run("checks", 130, { took: 14 }), run("checks", 50, { took: 13, outcome: "failure", failLane: "lint-python" })],
 });
 pr({
-  openedMinAgo: 180,
+  openedMinAgo: 140,
   sessions: ["s-conductor-1"],
-  spans: [run("checks", 170, { took: 16 }), ready(154, 60), run("queue", 60, { took: 24, outcome: "failure", failLane: "mutation" })],
+  spans: [run("checks", 130, { took: 16 }), ready(114, 60), run("queue", 60, { took: 24, outcome: "failure", failLane: "mutation" })],
   markers: [mark("enqueued", 60, "added to merge queue"), mark("ejected", 36, "ejected: failed checks", false)],
 });
 
 // In review, an agent mid-change, and a draft left alone.
-pr({ openedMinAgo: 150, needsYou: ["review-threads"], threads: 3, spans: [run("checks", 140, { took: 15, outcome: "failure", failLane: "ts-build-test" })] });
+pr({ openedMinAgo: 120, needsYou: ["review-threads"], threads: 3, spans: [run("checks", 110, { took: 15, outcome: "failure", failLane: "ts-build-test" })] });
 pr({ openedMinAgo: 20, sessions: ["s-claude-1"], spans: [] });
-pr({ openedMinAgo: 400, draft: true, spans: [run("checks", 390, { took: 14 })] });
+pr({ openedMinAgo: 130, draft: true, spans: [run("checks", 120, { took: 14 })] });
 
 // Shipped: five merges, two of them in one deploy.
-for (const [i, minAgo] of [40, 95, 95, 170, 240].entries()) {
+for (const [i, minAgo] of [20, 40, 40, 60, 75].entries()) {
   const p = pr({
-    openedMinAgo: minAgo + 120,
+    openedMinAgo: minAgo + 80,
     state: "merged",
     mergedMinAgo: minAgo + 14,
-    spans: [run("checks", minAgo + 110, { took: 15 }), ready(minAgo + 95, minAgo + 40), run("queue", minAgo + 40, { took: 26 }), run("verify", minAgo + 14, { took: 9 }), run("deploy", minAgo + 5, { took: 5 })],
-    markers: [mark("enqueued", minAgo + 40, "added to merge queue"), mark("merged", minAgo + 14, "merged"), mark("deployed", minAgo, "live in production")],
+    spans: [run("checks", minAgo + 75, { took: 15 }), ready(minAgo + 60, minAgo + 35), run("queue", minAgo + 35, { took: 21 }), run("verify", minAgo + 14, { took: 9 }), run("deploy", minAgo + 5, { took: 5 })],
+    markers: [mark("enqueued", minAgo + 35, "added to merge queue"), mark("merged", minAgo + 14, "merged"), mark("deployed", minAgo, "live in production")],
   });
-  p.shippedBy = { runId: 9000 + (minAgo === 95 ? 95 : i), url: real.prs[0].url, withPrs: [], outcome: "success" };
+  p.shippedBy = { runId: 9000 + (minAgo === 40 ? 95 : i), url: real.prs[0].url, withPrs: [], outcome: "success" };
 }
 const pairs = prs.filter((p) => p.shippedBy?.runId === 9095);
 for (const p of pairs) p.shippedBy!.withPrs = pairs.filter((q) => q !== p).map((q) => q.number);
