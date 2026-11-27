@@ -15,7 +15,7 @@ import {
   Globe02Icon,
 } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import type { ComponentType } from "react";
-import { siClaudecode } from "simple-icons";
+import claudeCodeSvg from "simple-icons/icons/claudecode.svg?raw";
 import type { StatusKind } from "../lib/derive.ts";
 import { TOOL_NAME } from "../lib/tools.ts";
 import type { Pr, Tool } from "../model.ts";
@@ -67,6 +67,11 @@ export function PrStateIcon({ pr, size = 17 }: { pr: Pr; size?: number }) {
   );
 }
 
+/** Claude Code's mark, read from its own SVG so the whole simple-icons set (12.8 MB) never loads. */
+const CLAUDE_CODE_PATH = /\sd="([^"]+)"/.exec(claudeCodeSvg)?.[1] ?? "";
+/** Claude Code's brand colour, as simple-icons records it. */
+const CLAUDE_CODE_HEX = "#D97757";
+
 function BrandPath({ path, size, color }: { path: string; size: number; color: string }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill={color} aria-hidden="true">
@@ -80,7 +85,7 @@ export function ToolIcon({ tool, size = 16 }: { tool: Tool; size?: number }) {
     tool === "conductor" ? (
       <img src="/brand/conductor.png" width={size} height={size} alt="" />
     ) : tool === "claude-code" ? (
-      <BrandPath path={siClaudecode.path} size={size} color={`#${siClaudecode.hex}`} />
+      <BrandPath path={CLAUDE_CODE_PATH} size={size} color={CLAUDE_CODE_HEX} />
     ) : tool === "opencode" ? (
       <img src="/brand/opencode.png" width={size} height={size} alt="" />
     ) : (
