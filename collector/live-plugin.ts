@@ -22,6 +22,8 @@ const WEBHOOK_PORT = Number(process.env.INFLIGHT_WEBHOOK_PORT ?? 5198);
 
 /** The last GitHub and Mac data, on disk, so a restart shows the board as it was instead of a blank one. */
 const STATE_FILE = process.env.INFLIGHT_STATE ?? join(homedir(), ".cache/inflight/state.json");
+/** The saved state is several MB; writing it once per half minute is plenty for surviving a restart. */
+const SAVE_EVERY_MS = 30_000;
 
 function loadState(): { github: GithubData | null; local: LocalData | null } {
   if (!existsSync(STATE_FILE)) return { github: null, local: null };
@@ -94,11 +96,15 @@ export function livePlugin(): Plugin {
   let refreshing: Promise<void> | null = null;
   let debounce: NodeJS.Timeout | undefined;
   const clients = new Set<ServerResponse>();
+  let lastSave = 0;
 
   const publish = () => {
     if (!github) return;
     snapshot = assemble(github, local);
-    saveState(github, local);
+    if (Date.now() - lastSave > SAVE_EVERY_MS) {
+      lastSave = Date.now();
+      saveState(github, local);
+    }
     const msg = `data: ${JSON.stringify({ generatedAt: snapshot.generatedAt })}\n\n`;
     for (const c of clients) c.write(msg);
   };
