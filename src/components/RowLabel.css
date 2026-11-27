@@ -57,7 +57,12 @@
   flex-direction: column;
   align-items: flex-end;
   gap: 5px;
+  min-width: 0;
   max-width: 190px;
+}
+.side .truncate {
+  display: block;
+  max-width: 100%;
 }
 .state {
   display: inline-flex;

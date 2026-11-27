@@ -159,7 +159,7 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
             {status.text}
           </span>
         ) : (
-          status.brief && <span className={`state num tone-${status.tone}`}>{status.brief}</span>
+          status.brief && <Truncate text={status.brief} className={`state num tone-${status.tone}`} />
         )}
         <StageDetail row={row} showState={showState} />
       </div>

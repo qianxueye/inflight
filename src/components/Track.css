@@ -38,8 +38,14 @@
 .seg:hover {
   filter: brightness(1.3);
 }
+/* A run you can open: on hover it lifts and gets a ring, so it reads as clickable before you click. */
 .seg.openable {
-  cursor: zoom-in;
+  cursor: pointer;
+  transition: filter 120ms var(--ease), box-shadow 120ms var(--ease);
+}
+.seg.openable:hover {
+  filter: brightness(1.45);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.4);
 }
 .seg-failure {
   box-shadow: inset 0 0 0 1px rgba(239, 91, 96, 0.5);

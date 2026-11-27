@@ -121,6 +121,9 @@ export const lastSpanOf = (pr: Pr, kinds: StageKind[]): Span | undefined => {
   return pr.spans.findLast((s) => wanted.has(s.kind));
 };
 
+/** "mutation (app/x.py (services))" -> "mutation": the job, without its matrix or shard detail. */
+export const shortJob = (name: string): string => name.replace(/\s*\(.*$/, "");
+
 export const failedLanes = (span: Span | undefined): string[] =>
   (span?.lanes ?? []).flatMap((l) => (l.outcome === "failure" && l.name !== GATE_JOB ? [l.name.split(" / ").at(-1)!] : []));
 
@@ -265,7 +268,7 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
   }
   const lastCi = lastSpanOf(pr, ["checks", "queue"]);
   if (lastCi?.outcome === "failure") {
-    const lanes = failedLanes(lastCi);
+    const lanes = [...new Set(failedLanes(lastCi).map(shortJob))];
     const where = lanes.length ? lanes.slice(0, 2).join(", ") + (lanes.length > 2 ? ` +${lanes.length - 2}` : "") : "see the run";
     return {
       kind: lastCi.kind === "queue" ? "ejected" : "failed",
