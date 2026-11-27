@@ -1,8 +1,9 @@
 import type { Pr, Session, Snapshot, Span, StageKind } from "../model.ts";
+import { SECTION_MEANING, SUMMARY_MEANING } from "./explain.ts";
 import { buildFlow, estimateEnd, type Progress, progressOf } from "./flow.ts";
 import { GATE_JOB, MEDIAN_OF } from "./stage.ts";
 import { formatClock, formatDuration, formatEta, formatIn, ms } from "./time.ts";
-import { leadSession, workingOn } from "./tools.ts";
+import { leadSession, TOOL_NAME, workingOn } from "./tools.ts";
 
 export type Tone = "neutral" | "attention" | "ready" | "danger" | "live" | "queue" | "ship" | "muted";
 
@@ -84,6 +85,9 @@ export interface Group {
   title: string;
   /** One line under the title: the fact that makes the section worth reading. */
   summary: string | null;
+  /** What the section holds, and what its summary counts, for the hover on its header. */
+  explain: string | null;
+  summaryExplain: string | null;
   tone: Tone;
   icon: StatusKind;
   rows: Row[];
@@ -484,7 +488,9 @@ function stageGroups(rows: Row[], now: number, order: OrderBy): Group[] {
       rows.filter((r) => sectionOf(r) === s.key),
       order,
     );
-    return list.length ? [{ ...s, rows: list, summary: sectionSummary(s.key, list, now) }] : [];
+    return list.length
+      ? [{ ...s, rows: list, summary: sectionSummary(s.key, list, now), explain: SECTION_MEANING[s.key], summaryExplain: SUMMARY_MEANING[s.key] ?? null }]
+      : [];
   });
 }
 
@@ -502,6 +508,10 @@ function conversationGroups(rows: Row[], order: OrderBy): Group[] {
       key,
       title: session?.title ?? "No session found on this Mac",
       summary: session ? (session.state === "running" ? "working now" : `idle since ${formatClock(ms(session.end))}`) : null,
+      explain: session
+        ? `PRs this ${TOOL_NAME[session.tool]} session worked on, by the branches it had checked out.`
+        : "PRs whose branches no agent session on this Mac has worked on.",
+      summaryExplain: null,
       tone: session?.state === "running" ? "live" : "muted",
       icon: "working",
       rows: sorted(list, order),
@@ -523,14 +533,32 @@ export function groupRows(rows: Row[], now: number, group: GroupBy, order: Order
   const active = rows.filter((r) => !isHistory(r));
   const history = stageGroups(rows.filter(isHistory), now, order);
   if (group === "conversation") return [...conversationGroups(active, order), ...history];
-  const all: Group = { key: "all", title: "Open work", summary: null, tone: "neutral", icon: "open", rows: sorted(active, order), history: false };
+  const all: Group = {
+    key: "all",
+    title: "Open work",
+    summary: null,
+    explain: "Every open PR in one list.",
+    summaryExplain: null,
+    tone: "neutral",
+    icon: "open",
+    rows: sorted(active, order),
+    history: false,
+  };
   return [all, ...history];
 }
 
+export interface SummaryPr {
+  pr: number;
+  title: string;
+  /** Why it is in this list, in a few words. */
+  why: string;
+}
+
 export interface Summary {
-  needYou: { ready: number; failing: number; review: number };
-  next: Array<{ pr: number; at: number }>;
+  needYou: { ready: number; failing: number; review: number; prs: SummaryPr[] };
+  next: Array<{ pr: number; at: number; title: string; stage: string }>;
   landed: number;
+  landedPrs: SummaryPr[];
   lastDeploy: number | null;
 }
 
@@ -540,18 +568,27 @@ export function summarize(rows: Row[]): Summary {
     const d = lastSpanOf(r.pr, ["deploy"]);
     return d?.outcome === "success" && d.end ? [d] : [];
   });
+  const ready = inSection("ready");
+  const failing = inSection("failing").filter((r) => r.status.tone === "danger");
+  const review = inSection("review");
+  const item = (r: Row, why: string | null): SummaryPr => ({ pr: r.pr.number, title: r.pr.title, why: why ?? r.status.text });
+  const landed = inSection("landed");
   return {
     needYou: {
-      ready: inSection("ready").length,
-      failing: inSection("failing").filter((r) => r.status.tone === "danger").length,
-      review: inSection("review").length,
+      ready: ready.length,
+      failing: failing.length,
+      review: review.length,
+      prs: [...ready.map((r) => item(r, r.status.fact)), ...failing.map((r) => item(r, r.status.next)), ...review.map((r) => item(r, r.status.fact))],
     },
     next: rows
       .flatMap((r) =>
-        r.forecast.landsAt ? [{ pr: r.pr.number, at: r.forecast.landsAt, position: r.pr.queue?.position ?? Number.MAX_SAFE_INTEGER }] : [],
+        r.forecast.landsAt
+          ? [{ pr: r.pr.number, at: r.forecast.landsAt, title: r.pr.title, stage: r.status.text, position: r.pr.queue?.position ?? Number.MAX_SAFE_INTEGER }]
+          : [],
       )
       .sort((a, b) => a.at - b.at || a.position - b.position),
-    landed: inSection("landed").length,
+    landed: landed.length,
+    landedPrs: landed.map((r) => item(r, r.status.kind === "live" ? `live at ${r.status.fact}` : r.status.fact)),
     lastDeploy: deploys.length ? Math.max(...deploys.map((d) => ms(d.end!))) : null,
   };
 }

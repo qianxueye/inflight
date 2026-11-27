@@ -5,7 +5,7 @@ import type { Deploy, Group, Row } from "../lib/derive.ts";
 import { formatClock, formatDay, HOUR, type Scale, tickStep } from "../lib/time.ts";
 import { StatusIcon, ToolIcon } from "./icons.tsx";
 import { Hint } from "./Text.tsx";
-import { DeployTip } from "./Tips.tsx";
+import { DeployTip, Tip } from "./Tips.tsx";
 import { RowLabel } from "./RowLabel.tsx";
 import { Track } from "./Track.tsx";
 import "./Timeline.css";
@@ -83,9 +83,19 @@ function SectionTitle({ group }: { group: Group }) {
       <span className={`section-icon tone-${group.tone}`}>
         {group.session ? <ToolIcon tool={group.session.tool} size={18} /> : <StatusIcon kind={group.icon} size={15} />}
       </span>
-      <span className="section-name">{group.title}</span>
+      <Hint content={<Tip title={group.title} lead={group.explain} />} disabled={!group.explain} className="section-name">
+        {group.title}
+      </Hint>
       <span className="section-count num">{group.rows.length}</span>
-      {group.summary && <span className={`section-summary${group.session?.state === "running" ? " tone-live" : ""}`}>{group.summary}</span>}
+      {group.summary && (
+        <Hint
+          content={<Tip title={group.summary} lead={group.summaryExplain} />}
+          disabled={!group.summaryExplain}
+          className={`section-summary${group.session?.state === "running" ? " tone-live" : ""}`}
+        >
+          {group.summary}
+        </Hint>
+      )}
     </span>
   );
 }

@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
-import type { Deploy, Forecast } from "../lib/derive.ts";
+import { type Deploy, type Forecast, runningSpan } from "../lib/derive.ts";
 import type { FlowNode } from "../lib/flow.ts";
+import { STAGE_PHRASE } from "../lib/explain.ts";
 import { MEDIAN_OF, OUTCOME_LABEL, STAGE_INK, STAGE_LABEL } from "../lib/stage.ts";
 import { formatClock, formatDuration, formatEta, ms } from "../lib/time.ts";
 import { TOOL_NAME } from "../lib/tools.ts";
-import type { Lane, Marker, Outcome, Session, Snapshot, Span } from "../model.ts";
+import type { Lane, Marker, Outcome, Pr, Session, Snapshot, Span } from "../model.ts";
 import type { KeyMark } from "../lib/key.ts";
 import { KeyRow } from "./Key.tsx";
 import "./Tips.css";
@@ -12,9 +13,11 @@ import "./Tips.css";
 const MAX_LIST = 8;
 
 /** Every tooltip has the same skeleton: a title with its state, label/value facts, one list, and what a click does. */
-export function Tip({ title, state, tone, facts, list, listTitle, hint, mark }: {
+export function Tip({ title, state, tone, lead, facts, list, listTitle, hint, mark }: {
   mark?: KeyMark;
   title: ReactNode;
+  /** One plain sentence on what this means, before any numbers. */
+  lead?: ReactNode;
   state?: string;
   tone?: string;
   facts?: Array<[string, ReactNode]>;
@@ -31,6 +34,7 @@ export function Tip({ title, state, tone, facts, list, listTitle, hint, mark }: 
         </span>
         {state && <span className="tip-state">{state}</span>}
       </div>
+      {lead && <p className="tip-lead">{lead}</p>}
       {facts && facts.length > 0 && (
         <dl className="tip-facts">
           {facts.map(([k, v]) => (
@@ -96,23 +100,64 @@ export function SpanTip({ span, snap, now }: { span: Span; snap: Snapshot; now: 
 
 const PROJECTED: Record<string, string> = { checks: "Checks finish", queue: "Merges", verify: "Master build done", deploy: "Live" };
 
-export function ForecastTip({ forecast, snap, now }: { forecast: Forecast; snap: Snapshot; now: number }) {
+/** Jobs still running in the live run, longest first, each against its usual time. */
+function RunningJobs({ span, snap, now }: { span: Span; snap: Snapshot; now: number }): ReactNode[] {
+  return (span.lanes ?? [])
+    .filter((l) => l.end === null)
+    .map((l) => ({ l, took: now - ms(l.start), usual: snap.jobMedians[`${span.kind}:${l.name}`] }))
+    .sort((a, b) => b.took - a.took)
+    .slice(0, MAX_LIST)
+    .map(({ l, took, usual }) => {
+      const slow = usual !== undefined && took > usual * 1000;
+      return (
+        <div key={l.name} className="tip-job">
+          <span className={`tip-job-name${slow ? " tone-danger" : ""}`}>{l.name}</span>
+          <span className="num tip-job-time">
+            {formatDuration(took)}
+            {usual !== undefined && <span className="tip-dim">, usually {formatDuration(usual * 1000)}</span>}
+          </span>
+        </div>
+      );
+    });
+}
+
+/** The dashed part: what is running, whether it is slow, what it is waiting on, and when each step should land. */
+export function ForecastTip({ forecast, pr, snap, now }: { forecast: Forecast; pr: Pr; snap: Snapshot; now: number }) {
   const first = forecast.segments[0];
-  const stage = first.kind === "checks" || first.kind === "queue" ? first.kind : null;
+  const live = runningSpan(pr);
+  const key = live ? MEDIAN_OF[live.kind] : undefined;
+  const calibrated = first.kind === "checks" || first.kind === "queue" ? first.kind : null;
+  let lead: ReactNode = live ? null : "Waiting in the merge queue: it builds once a slot frees up, then merges in queue order.";
+  if (live && key) {
+    const took = formatDuration(now - ms(live.start));
+    const usual = formatDuration(snap.medians[key] * 1000);
+    const slow = formatDuration(snap.p90[key] * 1000);
+    lead = first.overdue ? (
+      <span className="tone-danger">
+        Running slow. {STAGE_PHRASE[live.kind]} has taken {took}; 9 in 10 finish within {slow}, and it usually takes {usual}.
+      </span>
+    ) : (
+      `${STAGE_PHRASE[live.kind]} has taken ${took} so far; it usually takes ${usual}.`
+    );
+  }
+  const jobs = live ? RunningJobs({ span: live, snap, now }) : [];
   return (
     <Tip
       mark={{ kind: "projection", stage: first.kind, overdue: first.overdue }}
       title={forecast.landsAt ? `Live ${formatEta(forecast.landsAt, now)}` : `Checks done ${formatEta(first.end, now)}`}
-      tone={forecast.landsAt ? "var(--live)" : undefined}
-      state={first.overdue ? "running long" : "estimate"}
-      facts={forecast.segments.map((s): [string, ReactNode] => [PROJECTED[s.kind] ?? STAGE_LABEL[s.kind], formatEta(s.end, now)])}
-      list={[
-        ...(stage ? [<div key="acc" className="tip-dim">9 in 10 estimates like this landed within {formatDuration(snap.etaBand[stage] * 1000)}</div>] : []),
-        ...(forecast.overrunning.length
-          ? [<div key="over" className="tip-dim">Past their usual time: {forecast.overrunning.join(", ")}</div>]
-          : []),
+      tone={first.overdue ? "var(--danger)" : forecast.landsAt ? "var(--live)" : undefined}
+      state={first.overdue ? "slower than usual" : "estimate"}
+      lead={lead}
+      facts={[
+        // The title already says when it is live; the steps before it are what the list adds.
+        ...forecast.segments.flatMap((s): Array<[string, ReactNode]> =>
+          forecast.landsAt && s.end === forecast.landsAt ? [] : [[PROJECTED[s.kind] ?? STAGE_LABEL[s.kind], formatEta(s.end, now)]],
+        ),
+        ...(calibrated ? ([["Accuracy", `9 in 10 estimates like this landed within ${formatDuration(snap.etaBand[calibrated] * 1000)}`]] as Array<[string, ReactNode]>) : []),
       ]}
-      hint="Each job at its typical time, in the order ci.yml runs them, behind the queue entries ahead"
+      listTitle={jobs.length ? "Still running" : live?.lanes?.length ? "Every job has finished; slowest first" : undefined}
+      list={jobs.length ? jobs : live?.lanes?.length ? LaneRows({ lanes: live.lanes, now }) : undefined}
+      hint="Worked out from each job's typical time in the order ci.yml runs them, after any queue entries ahead."
     />
   );
 }

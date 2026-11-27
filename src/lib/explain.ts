@@ -1,0 +1,98 @@
+import type { Pr, StageKind } from "../model.ts";
+import type { SectionKey, Status } from "./derive.ts";
+
+/** What a section holds and why it is on the board, for the hover on its header. */
+export const SECTION_MEANING: Record<SectionKey, string> = {
+  shipping: "Merged into master. Master builds the merge commit, then deploys it to production.",
+  queue: "In GitHub's merge queue: each entry is tested on top of master and the entries ahead, then merged in order.",
+  ready: "Checks passed and nothing blocks them, but nobody has added them to the merge queue yet.",
+  checks: "CI is running on the latest push.",
+  failing: "The latest CI run or merge-queue run failed. Red means no agent on this Mac has the branch open.",
+  review: "Unresolved review threads hold these back.",
+  working: "An agent is on the branch, with no CI result to show yet.",
+  drafts: "Drafts: GitHub will not queue them until they are marked ready.",
+  landed: "Live in production, newest first.",
+  quiet: "Open, but nothing has happened on them lately: no CI, no agent.",
+};
+
+/** What a section's one-line summary is counting. */
+export const SUMMARY_MEANING: Partial<Record<SectionKey, string>> = {
+  shipping: "When the last PR in this section should be live in production.",
+  queue: "When the last PR in the queue should be live, merging in queue order.",
+  ready: "The PR that has waited longest since its checks passed.",
+  checks: "When the soonest of these runs should finish.",
+  failing: "How many failing PRs have no agent on this Mac working on them.",
+  review: "Unresolved review threads across these PRs.",
+  landed: "When the most recent deploy finished.",
+};
+
+/** Whose move it is: the thing a glance at a stuck PR needs most. */
+const WAITING_ON: Partial<Record<Status["kind"], string>> = {
+  live: "nobody, it is done",
+  deploying: "the deploy job",
+  building: "master's build",
+  queued: "the merge queue",
+  checks: "CI",
+  green: "someone to add it to the merge queue",
+  threads: "review replies",
+  draft: "someone to mark it ready",
+  working: "the agent",
+  open: "nobody is on it",
+};
+
+/** One plain sentence on what the PR's state means and what happens next. */
+export function statusMeaning(status: Status, pr: Pr): string {
+  switch (status.kind) {
+    case "live":
+      return "Live in production.";
+    case "deploying":
+      return "Merged and built; the deploy job is putting it live now.";
+    case "building":
+      return status.text === "Merged"
+        ? "Merged, but master's build for the merge commit has not started yet."
+        : "Merged. Master is building the merge commit; the deploy follows.";
+    case "merged":
+      return "Merged, but no deploy ran: nothing in it ships to production.";
+    case "queued":
+      if (pr.queue?.state === "QUEUED") return "In the merge queue, not building yet: GitHub builds a few entries at a time, so it waits for a slot.";
+      if (pr.queue?.state === "MERGEABLE") return "Its merge-queue build passed. It merges as soon as the entries ahead of it merge.";
+      return "Building in the merge queue: tested on top of master and every entry ahead of it.";
+    case "checks":
+      return "CI is running on the latest push.";
+    case "failed":
+      return `CI failed on the latest push (${status.fact}).`;
+    case "ejected":
+      return `The merge queue threw it out: ${status.fact} failed when tested on top of master.`;
+    case "green":
+      return status.next?.startsWith("lands with")
+        ? "Checks passed, but it sits on a PR below it in the stack, which has to land first. Queue the stack together."
+        : "Checks passed and nothing blocks it. It waits for someone to add it to the merge queue.";
+    case "threads":
+      return "Unresolved review threads hold it back.";
+    case "draft":
+      return "A draft. GitHub will not queue it until it is marked ready for review.";
+    case "working":
+      return "An agent is working on the branch; there is no CI run to show yet.";
+    case "closed":
+      return "Closed without merging.";
+    case "open":
+      return "Open, with no CI and no agent activity lately.";
+  }
+}
+
+export function waitingOn(status: Status, agentOn: boolean): string | null {
+  if (status.kind === "failed" || status.kind === "ejected") return agentOn ? "the agent on the branch" : "a fix, and no agent is on it";
+  return WAITING_ON[status.kind] ?? null;
+}
+
+/** How each running stage reads in a sentence. */
+export const STAGE_PHRASE: Record<StageKind, string> = {
+  checks: "CI",
+  queue: "The merge-queue run",
+  verify: "Master's build",
+  deploy: "The deploy",
+  ready: "The wait",
+  local: "The local check",
+};
+
+export const prStateLabel = (pr: Pr): string => (pr.state === "open" ? (pr.isDraft ? "Draft PR" : "Open PR") : pr.state === "merged" ? "Merged PR" : "Closed PR");

@@ -2,10 +2,15 @@ import { AlertCircleIcon, CheckmarkCircle02Icon, Clock01Icon, Comment01Icon, Lay
 import type { CSSProperties } from "react";
 import type { Row } from "../lib/derive.ts";
 import type { Category, Progress } from "../lib/flow.ts";
+import { useSnapshot } from "../lib/context.ts";
+import { prStateLabel } from "../lib/explain.ts";
 import { stackColor } from "../lib/stage.ts";
+import { ms } from "../lib/time.ts";
 import { workingOn } from "../lib/tools.ts";
 import { PrStateIcon, StatusIcon, ToolIcon } from "./icons.tsx";
+import { AgentFixingTip, AgentTip, EjectedTip, NoAgentTip, StackTip, StatusTip, ThreadsTip } from "./RowTips.tsx";
 import { Hint, Linked, PrLink, Truncate } from "./Text.tsx";
+import { TextTip } from "./Tips.tsx";
 import "./RowLabel.css";
 
 interface Props {
@@ -35,6 +40,9 @@ function CategoryTip({ p }: { p: Progress }) {
           {p.done} of {p.total} done
         </span>
       </div>
+      <p className="tip-lead">
+        The bar is this run's job groups: green done{p.failed ? ", red failed" : ""}, the rest running or not started. Each kind of work below.
+      </p>
       <div className="tip-cats">
         {p.categories.map((c) => {
           const state = CATEGORY_STATE(c);
@@ -79,7 +87,15 @@ function StageDetail({ row, showState }: { row: Row; showState: boolean }) {
   if (live && progress) return <RunBar p={progress} />;
   // The failing job is already the right column's headline; the second line says who is on it.
   if (status.kind === "failed" || status.kind === "ejected")
-    return status.tone === "danger" ? <span className="detail-line num">no agent on it</span> : <span className="detail-line num">agent fixing</span>;
+    return status.tone === "danger" ? (
+      <Hint content={<NoAgentTip />} className="detail-line num">
+        no agent on it
+      </Hint>
+    ) : (
+      <Hint content={<AgentFixingTip />} className="detail-line num">
+        agent fixing
+      </Hint>
+    );
   if (status.kind === "queued" && status.fact) return <span className="detail-line num"><Linked text={status.fact} /></span>;
   if (showState && status.fact) return <span className="detail-line num"><Linked text={status.fact} /></span>;
   return null;
@@ -97,6 +113,7 @@ function StackLine({ above, below }: { above: boolean; below: boolean }) {
 
 export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Props) {
   const { pr, status, lead, stack } = row;
+  const snap = useSnapshot();
   const style = stack ? ({ "--stack": stackColor(stack.hue) } as CSSProperties) : undefined;
   const stackLine = stack && (stackAbove || stackBelow) ? <StackLine above={stackAbove} below={stackBelow} /> : null;
 
@@ -104,10 +121,14 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
     return (
       <div className="row-label history" style={style}>
         {stackLine}
-        <PrStateIcon pr={pr} size={15} />
+        <Hint content={<TextTip text={prStateLabel(pr)} />} className="pr-icon-hint">
+          <PrStateIcon pr={pr} size={15} />
+        </Hint>
         <Truncate text={pr.title} className="title" />
         <PrLink n={pr.number} className="pr-number" />
-        <span className={`fact tone-${status.tone}`}>{status.fact ?? status.text}</span>
+        <Hint content={<StatusTip row={row} />} className={`fact tone-${status.tone}`}>
+          {status.fact ?? status.text}
+        </Hint>
       </div>
     );
 
@@ -115,51 +136,59 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
   return (
     <div className="row-label" style={style}>
       {stackLine}
-      <PrStateIcon pr={pr} />
+      <Hint content={<TextTip text={prStateLabel(pr)} />} className="pr-icon-hint">
+        <PrStateIcon pr={pr} />
+      </Hint>
       <div className="main">
         <Truncate text={pr.title} className="title" />
         <div className="meta">
           <PrLink n={pr.number} className="pr-number" />
           {!showState &&
             (lead ? (
-              <span className={`agent${agentHere ? " live" : ""}`}>
+              <Hint content={<AgentTip session={lead} pr={pr} now={ms(snap.generatedAt)} />} className={`agent${agentHere ? " live" : ""}`}>
                 <ToolIcon tool={lead.tool} size={16} />
-                <Truncate text={lead.title} />
+                <span className="truncate">{lead.title}</span>
                 {row.sessions.length > 1 && <span className="more num">+{row.sessions.length - 1}</span>}
-              </span>
+              </Hint>
             ) : (
-              <span className="agent none">no local agent</span>
+              <Hint content={<NoAgentTip />} className="agent none">
+                no local agent
+              </Hint>
             ))}
           {row.ejections > 0 && (
-            <span className="chip danger" title={`Ejected from the merge queue ${row.ejections} times`}>
+            <Hint content={<EjectedTip pr={pr} />} className="chip danger">
               <AlertCircleIcon size={13} />
               <span className="num">ejected {row.ejections}×</span>
-            </span>
+            </Hint>
           )}
           {stack && (
-            <span className="chip stack" title={`Stack ${stack.index}: PR ${stack.depth + 1} of ${stack.size}, counted from the bottom`}>
+            <Hint content={<StackTip row={row} prs={snap.prs} />} className="chip stack">
               <Layers01Icon size={13} />
               <span className="num">
                 Stack {stack.index} · {stack.depth + 1}/{stack.size}
               </span>
-            </span>
+            </Hint>
           )}
           {pr.unresolvedThreads > 0 && (
-            <span className="chip" title={`${pr.unresolvedThreads} unresolved review ${pr.unresolvedThreads === 1 ? "thread" : "threads"}`}>
+            <Hint content={<ThreadsTip n={pr.unresolvedThreads} />} className="chip">
               <Comment01Icon size={13} />
               <span className="num">{pr.unresolvedThreads}</span>
-            </span>
+            </Hint>
           )}
         </div>
       </div>
       <div className="side">
         {showState ? (
-          <span className={`state tone-${status.tone}`}>
+          <Hint content={<StatusTip row={row} />} className={`state tone-${status.tone}`}>
             <StatusIcon kind={status.kind} size={15} />
             {status.text}
-          </span>
+          </Hint>
         ) : (
-          status.brief && <Truncate text={status.brief} className={`state num tone-${status.tone}`} />
+          status.brief && (
+            <Hint content={<StatusTip row={row} />} className={`state num truncate tone-${status.tone}`}>
+              {status.brief}
+            </Hint>
+          )
         )}
         <StageDetail row={row} showState={showState} />
       </div>

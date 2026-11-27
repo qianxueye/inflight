@@ -7,6 +7,7 @@ import { formatDuration, ms, type Scale } from "../lib/time.ts";
 import { workingOn } from "../lib/tools.ts";
 import type { Marker, Span } from "../model.ts";
 import { Hint } from "./Text.tsx";
+import { ShippedNoteTip, StatusTip } from "./RowTips.tsx";
 import { ActivityTip, ForecastTip, MarkerTip, SpanTip } from "./Tips.tsx";
 import { CheckmarkCircle02Icon, Globe02Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import { ToolIcon } from "./icons.tsx";
@@ -33,11 +34,18 @@ const SHIPPING = new Set(["verify", "deploy"]);
 /** Master's build and the deploy after it are one wait to the eye, "until live": draw them as one part. */
 function projectionParts(segments: ForecastSegment[]): ForecastSegment[] {
   const out: ForecastSegment[] = [];
+  // A stage already past its estimate has no time left to draw, but it is still running slow: the next part says so.
+  let slowCarry = false;
   for (const f of segments) {
-    if (f.end <= f.start) continue;
+    if (f.end <= f.start) {
+      slowCarry ||= f.overdue;
+      continue;
+    }
+    const part = { ...f, overdue: f.overdue || slowCarry };
+    slowCarry = false;
     const last = out.at(-1);
-    if (last && SHIPPING.has(last.kind) && SHIPPING.has(f.kind)) out[out.length - 1] = { ...last, kind: "deploy", end: f.end, overdue: last.overdue || f.overdue };
-    else out.push(f);
+    if (last && SHIPPING.has(last.kind) && SHIPPING.has(part.kind)) out[out.length - 1] = { ...last, kind: "deploy", end: part.end, overdue: last.overdue || part.overdue };
+    else out.push(part);
   }
   return out;
 }
@@ -135,7 +143,7 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
       {forecast.segments.length > 0 && projEnd !== null && (
         <>
           <Hint
-            content={<ForecastTip forecast={forecast} snap={snap} now={now} />}
+            content={<ForecastTip forecast={forecast} pr={pr} snap={snap} now={now} />}
             className="projection"
             style={{ left: scale.x(now), width: Math.max(6, scale.x(projEnd) - scale.x(now)) }}
           >
@@ -155,15 +163,23 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
               );
             })}
           </Hint>
-          <span className={`proj-end${forecast.landsAt ? " live" : ""}`} style={{ left: scale.x(projEnd) }}>
+          <Hint
+            content={<ForecastTip forecast={forecast} pr={pr} snap={snap} now={now} />}
+            className={`proj-end${forecast.landsAt ? " live" : ""}`}
+            style={{ left: scale.x(projEnd) }}
+          >
             {forecast.landsAt ? <Globe02Icon size={12} /> : <CheckmarkCircle02Icon size={12} />}
-          </span>
+          </Hint>
         </>
       )}
       {!history && status.next && tailEnd !== null && (
-        <div className={`rail-next tone-${status.tone}`} style={{ left: scale.x(tailEnd) + NEXT_GAP_PX + (projEnd !== null ? 10 : 0) }}>
+        <Hint
+          content={<StatusTip row={row} />}
+          className={`rail-next tone-${status.tone}`}
+          style={{ left: scale.x(tailEnd) + NEXT_GAP_PX + (projEnd !== null ? 10 : 0) }}
+        >
           {status.next}
-        </div>
+        </Hint>
       )}
 
       {pr.markers.flatMap((m) =>
@@ -176,18 +192,18 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
         (() => {
           // The agent line is marked with the agent's own logo where it starts, so it reads as "this agent worked here".
           const first = row.sessions
-            .flatMap((s) => (s.branchActivity[pr.branch] ?? []).map((b) => ({ s, at: ms(b[0]) })))
+            .flatMap((s) => (s.branchActivity[pr.branch] ?? []).map((b) => ({ s, b, at: ms(b[0]) })))
             .sort((a, b) => a.at - b.at)[0];
           return first ? (
-            <span className="agent-mark" style={{ left: scale.x(first.at) }}>
+            <Hint content={<ActivityTip session={first.s} burst={first.b} />} className="agent-mark" style={{ left: scale.x(first.at) }}>
               <ToolIcon tool={first.s.tool} size={12} />
-            </span>
+            </Hint>
           ) : null;
         })()}
       {shipped && (
-        <div className="shipped-note num" style={{ left: scale.x(end) + NEXT_GAP_PX }}>
+        <Hint content={<ShippedNoteTip />} className="shipped-note num" style={{ left: scale.x(end) + NEXT_GAP_PX }}>
           {shipped}
-        </div>
+        </Hint>
       )}
       {!history &&
         row.sessions.flatMap((s) =>

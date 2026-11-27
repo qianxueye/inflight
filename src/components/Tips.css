@@ -96,9 +96,13 @@
 }
 .tip-pr {
   display: grid;
-  grid-template-columns: 48px 1fr;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
   gap: 8px;
   color: var(--text-2);
+}
+.tip-strong {
+  color: var(--text);
+  font-weight: 600;
 }
 .tip-text {
   min-width: 0;
@@ -163,4 +167,24 @@
 }
 .tip-cat-count {
   color: var(--text-2);
+}
+
+.tip-lead {
+  margin: 0;
+  color: var(--text-2);
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.tip-job {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.tip-job-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tip-job-time {
+  flex: none;
 }

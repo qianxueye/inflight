@@ -1,5 +1,6 @@
 import { Hint } from "./Text.tsx";
 import { Tip } from "./Tips.tsx";
+import type { SummaryPr } from "../lib/derive.ts";
 import type { Freshness } from "../lib/freshness.ts";
 import { BUCKET_FILL, BUCKET_LABEL, BUCKET_SHORT, type TimeSplit } from "../lib/time-split.ts";
 import { formatClock, formatDuration } from "../lib/time.ts";
@@ -106,5 +107,24 @@ export function FreshnessStamp({ fresh, now }: { fresh: Freshness; now: number }
     >
       {problem ?? `as of ${formatClock(now)}`}
     </Hint>
+  );
+}
+
+const LIST_MAX = 10;
+
+/** A short list of PRs for a top-bar hover: number, title, and why it is listed. */
+export function PrList({ prs }: { prs: SummaryPr[] }) {
+  const rows = prs.slice(0, LIST_MAX).map((p) => (
+    <div key={p.pr} className="tip-pr">
+      <span className="num tip-dim">#{p.pr}</span>
+      <span className="truncate">{p.title}</span>
+      <span className="tip-dim num">{p.why}</span>
+    </div>
+  ));
+  return (
+    <>
+      {rows}
+      {prs.length > LIST_MAX && <div className="tip-more">{prs.length - LIST_MAX} more</div>}
+    </>
   );
 }

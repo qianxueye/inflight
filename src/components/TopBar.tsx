@@ -4,9 +4,11 @@ import { type Key, useState } from "react";
 import { GROUP_LABEL, type GroupBy, ORDER_LABEL, type OrderBy, type Summary } from "../lib/derive.ts";
 import type { Freshness } from "../lib/freshness.ts";
 import type { TimeSplit } from "../lib/time-split.ts";
-import { formatClock, formatIn } from "../lib/time.ts";
+import { formatClock, formatEta, formatIn } from "../lib/time.ts";
 import type { Accuracy } from "../model.ts";
-import { AccuracyChip, FreshnessStamp, TimeSplitChip } from "./TopBarStats.tsx";
+import { Hint } from "./Text.tsx";
+import { Tip } from "./Tips.tsx";
+import { AccuracyChip, FreshnessStamp, PrList, TimeSplitChip } from "./TopBarStats.tsx";
 import "./TopBar.css";
 
 const NEXT_SHOWN = 3;
@@ -70,12 +72,21 @@ export function TopBar({ summary, now, split, accuracy, fresh, group, order, onG
   const parts = [ready && `${ready} to queue`, failing && `${failing} failing, no agent`, review && `${review} in review`].filter(Boolean);
   return (
     <header className="topbar">
-      <div className={`tb-block tb-needs${needs ? "" : " calm"}`}>
+      <Hint
+        className={`tb-block tb-needs${needs ? "" : " calm"}`}
+        content={
+          <Tip
+            title={needs ? `${needs} ${needs === 1 ? "PR needs" : "PRs need"} you` : "Nothing needs you"}
+            lead="PRs only a person can move: green but not in the merge queue, failing with no agent on them, or holding unresolved review threads."
+            list={summary.needYou.prs.length ? [<PrList key="prs" prs={summary.needYou.prs} />] : undefined}
+          />
+        }
+      >
         <AlertCircleIcon size={16} />
         <span className="tb-n num">{needs}</span>
         <span className="tb-label">{needs === 1 ? "needs you" : "need you"}</span>
         {parts.length > 0 && <span className="tb-sub">{parts.join(" · ")}</span>}
-      </div>
+      </Hint>
 
       <div className="tb-block tb-next">
         <Globe02Icon size={16} />
@@ -83,18 +94,23 @@ export function TopBar({ summary, now, split, accuracy, fresh, group, order, onG
         <AccuracyChip accuracy={accuracy} />
           {summary.next.length === 0 && <span className="tb-sub">nothing on its way</span>}
         {summary.next.slice(0, NEXT_SHOWN).map((n) => (
-          <Button key={n.pr} size="sm" variant="ghost" className="tb-next-item" onPress={() => onJump(n.pr)}>
-            <span className="num">#{n.pr}</span>
-            <span className="num tb-at">{formatIn(n.at, now)}</span>
-          </Button>
+          <Hint key={n.pr} content={<Tip title={n.title} state={n.stage} facts={[["Live", formatEta(n.at, now)]]} hint="Click to jump to the row" />}>
+            <Button size="sm" variant="ghost" className="tb-next-item" onPress={() => onJump(n.pr)}>
+              <span className="num">#{n.pr}</span>
+              <span className="num tb-at">{formatIn(n.at, now)}</span>
+            </Button>
+          </Hint>
         ))}
       </div>
 
-      <div className="tb-block tb-landed">
+      <Hint
+        className="tb-block tb-landed"
+        content={<Tip title={`${summary.landed} landed`} lead="PRs merged and live in production, newest first." list={[<PrList key="prs" prs={summary.landedPrs} />]} />}
+      >
         <span className="tb-n num">{summary.landed}</span>
         <span className="tb-label">landed</span>
         {summary.lastDeploy && <span className="tb-sub num">last deploy {formatClock(summary.lastDeploy)}</span>}
-      </div>
+      </Hint>
 
       <TimeSplitChip split={split} />
 

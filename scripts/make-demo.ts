@@ -138,10 +138,11 @@ pr({
 pr({
   openedMinAgo: 160,
   state: "merged",
-  mergedMinAgo: 6,
+  mergedMinAgo: 19,
   sessions: ["s-claude-1"],
-  spans: [run("checks", 150, { took: 18 }), ready(132, 32), run("queue", 32, { took: 25 }), run("verify", 5)],
-  markers: [mark("enqueued", 32, "added to merge queue"), mark("merged", 6, "merged")],
+  // Master is slower than 9 in 10 builds here, so the board shows its red "running slow" projection.
+  spans: [run("checks", 150, { took: 18 }), ready(132, 45), run("queue", 45, { took: 25 }), run("verify", 18)],
+  markers: [mark("enqueued", 45, "added to merge queue"), mark("merged", 19, "merged")],
 });
 
 // Merge queue: building, built green, waiting for a slot after an ejection.

@@ -194,3 +194,8 @@
 .cat-left {
   color: var(--text-3);
 }
+
+.pr-icon-hint {
+  display: inline-grid;
+  flex: none;
+}

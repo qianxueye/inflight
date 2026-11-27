@@ -17,6 +17,7 @@ import {
 import type { ComponentType } from "react";
 import claudeCodeSvg from "simple-icons/icons/claudecode.svg?raw";
 import type { StatusKind } from "../lib/derive.ts";
+import { prStateLabel } from "../lib/explain.ts";
 import { TOOL_NAME } from "../lib/tools.ts";
 import type { Pr, Tool } from "../model.ts";
 import "./icons.css";
@@ -50,7 +51,7 @@ export function StatusIcon({ kind, size = 16 }: { kind: StatusKind; size?: numbe
 
 /** GitHub's own vocabulary: the icon says open, draft, merged or closed before any text does. */
 export function PrStateIcon({ pr, size = 17 }: { pr: Pr; size?: number }) {
-  const label = pr.state === "open" ? (pr.isDraft ? "Draft PR" : "Open PR") : pr.state === "merged" ? "Merged PR" : "Closed PR";
+  const label = prStateLabel(pr);
   const Icon =
     pr.state === "merged"
       ? GitMergeIcon

@@ -132,7 +132,6 @@
   background: var(--surface-3);
   color: var(--text-2);
   z-index: 2;
-  pointer-events: none;
 }
 .proj-end.live {
   background: rgba(0, 187, 255, 0.2);
@@ -151,7 +150,6 @@
   font-size: 13px;
   font-weight: 620;
   white-space: nowrap;
-  pointer-events: none;
 }
 .rail-next.tone-neutral {
   color: var(--text-2);
@@ -245,7 +243,6 @@
   display: grid;
   place-items: center;
   height: 12px;
-  pointer-events: none;
 }
 .shipped-note {
   position: absolute;
@@ -254,5 +251,4 @@
   color: var(--text-3);
   font-size: 12.5px;
   white-space: nowrap;
-  pointer-events: none;
 }

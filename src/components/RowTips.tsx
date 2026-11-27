@@ -1,0 +1,137 @@
+import type { ReactNode } from "react";
+import type { Row } from "../lib/derive.ts";
+import { statusMeaning, waitingOn } from "../lib/explain.ts";
+import { formatClock, formatDuration, ms } from "../lib/time.ts";
+import { TOOL_NAME, workingOn } from "../lib/tools.ts";
+import type { Pr, Session } from "../model.ts";
+import { Tip } from "./Tips.tsx";
+
+const LAST_WORDS_CHARS = 160;
+
+/** The row's state: what it means, what it is doing now, what comes next, and whose move it is. */
+export function StatusTip({ row }: { row: Row }) {
+  const { status, pr } = row;
+  const agentOn = row.sessions.some((s) => workingOn(s, pr.branch));
+  const facts: Array<[string, ReactNode]> = [];
+  if (status.fact) facts.push(["Now", status.fact]);
+  if (status.next && status.next !== status.fact) facts.push(["Next", status.next]);
+  const who = waitingOn(status, agentOn);
+  if (who) facts.push(["Waiting on", who]);
+  return (
+    <Tip
+      title={<span className={`tone-${status.tone}`}>{status.text}</span>}
+      lead={statusMeaning(status, pr)}
+      facts={facts}
+      hint="Click the row for its full path to production"
+    />
+  );
+}
+
+/** The agent chip: which session it is, whether it is on this branch right now, and what it last said. */
+export function AgentTip({ session, pr, now }: { session: Session; pr: Pr; now: number }) {
+  const here = workingOn(session, pr.branch);
+  const facts: Array<[string, ReactNode]> = [["Folder", session.folder]];
+  if (session.model) facts.push(["Model", session.model]);
+  if (session.lastWords)
+    facts.push([
+      "Last said",
+      `${formatDuration(now - ms(session.lastWords.at))} ago: ${session.lastWords.text.slice(0, LAST_WORDS_CHARS)}${session.lastWords.text.length > LAST_WORDS_CHARS ? "…" : ""}`,
+    ]);
+  if (session.costUsd !== null) facts.push(["Spent", `$${session.costUsd.toFixed(2)}`]);
+  if (session.contextPct !== null) facts.push(["Context", `${Math.round(session.contextPct)}% full`]);
+  return (
+    <Tip
+      title={session.title}
+      state={here ? "working now" : session.state === "running" ? "on another branch" : `idle since ${formatClock(ms(session.end))}`}
+      lead={
+        here
+          ? `A ${TOOL_NAME[session.tool]} session with this PR's branch checked out, working right now.`
+          : `A ${TOOL_NAME[session.tool]} session that worked on this branch earlier and is not on it now.`
+      }
+      facts={facts}
+      hint="Click the row for the conversation"
+    />
+  );
+}
+
+export function NoAgentTip() {
+  return (
+    <Tip
+    title="No local agent"
+      lead="No Conductor, Claude Code or OpenCode session on this Mac has worked on this branch lately, so nothing here is fixing or watching it."
+    />
+  );
+}
+
+export function AgentFixingTip() {
+  return <Tip title="Agent fixing" lead="An agent on this Mac has the branch checked out and is working, so the failure is being handled." />;
+}
+
+export function EjectedTip({ pr }: { pr: Pr }) {
+  const ejections = pr.markers.filter((m) => m.kind === "ejected");
+  return (
+    <Tip
+      title={`Ejected ${ejections.length}×`}
+      tone="var(--danger)"
+      lead="The merge queue tested this PR on top of master and the entries ahead, the run failed, and GitHub took it out of the queue."
+      list={ejections.map((m) => (
+        <div key={m.at}>
+          <span className="num">{formatClock(ms(m.at))}</span> <span className="tip-dim">{m.label}</span>
+        </div>
+      ))}
+      listTitle="When"
+    />
+  );
+}
+
+/** Every PR in the stack, bottom first, read from the parent and child links. */
+function stackMembers(root: Pr, byNumber: Map<number, Pr>): Pr[] {
+  const out: Pr[] = [];
+  const walk = (p: Pr) => {
+    out.push(p);
+    for (const c of p.stackChildren) {
+      const child = byNumber.get(c);
+      if (child) walk(child);
+    }
+  };
+  walk(root);
+  return out;
+}
+
+export function StackTip({ row, prs }: { row: Row; prs: Pr[] }) {
+  const stack = row.stack!;
+  const byNumber = new Map(prs.map((p) => [p.number, p]));
+  const root = byNumber.get(stack.root);
+  const members = root ? stackMembers(root, byNumber) : [row.pr];
+  return (
+    <Tip
+      title={`Stack ${stack.index}`}
+      state={`${stack.depth + 1} of ${stack.size}`}
+      lead="Stacked PRs build on each other and land bottom first, so a PR higher up waits for the ones below it."
+      listTitle="Bottom first"
+      list={members.map((p) => (
+        <div key={p.number} className={`tip-pr${p.number === row.pr.number ? " tip-strong" : ""}`}>
+          <span className="num tip-dim">#{p.number}</span>
+          <span>{p.title}</span>
+        </div>
+      ))}
+    />
+  );
+}
+
+export function ThreadsTip({ n }: { n: number }) {
+  return <Tip title={`${n} unresolved review ${n === 1 ? "thread" : "threads"}`} lead="Comments on the PR nobody has resolved yet. Resolve them on GitHub before it merges." />;
+}
+
+/** For a landed PR: what the note after its bar is measuring. */
+export function ShippedNoteTip() {
+  return (
+    <Tip
+      title="How it shipped"
+      facts={[
+        ["Queue", "how long its merge-queue run took"],
+        ["Live after merge", "from the merge to the deploy finishing"],
+      ]}
+    />
+  );
+}
