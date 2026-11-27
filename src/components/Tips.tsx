@@ -12,7 +12,7 @@ import "./Tips.css";
 const MAX_LIST = 8;
 
 /** Every tooltip has the same skeleton: a title with its state, label/value facts, one list, and what a click does. */
-function Tip({ title, state, tone, facts, list, listTitle, hint, mark }: {
+export function Tip({ title, state, tone, facts, list, listTitle, hint, mark }: {
   mark?: KeyMark;
   title: ReactNode;
   state?: string;

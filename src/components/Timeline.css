@@ -226,3 +226,12 @@
 .row.selected .stack-node {
   box-shadow: none;
 }
+
+/* Out-of-date data fades back so it never passes for live; the top bar says what is behind. */
+.board .canvas {
+  transition: opacity 0.4s ease, filter 0.4s ease;
+}
+.board.stale .canvas {
+  opacity: 0.45;
+  filter: saturate(0.3);
+}

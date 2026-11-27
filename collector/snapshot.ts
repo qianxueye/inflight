@@ -11,7 +11,7 @@ const OUT = join(dirname(fileURLToPath(import.meta.url)), "../public/snapshot.js
 
 const sinceMs = Date.now() - HOURS * 3600_000;
 const [gh, local] = await Promise.all([collectGithub(sinceMs, emptyCache()), collectLocal(sinceMs, null)]);
-const snapshot = assemble(gh, local);
+const snapshot = assemble(gh, local, null, null);
 mkdirSync(dirname(OUT), { recursive: true });
 writeFileSync(OUT, JSON.stringify(snapshot, null, 2));
 console.log(`${snapshot.prs.length} PRs, ${snapshot.sessions.length} sessions, ${gh.runs.length} CI runs -> ${OUT}`);

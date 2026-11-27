@@ -1,10 +1,12 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Plugin } from "vite";
 import type { Snapshot } from "../src/model.ts";
+import { GITHUB_POLL_MS, HEARTBEAT_MS } from "../src/lib/freshness.ts";
+import { emptyLog, type EstimateLog } from "./accuracy.ts";
 import { assemble, type GithubData, type LocalData } from "./assemble.ts";
 import type { GhJob, GhRun } from "./github.ts";
 import { collectGithub, emptyCache } from "./github-state.ts";
@@ -12,12 +14,10 @@ import { collectGithub, emptyCache } from "./github-state.ts";
 const WINDOW_HOURS = 30;
 /** PR, queue and review events need a re-read; one per burst keeps API use to a handful of calls. */
 const WEBHOOK_DEBOUNCE_MS = 1_500;
-/** Proxies drop idle streams; a comment line this often keeps the board's SSE connection open. */
-const HEARTBEAT_MS = 20_000;
+/** A webhook burst patches the board many times a second; clients hear about it at most this often. */
+const BROADCAST_EVERY_MS = 1_000;
 /** Only ci.yml's runs are on the board. */
 const CI_WORKFLOW_PATH = ".github/workflows/ci.yml";
-/** A safety net for a missed delivery; webhooks carry the real-time updates. */
-const POLL_MS = 5 * 60_000;
 const MAX_BODY_BYTES = 25 * 1024 * 1024;
 /**
  * GitHub delivers to a listener of its own that answers nothing but signed webhook posts, so the public tunnel
@@ -30,14 +30,23 @@ const STATE_FILE = process.env.INFLIGHT_STATE ?? join(homedir(), ".cache/infligh
 /** The saved state is several MB; writing it once per half minute is plenty for surviving a restart. */
 const SAVE_EVERY_MS = 30_000;
 
-function loadState(): { github: GithubData | null; local: LocalData | null } {
-  if (!existsSync(STATE_FILE)) return { github: null, local: null };
-  return JSON.parse(readFileSync(STATE_FILE, "utf8")) as { github: GithubData | null; local: LocalData | null };
+interface SavedState {
+  github: GithubData | null;
+  local: LocalData | null;
+  estimates?: EstimateLog;
 }
 
-function saveState(github: GithubData | null, local: LocalData): void {
+function loadState(): SavedState {
+  if (!existsSync(STATE_FILE)) return { github: null, local: null };
+  return JSON.parse(readFileSync(STATE_FILE, "utf8")) as SavedState;
+}
+
+function saveState(state: SavedState): void {
   mkdirSync(dirname(STATE_FILE), { recursive: true });
-  writeFileSync(STATE_FILE, JSON.stringify({ github, local }));
+  // Write beside it, then rename over it: a crash mid-write can never leave a half file to load at the next start.
+  const partial = `${STATE_FILE}.partial`;
+  writeFileSync(partial, JSON.stringify(state));
+  renameSync(partial, STATE_FILE);
 }
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void;
@@ -94,9 +103,14 @@ export function livePlugin(): Plugin {
   const cache = emptyCache();
   const saved = loadState();
   let github: GithubData | null = saved.github;
+  // State saved before fetchedAt existed: its age is unknown, so it reads as behind until the first refresh lands.
+  if (github) github.fetchedAt ??= new Date(0).toISOString();
   // Finished runs' jobs never change: seed the cache from the saved state so a restart re-fetches only live runs.
   for (const r of saved.github?.runs ?? []) if (r.status === "completed" && saved.github!.jobsByRun[r.id]) cache.jobs.set(r.id, saved.github!.jobsByRun[r.id]);
   let local: LocalData = saved.local ?? EMPTY_LOCAL;
+  const estimates: EstimateLog = saved.estimates ?? emptyLog();
+  let githubError: string | null = null;
+  let broadcast: NodeJS.Timeout | undefined;
   let snapshot: Snapshot | null = null;
   let refreshing: Promise<void> | null = null;
   let debounce: NodeJS.Timeout | undefined;
@@ -105,21 +119,29 @@ export function livePlugin(): Plugin {
 
   const publish = () => {
     if (!github) return;
-    snapshot = assemble(github, local);
+    snapshot = assemble(github, local, githubError, estimates);
     if (Date.now() - lastSave > SAVE_EVERY_MS) {
       lastSave = Date.now();
-      saveState(github, local);
+      saveState({ github, local, estimates });
     }
-    const msg = `data: ${JSON.stringify({ generatedAt: snapshot.generatedAt })}\n\n`;
-    for (const c of clients) c.write(msg);
+    broadcast ??= setTimeout(() => {
+      broadcast = undefined;
+      const msg = `data: ${JSON.stringify({ generatedAt: snapshot?.generatedAt })}\n\n`;
+      for (const c of clients) c.write(msg);
+    }, BROADCAST_EVERY_MS);
   };
   const refreshGithub = () =>
     (refreshing ??= collectGithub(Date.now() - WINDOW_HOURS * 3600_000, cache)
       .then((g) => {
         github = g;
+        githubError = null;
         publish();
       })
-      .catch((e: unknown) => console.error("[inflight] GitHub refresh failed:", e))
+      .catch((e: unknown) => {
+        console.error("[inflight] GitHub refresh failed:", e);
+        githubError = e instanceof Error ? e.message : String(e);
+        publish();
+      })
       .finally(() => (refreshing = null)));
 
   const scheduleRefresh = () => {
@@ -161,7 +183,10 @@ export function livePlugin(): Plugin {
     if (!signatureOk(secret, body, req.headers["x-hub-signature-256"] as string | undefined)) return json(res, 401, { error: "bad signature" });
     const event = String(req.headers["x-github-event"] ?? "");
     const patched = applyEvent(event, JSON.parse(body.toString("utf8")) as Record<string, unknown>);
-    if (patched) publish();
+    if (patched && github) {
+      github.fetchedAt = new Date().toISOString();
+      publish();
+    }
     else scheduleRefresh();
     return json(res, 202, { event, patched });
   };
@@ -176,7 +201,7 @@ export function livePlugin(): Plugin {
           onWebhook(req, res).catch((e: unknown) => json(res, 500, { error: String(e) }));
         else json(res, 404, { error: "not found" });
       });
-      const poll = setInterval(() => void refreshGithub(), POLL_MS);
+      const poll = setInterval(() => void refreshGithub(), GITHUB_POLL_MS);
       server.httpServer?.on("close", () => clearInterval(poll));
 
       server.middlewares.use(async (req, res, next) => {
@@ -194,7 +219,8 @@ export function livePlugin(): Plugin {
             res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" });
             res.write(": connected\n\n");
             clients.add(res);
-            const beat = setInterval(() => res.write(": heartbeat\n\n"), HEARTBEAT_MS);
+            // A named event rather than a comment, so the board can tell a quiet stream from a dead one.
+            const beat = setInterval(() => res.write("event: ping\ndata: {}\n\n"), HEARTBEAT_MS);
             req.on("close", () => {
               clearInterval(beat);
               clients.delete(res);

@@ -20,6 +20,8 @@ interface Props {
   onSelect: (pr: number) => void;
   onOpenRun: (pr: number, spanStart: string) => void;
   scrollRef: RefObject<HTMLDivElement | null>;
+  /** The data is out of date; the board dims so it never passes for live. */
+  stale: boolean;
 }
 
 function Axis({ scale, now, deploys }: { scale: Scale; now: number; deploys: Deploy[] }) {
@@ -126,7 +128,7 @@ const BoardRow = memo(function BoardRow({ row, history, selected, showState, sta
 
 const sameStack = (a: Row | undefined, b: Row | undefined) => Boolean(a?.stack && b?.stack && a.stack.root === b.stack.root);
 
-export const Timeline = memo(function Timeline({ groups, deploys, scale, now, selected, showState, onSelect, onOpenRun, scrollRef }: Props) {
+export const Timeline = memo(function Timeline({ groups, deploys, scale, now, selected, showState, onSelect, onOpenRun, scrollRef, stale }: Props) {
   const [toggled, setToggled] = useState<Set<string>>(new Set());
   const isCollapsed = (g: Group) => g.history !== toggled.has(g.key);
   const toggle = (key: string) =>
@@ -137,7 +139,7 @@ export const Timeline = memo(function Timeline({ groups, deploys, scale, now, se
       return next;
     });
   return (
-    <main className="board">
+    <main className={`board${stale ? " stale" : ""}`}>
       <div className="scroller" ref={scrollRef}>
         <div className="canvas" style={{ width: `calc(var(--gutter) + ${scale.width}px)` }}>
           <div className="axis-row">

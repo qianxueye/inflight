@@ -1,5 +1,5 @@
 import { memo, type CSSProperties, type MouseEvent } from "react";
-import type { Row } from "../lib/derive.ts";
+import type { ForecastSegment, Row } from "../lib/derive.ts";
 import { failedLanes } from "../lib/derive.ts";
 import { useSnapshot } from "../lib/context.ts";
 import { STAGE_FILL, STAGE_INK, STAGE_LABEL } from "../lib/stage.ts";
@@ -27,6 +27,22 @@ interface Props {
   history: boolean;
   onOpenRun: (pr: number, spanStart: string) => void;
 }
+
+const SHIPPING = new Set(["verify", "deploy"]);
+
+/** Master's build and the deploy after it are one wait to the eye, "until live": draw them as one part. */
+function projectionParts(segments: ForecastSegment[]): ForecastSegment[] {
+  const out: ForecastSegment[] = [];
+  for (const f of segments) {
+    if (f.end <= f.start) continue;
+    const last = out.at(-1);
+    if (last && SHIPPING.has(last.kind) && SHIPPING.has(f.kind)) out[out.length - 1] = { ...last, kind: "deploy", end: f.end, overdue: last.overdue || f.overdue };
+    else out.push(f);
+  }
+  return out;
+}
+
+const PROJECTION_NAME: Partial<Record<ForecastSegment["kind"], string>> = { deploy: "Ships in" };
 
 /** The longest label that fits the segment, or none. */
 function fit(candidates: string[], width: number): string | null {
@@ -123,17 +139,21 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
             className="projection"
             style={{ left: scale.x(now), width: Math.max(6, scale.x(projEnd) - scale.x(now)) }}
           >
-            {forecast.segments.flatMap((f) =>
-              f.end > f.start
-                ? [
-                    <span
-                      key={f.kind}
-                      className={`proj-part${f.overdue ? " overdue" : ""}`}
-                      style={{ left: scale.x(f.start) - scale.x(now), width: Math.max(3, scale.x(f.end) - scale.x(f.start)), color: STAGE_INK[f.kind] }}
-                    />,
-                  ]
-                : [],
-            )}
+            {projectionParts(forecast.segments).map((f, _, parts) => {
+              const width = Math.max(3, scale.x(f.end) - scale.x(f.start));
+              const name = PROJECTION_NAME[f.kind] ?? STAGE_LABEL[f.kind];
+              // A lone part's length is the "live in" figure right after it; only a split needs its parts named.
+              const label = parts.length > 1 ? fit([`${name} ${formatDuration(f.end - f.start)}`, formatDuration(f.end - f.start)], width) : null;
+              return (
+                <span
+                  key={f.kind}
+                  className={`proj-part${f.overdue ? " overdue" : ""}`}
+                  style={{ left: scale.x(f.start) - scale.x(now), width, color: STAGE_INK[f.kind] }}
+                >
+                  {label && <span className="proj-label">{label}</span>}
+                </span>
+              );
+            })}
           </Hint>
           <span className={`proj-end${forecast.landsAt ? " live" : ""}`} style={{ left: scale.x(projEnd) }}>
             {forecast.landsAt ? <Globe02Icon size={12} /> : <CheckmarkCircle02Icon size={12} />}

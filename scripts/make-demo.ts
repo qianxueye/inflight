@@ -324,6 +324,16 @@ const sessions: Session[] = [
   }),
 ];
 
-const demo: Snapshot = { ...real, windowStart: at(30 * 60), prs, sessions };
+const demo: Snapshot = {
+  ...real,
+  windowStart: at(30 * 60),
+  prs,
+  sessions,
+  sources: { githubAt: at(0), localAt: at(0), githubError: null },
+  accuracy: {
+    live: { estimates: 38, prs: 7, medianAbsSec: 150, p90AbsSec: 420, biasSec: 60 },
+    checks: { estimates: 61, prs: 12, medianAbsSec: 70, p90AbsSec: 210, biasSec: -20 },
+  },
+};
 writeFileSync(new URL("../public/demo-snapshot.json", import.meta.url), JSON.stringify(demo));
 console.log(`${prs.length} demo PRs, ${sessions.length} sessions`);

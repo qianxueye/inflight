@@ -1,8 +1,9 @@
 // The Mac side of the live board: every few seconds, post this machine's agent sessions and worktree state to the server.
+import { LOCAL_PUSH_MS } from "../src/lib/freshness.ts";
 import { collectLocal } from "./local-state.ts";
 
 const SERVER = process.env.INFLIGHT_SERVER ?? "https://inflight.aryanranderiya.com:5199";
-const INTERVAL_MS = Number(process.env.INFLIGHT_PUSH_MS ?? 10_000);
+const INTERVAL_MS = Number(process.env.INFLIGHT_PUSH_MS ?? LOCAL_PUSH_MS);
 const WINDOW_HOURS = 30;
 
 let branches: string[] | null = null;

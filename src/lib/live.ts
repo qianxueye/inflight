@@ -1,24 +1,26 @@
 import { useSyncExternalStore } from "react";
 import type { Snapshot } from "../model.ts";
+import type { StreamHealth } from "./freshness.ts";
 
 /** `?demo` shows the bundled demo snapshot (every section filled, for screenshots) with no live updates. */
-const DEMO = new URLSearchParams(location.search).has("demo");
+export const DEMO = new URLSearchParams(location.search).has("demo");
 const SNAPSHOT_URL = DEMO ? "/demo-snapshot.json" : "/snapshot.json";
 const STREAM_URL = "/api/stream";
 const REFRESH_URL = "/api/refresh";
 
-export type LiveState = { snap: Snapshot | null; error: string | null };
+/** `stream` is null in demo mode, which has no server to hear from. */
+export type LiveState = { snap: Snapshot | null; error: string | null; stream: StreamHealth | null };
 
 /**
  * The board's one source of data: the latest snapshot, refetched whenever the server announces a new one over SSE.
  * It lives outside React so components read it with useSyncExternalStore instead of fetching in effects.
  */
-let state: LiveState = { snap: null, error: null };
+let state: LiveState = { snap: null, error: null, stream: DEMO ? null : { connected: false, lastHeardAt: null } };
 const listeners = new Set<() => void>();
 let stream: EventSource | null = null;
 
-function set(next: LiveState): void {
-  state = next;
+function set(next: Partial<LiveState>): void {
+  state = { ...state, ...next };
   for (const l of listeners) l();
 }
 
@@ -28,7 +30,7 @@ async function load(): Promise<void> {
     if (!r.ok) throw new Error(`snapshot request failed: ${r.status}`);
     set({ snap: (await r.json()) as Snapshot, error: null });
   } catch (e) {
-    set({ snap: state.snap, error: String(e) });
+    set({ error: String(e) });
   }
 }
 
@@ -38,7 +40,15 @@ function subscribe(listener: () => void): () => void {
   if (!stream && !DEMO) {
     void load();
     stream = new EventSource(STREAM_URL);
-    stream.onmessage = () => void load();
+    const heard = () => set({ stream: { connected: true, lastHeardAt: Date.now() } });
+    stream.onopen = heard;
+    stream.addEventListener("ping", heard);
+    stream.onmessage = () => {
+      heard();
+      void load();
+    };
+    // EventSource reconnects by itself; until it does, the board says it is cut off.
+    stream.onerror = () => set({ stream: { connected: false, lastHeardAt: state.stream?.lastHeardAt ?? null } });
   }
   return () => {
     listeners.delete(listener);
@@ -57,3 +67,24 @@ export async function refreshNow(): Promise<void> {
   if (!r.ok) throw new Error(`refresh failed: ${r.status}`);
   await load();
 }
+
+/** The wall clock, ticking every few seconds, for "how long ago" that must move even when no data arrives. */
+const CLOCK_TICK_MS = 5_000;
+let wall = Date.now();
+const clockListeners = new Set<() => void>();
+let clockTimer: ReturnType<typeof setInterval> | undefined;
+function subscribeClock(listener: () => void): () => void {
+  clockListeners.add(listener);
+  clockTimer ??= setInterval(() => {
+    wall = Date.now();
+    for (const l of clockListeners) l();
+  }, CLOCK_TICK_MS);
+  return () => {
+    clockListeners.delete(listener);
+    if (clockListeners.size === 0) {
+      clearInterval(clockTimer);
+      clockTimer = undefined;
+    }
+  };
+}
+export const useWallClock = (): number => useSyncExternalStore(subscribeClock, () => wall);

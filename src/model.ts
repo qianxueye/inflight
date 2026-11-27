@@ -150,4 +150,24 @@ export interface Snapshot {
   etaFactor: { checks: number; queue: number };
   /** Seconds nine in ten calibrated estimates landed within. */
   etaBand: { checks: number; queue: number };
+  /** When each source last reported, so the board can say when it is behind. */
+  sources: { githubAt: string; localAt: string; githubError: string | null };
+  /** The board's own estimates from the last day, scored against what happened. */
+  accuracy: Accuracy;
+}
+
+/** How far the estimates the board showed were from what happened; positive bias means things landed later than shown. */
+export interface AccuracyScore {
+  estimates: number;
+  prs: number;
+  medianAbsSec: number;
+  p90AbsSec: number;
+  biasSec: number;
+}
+
+export interface Accuracy {
+  /** "Live in" times, scored when the PR went live. */
+  live: AccuracyScore | null;
+  /** When a PR's checks would finish, scored when they passed. */
+  checks: AccuracyScore | null;
 }

@@ -24,13 +24,14 @@
 }
 .tip-facts {
   display: grid;
-  gap: 4px;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
   margin: 0;
 }
 .tip-facts > div {
   display: grid;
-  grid-template-columns: 78px 1fr;
-  gap: 10px;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
 }
 .tip-facts dt {
   color: var(--text-3);

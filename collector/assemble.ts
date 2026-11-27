@@ -1,4 +1,5 @@
 import { calibration, errorBand, samples } from "../src/lib/backtest.ts";
+import { type EstimateLog, track } from "./accuracy.ts";
 import type { Lane, LocalBranch, Marker, NeedsYou, Outcome, Pr, Session, Snapshot, Span, StageMedians, WorkflowJob } from "../src/model.ts";
 import type { GhJob, GhRun, GqlPr } from "./github.ts";
 import type { LocalEvent } from "./sessions.ts";
@@ -16,6 +17,8 @@ export interface GithubData {
   jobsByRun: Record<number, GhJob[]>;
   stats: { medians: StageMedians; p90: StageMedians };
   workflow: WorkflowJob[];
+  /** When this was last confirmed against GitHub: a full read or a webhook patch. */
+  fetchedAt: string;
 }
 
 /** Everything this Mac contributes: agent sessions, what they ran, and each worktree's branch state. Plain JSON, so it can be posted. */
@@ -286,7 +289,7 @@ function dropMergedQueueParents(prs: Pr[]): void {
 }
 
 /** One snapshot from the two halves: GitHub's runs and PRs, and this Mac's agents and worktrees. */
-export function assemble(gh: GithubData, local: LocalData): Snapshot {
+export function assemble(gh: GithubData, local: LocalData, githubError: string | null, log: EstimateLog | null): Snapshot {
   const since = new Date(gh.sinceMs).toISOString();
   const groupHeadToPr = new Map<string, number>();
   for (const r of gh.runs) {
@@ -305,8 +308,9 @@ export function assemble(gh: GithubData, local: LocalData): Snapshot {
   const jobMedians = jobTypicals(prs);
   const replay = samples({ prs, workflow: gh.workflow, jobMedians });
   const etaFactor = calibration(replay);
-  return {
-    generatedAt: new Date().toISOString(),
+  const now = Date.now();
+  const snap: Snapshot = {
+    generatedAt: new Date(now).toISOString(),
     windowStart: since,
     repo: REPO,
     prs,
@@ -317,5 +321,9 @@ export function assemble(gh: GithubData, local: LocalData): Snapshot {
     jobMedians,
     etaFactor,
     etaBand: errorBand(replay, etaFactor),
+    sources: { githubAt: gh.fetchedAt, localAt: local.collectedAt, githubError },
+    accuracy: { live: null, checks: null },
   };
+  if (log) snap.accuracy = track(log, snap, now);
+  return snap;
 }

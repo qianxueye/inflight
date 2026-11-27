@@ -2,7 +2,11 @@ import { Button, Dropdown, Label, Popover } from "@heroui/react";
 import { AlertCircleIcon, MinusSignIcon, PlusSignIcon, RefreshIcon, Globe02Icon, SlidersHorizontalIcon } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import { type Key, useState } from "react";
 import { GROUP_LABEL, type GroupBy, ORDER_LABEL, type OrderBy, type Summary } from "../lib/derive.ts";
+import type { Freshness } from "../lib/freshness.ts";
+import type { TimeSplit } from "../lib/time-split.ts";
 import { formatClock, formatIn } from "../lib/time.ts";
+import type { Accuracy } from "../model.ts";
+import { AccuracyChip, FreshnessStamp, TimeSplitChip } from "./TopBarStats.tsx";
 import "./TopBar.css";
 
 const NEXT_SHOWN = 3;
@@ -10,6 +14,9 @@ const NEXT_SHOWN = 3;
 interface Props {
   summary: Summary;
   now: number;
+  split: TimeSplit;
+  accuracy: Accuracy;
+  fresh: Freshness;
   group: GroupBy;
   order: OrderBy;
   onGroup: (g: GroupBy) => void;
@@ -48,7 +55,7 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
   );
 }
 
-export function TopBar({ summary, now, group, order, onGroup, onOrder, onZoom, onNow, onJump, onRefresh }: Props) {
+export function TopBar({ summary, now, split, accuracy, fresh, group, order, onGroup, onOrder, onZoom, onNow, onJump, onRefresh }: Props) {
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const refresh = () => {
@@ -73,7 +80,8 @@ export function TopBar({ summary, now, group, order, onGroup, onOrder, onZoom, o
       <div className="tb-block tb-next">
         <Globe02Icon size={16} />
         <span className="tb-label">Next live</span>
-        {summary.next.length === 0 && <span className="tb-sub">nothing on its way</span>}
+        <AccuracyChip accuracy={accuracy} />
+          {summary.next.length === 0 && <span className="tb-sub">nothing on its way</span>}
         {summary.next.slice(0, NEXT_SHOWN).map((n) => (
           <Button key={n.pr} size="sm" variant="ghost" className="tb-next-item" onPress={() => onJump(n.pr)}>
             <span className="num">#{n.pr}</span>
@@ -87,6 +95,8 @@ export function TopBar({ summary, now, group, order, onGroup, onOrder, onZoom, o
         <span className="tb-label">landed</span>
         {summary.lastDeploy && <span className="tb-sub num">last deploy {formatClock(summary.lastDeploy)}</span>}
       </div>
+
+      <TimeSplitChip split={split} />
 
       <div className="tb-controls">
         <Popover>
@@ -114,9 +124,13 @@ export function TopBar({ summary, now, group, order, onGroup, onOrder, onZoom, o
           {!refreshing && <RefreshIcon size={15} />}
           {refreshing ? "Refreshing" : "Refresh"}
         </Button>
-        <span className={`tb-stamp num${refreshError ? " tone-danger" : ""}`} title={refreshError ?? undefined}>
-          {refreshError ? "refresh failed" : `as of ${formatClock(now)}`}
-        </span>
+        {refreshError ? (
+          <span className="tb-stamp num tone-danger" title={refreshError}>
+            refresh failed
+          </span>
+        ) : (
+          <FreshnessStamp fresh={fresh} now={now} />
+        )}
       </div>
     </header>
   );

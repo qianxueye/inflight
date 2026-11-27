@@ -5,7 +5,9 @@ import { Timeline } from "./components/Timeline.tsx";
 import { TopBar } from "./components/TopBar.tsx";
 import { buildRows, deploys, fitWindow, type GroupBy, groupRows, type OrderBy, summarize } from "./lib/derive.ts";
 import { SnapshotContext } from "./lib/context.ts";
-import { refreshNow, useLive } from "./lib/live.ts";
+import { freshness, type StreamHealth } from "./lib/freshness.ts";
+import { DEMO, refreshNow, useLive, useWallClock } from "./lib/live.ts";
+import { timeSplit } from "./lib/time-split.ts";
 import { HOUR, makeScale, MINUTE, ms } from "./lib/time.ts";
 import type { Snapshot } from "./model.ts";
 
@@ -26,8 +28,12 @@ interface OpenRun {
   spanStart: string;
 }
 
-function Board({ snap, onRefresh }: { snap: Snapshot; onRefresh: () => Promise<void> }) {
+function Board({ snap, stream, loadError, onRefresh }: { snap: Snapshot; stream: StreamHealth | null; loadError: string | null; onRefresh: () => Promise<void> }) {
   const now = ms(snap.generatedAt);
+  const clock = useWallClock();
+  // A demo snapshot is frozen at the moment it was made; judge its freshness by that moment, not today.
+  const fresh = freshness(snap, stream, DEMO ? now : clock, loadError);
+  const split = useMemo(() => timeSplit(snap.prs, now), [snap, now]);
   const [pxPerMin, setPxPerMin] = useState<number | null>(null);
   const [group, setGroup] = useState<GroupBy>("stage");
   const [order, setOrder] = useState<OrderBy>("merge");
@@ -129,6 +135,9 @@ function Board({ snap, onRefresh }: { snap: Snapshot; onRefresh: () => Promise<v
       <TopBar
         summary={summary}
         now={now}
+        split={split}
+        accuracy={snap.accuracy}
+        fresh={fresh}
         group={group}
         order={order}
         onGroup={setGroup}
@@ -148,6 +157,7 @@ function Board({ snap, onRefresh }: { snap: Snapshot; onRefresh: () => Promise<v
         onSelect={toggle}
         onOpenRun={openRun}
         scrollRef={scrollRef}
+        stale={fresh.stale}
       />
       {selectedRow && <DetailPanel row={selectedRow} snap={snap} now={now} onClose={() => jump(null)} onOpenRun={openRun} />}
       {runPr && runSpan && <RunSheet pr={runPr} span={runSpan} snap={snap} now={now} onClose={() => setRun(null)} />}
@@ -156,8 +166,8 @@ function Board({ snap, onRefresh }: { snap: Snapshot; onRefresh: () => Promise<v
 }
 
 export default function App() {
-  const { snap, error } = useLive();
+  const { snap, error, stream } = useLive();
   if (error && !snap) return <div className="boot tone-danger">{error}</div>;
   if (!snap) return <div className="boot">Loading</div>;
-  return <Board snap={snap} onRefresh={refreshNow} />;
+  return <Board snap={snap} stream={stream} loadError={error} onRefresh={refreshNow} />;
 }

@@ -98,6 +98,9 @@
   position: absolute;
   top: 0;
   bottom: 0;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
   border: 1.5px dashed color-mix(in srgb, currentColor 65%, transparent);
   border-radius: 6px;
   background: color-mix(in srgb, currentColor 8%, transparent);
@@ -109,6 +112,13 @@
 }
 .proj-part.overdue {
   color: var(--danger) !important;
+}
+.proj-label {
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 560;
+  white-space: nowrap;
+  opacity: 0.85;
 }
 .proj-end {
   position: absolute;
