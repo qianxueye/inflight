@@ -1,12 +1,11 @@
-import { AlertCircleIcon, Comment01Icon, Layers01Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
+import { AlertCircleIcon, CheckmarkCircle02Icon, Clock01Icon, Comment01Icon, Layers01Icon, Loading03Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import type { CSSProperties } from "react";
 import type { Row } from "../lib/derive.ts";
-import type { Progress } from "../lib/flow.ts";
+import type { Category, Progress } from "../lib/flow.ts";
 import { stackColor } from "../lib/stage.ts";
 import { workingOn } from "../lib/tools.ts";
 import { PrStateIcon, StatusIcon, ToolIcon } from "./icons.tsx";
 import { Hint, PrLink, Truncate } from "./Text.tsx";
-import { TextTip } from "./Tips.tsx";
 import "./RowLabel.css";
 
 interface Props {
@@ -18,29 +17,57 @@ interface Props {
   stackBelow: boolean;
 }
 
-/** Where a run stands: one bar per state, so "7 of 12 done, 2 running" reads without a hover. */
-function RunProgress({ p }: { p: Progress }) {
-  const parts: Array<[string, number]> = [
-    ["done", p.done],
-    ["failed", p.failed],
-    ["running", p.running],
-    ["left", p.left],
-  ];
-  const tip = [
-    p.runningNames.length && `Running: ${p.runningNames.join(", ")}`,
-    p.leftNames.length && `Not started: ${p.leftNames.join(", ")}`,
-    p.failedNames.length && `Failed: ${p.failedNames.join(", ")}`,
-  ]
-    .filter(Boolean)
-    .join("\n");
+const CATEGORY_STATE = (c: Category) => (c.failed ? "failed" : c.running ? "running" : c.left === c.total ? "left" : c.left ? "running" : "done");
+
+function CategoryIcon({ state }: { state: string }) {
+  if (state === "done") return <CheckmarkCircle02Icon size={13} />;
+  if (state === "failed") return <AlertCircleIcon size={13} />;
+  if (state === "running") return <Loading03Icon size={13} className="spin" />;
+  return <Clock01Icon size={13} />;
+}
+
+function CategoryTip({ p }: { p: Progress }) {
   return (
-    <Hint content={<TextTip text={tip} />} disabled={!tip} className="run-progress">
-      <span className="rp-bar">
-        {parts.map(([k, n]) => n > 0 && <span key={k} className={`rp-${k}`} style={{ flexGrow: n }} />)}
+    <div className="tip">
+      <div className="tip-head">
+        <span className="tip-title">Run progress</span>
+        <span className="tip-state num">
+          {p.done} of {p.total} done
+        </span>
+      </div>
+      <div className="tip-cats">
+        {p.categories.map((c) => {
+          const state = CATEGORY_STATE(c);
+          return (
+            <div key={c.name} className="tip-cat">
+              <span className={`tip-cat-name cat-${state}`}>
+                <CategoryIcon state={state} />
+                {c.name}
+              </span>
+              <span className="tip-cat-bar">
+                <span className={`tip-cat-fill f-${state}`} style={{ width: `${((c.done + c.failed) / c.total) * 100}%` }} />
+              </span>
+              <span className="tip-cat-count num">
+                {c.done}/{c.total}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** One bar for the whole run, and how many job groups are left; the breakdown by kind of work is on hover. */
+function RunBar({ p }: { p: Progress }) {
+  const left = p.total - p.done - p.failed;
+  return (
+    <Hint content={<CategoryTip p={p} />} className="runbar">
+      <span className="runbar-track">
+        <span className="runbar-fill" style={{ width: `${(p.done / p.total) * 100}%` }} />
+        {p.failed > 0 && <span className="runbar-failed" style={{ width: `${(p.failed / p.total) * 100}%` }} />}
       </span>
-      <span className="rp-count num">
-        {p.done}/{p.total}
-      </span>
+      <span className={`runbar-text num${p.failed ? " tone-danger" : ""}`}>{p.failed ? `${p.failed} failed` : left ? `${left} left` : "done"}</span>
     </Hint>
   );
 }
@@ -49,9 +76,9 @@ function RunProgress({ p }: { p: Progress }) {
 function StageDetail({ row, showState }: { row: Row; showState: boolean }) {
   const { status, progress } = row;
   const live = status.kind === "checks" || status.kind === "building" || (status.kind === "queued" && progress && progress.left + progress.running > 0);
-  if (live && progress) return <RunProgress p={progress} />;
+  if (live && progress) return <RunBar p={progress} />;
   if (status.kind === "failed" || status.kind === "ejected") return <span className="detail-line danger num">{status.fact}</span>;
-  if (status.kind === "queued" && status.fact?.startsWith("passed")) return <span className="detail-line num">{status.fact}</span>;
+  if (status.kind === "queued" && status.fact) return <span className="detail-line num">{status.fact}</span>;
   if (status.kind === "green" && status.next?.startsWith("queue #")) return <span className="detail-line num">{status.next}</span>;
   if (showState && status.fact) return <span className="detail-line num">{status.fact}</span>;
   return null;

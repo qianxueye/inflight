@@ -52,7 +52,6 @@
   --axis: 52px;
 
   --font: "Allo", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --mono: "SF Mono", ui-monospace, Menlo, monospace;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
 
   color-scheme: dark;
@@ -108,11 +107,6 @@ a {
 
 .num {
   font-variant-numeric: tabular-nums;
-}
-
-.mono {
-  font-family: var(--mono);
-  font-size: 12px;
 }
 
 .tone-neutral {

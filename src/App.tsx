@@ -9,6 +9,7 @@ import { HOUR, makeScale, MINUTE, ms } from "./lib/time.ts";
 import type { Snapshot } from "./model.ts";
 
 const SNAPSHOT_URL = "/snapshot.json";
+const REFRESH_URL = "/api/refresh";
 const FUTURE = 3 * HOUR;
 /** On load the board shows this much history, so a second display needs no scrolling. */
 const FIT_PAST = 7 * HOUR;
@@ -27,7 +28,7 @@ interface OpenRun {
   spanStart: string;
 }
 
-function Board({ snap }: { snap: Snapshot }) {
+function Board({ snap, onRefresh }: { snap: Snapshot; onRefresh: () => Promise<void> }) {
   const now = ms(snap.generatedAt);
   const [pxPerMin, setPxPerMin] = useState<number | null>(null);
   const [group, setGroup] = useState<GroupBy>("stage");
@@ -133,6 +134,7 @@ function Board({ snap }: { snap: Snapshot }) {
         onZoom={zoomAt}
         onNow={toNow}
         onJump={jump}
+        onRefresh={onRefresh}
       />
       <Timeline
         groups={groups}
@@ -151,19 +153,26 @@ function Board({ snap }: { snap: Snapshot }) {
   );
 }
 
+async function loadSnapshot(): Promise<Snapshot> {
+  const r = await fetch(SNAPSHOT_URL, { cache: "no-store" });
+  if (!r.ok) throw new Error(`snapshot request failed: ${r.status}`);
+  return (await r.json()) as Snapshot;
+}
+
 export default function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    fetch(SNAPSHOT_URL)
-      .then((r) => {
-        if (!r.ok) throw new Error(`snapshot request failed: ${r.status}`);
-        return r.json() as Promise<Snapshot>;
-      })
+    loadSnapshot()
       .then(setSnap)
       .catch((e: unknown) => setError(String(e)));
   }, []);
+  const refresh = useCallback(async () => {
+    const r = await fetch(REFRESH_URL, { method: "POST" });
+    if (!r.ok) throw new Error(`refresh failed: ${((await r.json()) as { log: string }).log}`);
+    setSnap(await loadSnapshot());
+  }, []);
   if (error) return <div className="boot tone-danger">{error}</div>;
   if (!snap) return <div className="boot">Loading</div>;
-  return <Board snap={snap} />;
+  return <Board snap={snap} onRefresh={refresh} />;
 }

@@ -82,19 +82,49 @@
   font-size: 12px;
 }
 
-/* What the machines will do next, from the last week's runs. */
-.seg-forecast {
+/* The projection: one dashed rail from now to when the PR should be live, split where each stage hands over. */
+.projection {
   position: absolute;
-  top: var(--rail-top);
-  height: var(--rail-h);
-  border-radius: 8px;
-  border: 1px dashed currentColor;
-  opacity: 0.5;
+  top: calc(var(--rail-top) + 3px);
+  height: calc(var(--rail-h) - 6px);
+  border-radius: 6px;
+  border: 1.5px dashed color-mix(in srgb, var(--queue) 60%, transparent);
+  background: color-mix(in srgb, var(--queue) 7%, transparent);
 }
-.seg-forecast.overdue {
-  color: var(--danger) !important;
-  opacity: 0.85;
+.projection.p-checks {
+  border-color: color-mix(in srgb, var(--text-2) 50%, transparent);
+  background: rgba(255, 255, 255, 0.03);
 }
+.proj-split {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 1px;
+  background: color-mix(in srgb, var(--queue) 45%, transparent);
+}
+.proj-end {
+  position: absolute;
+  top: calc(var(--rail-top) + var(--rail-h) / 2);
+  translate: -50% -50%;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 7px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  z-index: 2;
+  pointer-events: none;
+}
+.proj-end.live {
+  background: rgba(82, 207, 145, 0.2);
+  color: var(--live);
+}
+/* Running past its usual length: the live segment itself says so. */
+.seg.running-long {
+  box-shadow: inset -3px 0 0 var(--danger);
+}
+
 /* What happens next, said where the rail ends: the one instruction a glance should carry away. */
 .rail-next {
   position: absolute;
@@ -153,7 +183,7 @@
   top: calc(var(--rail-top) + var(--rail-h) + 7px);
   height: 3px;
   border-radius: 2px;
-  background: var(--text-4);
+  background: var(--text-3);
 }
 .activity::before {
   content: "";
@@ -161,7 +191,7 @@
   inset: -5px 0;
 }
 .activity-live {
-  background: var(--text-2);
+  background: var(--text);
 }
 .local-run {
   position: absolute;

@@ -111,6 +111,7 @@
   color: var(--text-2);
 }
 
+/* A stepper: newest at the top, one rail through every dot's centre, expected steps hollow and dashed. */
 .path {
   list-style: none;
   margin: 0;
@@ -119,20 +120,28 @@
 .path li {
   position: relative;
 }
-.path li:not(:last-child)::before {
+.path li::before {
   content: "";
   position: absolute;
-  left: 13px;
-  top: 22px;
-  bottom: -4px;
-  width: 1px;
+  left: 5px;
+  top: 21px;
+  bottom: -21px;
+  width: 2px;
+  margin-left: -1px;
   background: var(--hairline-strong);
 }
+.path li:last-child::before {
+  display: none;
+}
+.path li.forecast::before {
+  background: repeating-linear-gradient(to bottom, var(--hairline-strong) 0 3px, transparent 3px 6px);
+}
 .path-item {
+  position: relative;
   display: flex;
-  gap: 12px;
+  gap: 14px;
   width: 100%;
-  padding: 8px 10px 8px 10px;
+  padding: 8px 10px;
   margin: 0 -10px;
   border: 0;
   border-radius: 10px;
@@ -149,15 +158,18 @@ button.path-item:hover .path-open {
   color: var(--text);
 }
 .path-dot {
+  position: relative;
+  z-index: 1;
   flex: none;
-  width: 8px;
-  height: 8px;
-  margin-top: 6px;
+  width: 10px;
+  height: 10px;
+  margin: 8px 0 0 0;
   border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--surface-2);
 }
 .path-dot.hollow {
-  background: transparent;
-  border: 1px dashed;
+  background: var(--surface-2);
+  border: 1.5px dashed;
 }
 .path-main {
   flex: 1;

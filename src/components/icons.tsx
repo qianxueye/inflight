@@ -15,7 +15,7 @@ import {
   ServerStack01Icon,
 } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import type { ComponentType } from "react";
-import { siClaudecode, siOpencode } from "simple-icons";
+import { siClaudecode } from "simple-icons";
 import type { StatusKind } from "../lib/derive.ts";
 import { TOOL_NAME } from "../lib/tools.ts";
 import type { Pr, Tool } from "../model.ts";
@@ -82,7 +82,7 @@ export function ToolIcon({ tool, size = 16 }: { tool: Tool; size?: number }) {
     ) : tool === "claude-code" ? (
       <BrandPath path={siClaudecode.path} size={size} color={`#${siClaudecode.hex}`} />
     ) : tool === "opencode" ? (
-      <BrandPath path={siOpencode.path} size={size - 2} color="var(--text-2)" />
+      <img src="/brand/opencode.png" width={size} height={size} alt="" />
     ) : (
       <ComputerTerminal01Icon size={size} />
     );

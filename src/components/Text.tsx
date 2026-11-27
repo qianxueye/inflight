@@ -10,7 +10,7 @@ export function Hint({ content, children, disabled = false, ...trigger }: Trigge
   return (
     <Tooltip delay={200} closeDelay={0} isDisabled={disabled}>
       <Tooltip.Trigger {...trigger}>{children}</Tooltip.Trigger>
-      <Tooltip.Content placement="top" className="max-w-md break-normal text-sm">
+      <Tooltip.Content placement="top" className="max-w-xl break-normal text-sm">
         {content}
       </Tooltip.Content>
     </Tooltip>

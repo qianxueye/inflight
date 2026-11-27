@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
-import type { Deploy, ForecastSegment } from "../lib/derive.ts";
+import type { Deploy, Forecast } from "../lib/derive.ts";
 import type { FlowNode } from "../lib/flow.ts";
 import { MEDIAN_OF, OUTCOME_LABEL, STAGE_INK, STAGE_LABEL } from "../lib/stage.ts";
-import { formatClock, formatDuration, ms } from "../lib/time.ts";
+import { formatClock, formatDuration, formatEta, ms } from "../lib/time.ts";
 import { TOOL_NAME } from "../lib/tools.ts";
 import type { Lane, Marker, Outcome, Session, Snapshot, Span } from "../model.ts";
 import "./Tips.css";
@@ -89,19 +89,19 @@ export function SpanTip({ span, snap, now }: { span: Span; snap: Snapshot; now: 
   );
 }
 
-export function ForecastTip({ segment, snap }: { segment: ForecastSegment; snap: Snapshot }) {
-  const stage = segment.kind === "checks" || segment.kind === "queue" ? segment.kind : null;
+const PROJECTED: Record<string, string> = { checks: "Checks finish", queue: "Merges", verify: "Master build done", deploy: "Live" };
+
+export function ForecastTip({ forecast, snap, now }: { forecast: Forecast; snap: Snapshot; now: number }) {
+  const first = forecast.segments[0];
+  const stage = first.kind === "checks" || first.kind === "queue" ? first.kind : null;
   return (
     <Tip
-      title={`${STAGE_LABEL[segment.kind]}, expected`}
-      tone={segment.overdue ? "var(--danger)" : STAGE_INK[segment.kind]}
-      state={segment.overdue ? "running long" : "estimate"}
-      facts={[
-        ["Ends", `~${formatClock(segment.end)}`],
-        ["Left", formatDuration(segment.end - segment.start)],
-        ...(stage ? ([["Accuracy", `9 in 10 land within ${formatDuration(snap.etaBand[stage] * 1000)}`]] as Array<[string, ReactNode]>) : []),
-      ]}
-      hint={stage ? "From this run's own jobs, each at its typical time, calibrated on the last day of runs" : "From the median of recent runs"}
+      title={forecast.landsAt ? `Live ${formatEta(forecast.landsAt, now)}` : `Checks done ${formatEta(first.end, now)}`}
+      tone={forecast.landsAt ? "var(--live)" : undefined}
+      state={first.overdue ? "running long" : "estimate"}
+      facts={forecast.segments.map((s): [string, ReactNode] => [PROJECTED[s.kind] ?? STAGE_LABEL[s.kind], formatEta(s.end, now)])}
+      list={stage ? [<div key="acc" className="tip-dim">9 in 10 estimates like this landed within {formatDuration(snap.etaBand[stage] * 1000)}</div>] : undefined}
+      hint="Each job at its typical time, in the order ci.yml runs them, behind the queue entries ahead"
     />
   );
 }

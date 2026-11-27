@@ -8,6 +8,7 @@ import { workingOn } from "../lib/tools.ts";
 import type { Marker, Span } from "../model.ts";
 import { Hint } from "./Text.tsx";
 import { ActivityTip, ForecastTip, MarkerTip, SpanTip } from "./Tips.tsx";
+import { CheckmarkCircle02Icon, Rocket01Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import "./Track.css";
 
 const LABEL_CHAR_PX = 6.8;
@@ -70,7 +71,8 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
   const barLeft = scale.x(start);
   const stages = pr.spans.filter((s) => s.kind !== "local");
   const locals = pr.spans.filter((s) => s.kind === "local");
-  const tailEnd = forecast.segments.at(-1)?.end ?? (pr.state === "open" ? now : null);
+  const projEnd = forecast.segments.at(-1)?.end ?? null;
+  const tailEnd = projEnd ?? (pr.state === "open" ? now : null);
 
   return (
     <div className={`track${history ? " history" : ""}`} style={{ width: scale.width }}>
@@ -83,7 +85,7 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
           <Hint
             key={`${s.kind}-${s.start}`}
             content={<SpanTip span={s} snap={snap} now={now} />}
-            className={`seg seg-${s.outcome}${s.end ? "" : " seg-live"}${openable ? " openable" : ""}`}
+            className={`seg seg-${s.outcome}${s.end ? "" : " seg-live"}${openable ? " openable" : ""}${!s.end && forecast.overdueBy ? " running-long" : ""}`}
             style={style}
             onClick={
               openable
@@ -99,19 +101,24 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
         );
       })}
 
-      {forecast.segments.map((f) => {
-        const left = scale.x(f.start);
-        return (
+      {forecast.segments.length > 0 && projEnd !== null && (
+        <>
           <Hint
-            key={`f-${f.kind}`}
-            content={<ForecastTip segment={f} snap={snap} />}
-            className={`seg-forecast${f.overdue ? " overdue" : ""}`}
-            style={{ left, width: Math.max(4, scale.x(f.end) - left), color: STAGE_INK[f.kind] }}
-          />
-        );
-      })}
+            content={<ForecastTip forecast={forecast} snap={snap} now={now} />}
+            className={`projection p-${forecast.segments[0].kind}`}
+            style={{ left: scale.x(now), width: Math.max(6, scale.x(projEnd) - scale.x(now)) }}
+          >
+            {forecast.segments.slice(1).map((f) => (
+              <span key={f.kind} className="proj-split" style={{ left: scale.x(f.start) - scale.x(now) }} />
+            ))}
+          </Hint>
+          <span className={`proj-end${forecast.landsAt ? " live" : ""}`} style={{ left: scale.x(projEnd) }}>
+            {forecast.landsAt ? <Rocket01Icon size={11} /> : <CheckmarkCircle02Icon size={11} />}
+          </span>
+        </>
+      )}
       {!history && status.next && tailEnd !== null && (
-        <div className={`rail-next tone-${status.tone}`} style={{ left: scale.x(tailEnd) + NEXT_GAP_PX }}>
+        <div className={`rail-next tone-${status.tone}`} style={{ left: scale.x(tailEnd) + NEXT_GAP_PX + (projEnd !== null ? 10 : 0) }}>
           {status.next}
         </div>
       )}

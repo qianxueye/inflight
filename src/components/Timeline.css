@@ -143,6 +143,8 @@
   padding-top: 8px;
   text-align: left;
 }
+/* HeroUI pads a disclosure's body; rows here run edge to edge so the left column never shows a gap. */
+.section [data-slot="disclosure-body"],
 .section-body {
   padding: 0;
 }

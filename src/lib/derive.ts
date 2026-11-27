@@ -1,7 +1,7 @@
 import type { Pr, Session, Snapshot, Span, StageKind } from "../model.ts";
 import { buildFlow, estimateEnd, type Progress, progressOf } from "./flow.ts";
 import { GATE_JOB, MEDIAN_OF } from "./stage.ts";
-import { formatClock, formatDuration, ms } from "./time.ts";
+import { formatClock, formatDuration, formatEta, formatIn, ms } from "./time.ts";
 import { leadSession, workingOn } from "./tools.ts";
 
 export type Tone = "neutral" | "attention" | "ready" | "danger" | "live" | "queue" | "muted";
@@ -75,7 +75,7 @@ export interface Row {
   queueAhead: number | null;
 }
 
-export type SectionKey = "shipping" | "queue" | "ready" | "checks" | "failing" | "review" | "working" | "landed" | "quiet";
+export type SectionKey = "shipping" | "queue" | "ready" | "checks" | "failing" | "review" | "working" | "drafts" | "landed" | "quiet";
 
 export interface Group {
   key: string;
@@ -94,8 +94,25 @@ export interface Group {
 /** Hues kept apart from the state colours (amber, red, green, indigo) so a stack never reads as a status. */
 const STACK_HUES = [192, 316, 28, 160, 262];
 
+/** The stage a PR is in right now. Once merged, only master's build and deploy count; a queue run still winding down does not. */
 export const runningSpan = (pr: Pr): Span | undefined =>
-  pr.spans.find((s) => s.end === null && (s.outcome === "running" || s.outcome === "queued") && s.kind !== "ready");
+  pr.spans.find(
+    (s) =>
+      s.end === null &&
+      (s.outcome === "running" || s.outcome === "queued") &&
+      s.kind !== "ready" &&
+      (pr.state !== "merged" || s.kind === "verify" || s.kind === "deploy"),
+  );
+
+/** A master run normally appears within minutes of a merge; past this, a missing one is outside the window, not pending. */
+const MASTER_RUN_GRACE_MS = 60 * 60_000;
+
+/** Merged recently, and master's run for the merge commit has not shown up yet. */
+const awaitingMasterRun = (pr: Pr, now: number): boolean =>
+  pr.state === "merged" &&
+  pr.mergedAt !== null &&
+  now - ms(pr.mergedAt) < MASTER_RUN_GRACE_MS &&
+  !pr.spans.some((s) => s.kind === "verify" || s.kind === "deploy");
 
 export const lastSpanOf = (pr: Pr, kinds: StageKind[]): Span | undefined =>
   pr.spans.filter((s) => kinds.includes(s.kind)).at(-1);
@@ -110,6 +127,17 @@ export function forecast(pr: Pr, now: number, snap: Snapshot): Forecast {
   const { medians, p90 } = snap;
   const verifyMs = medians.verify * 1000;
   const deployMs = medians.deploy * 1000;
+  if (!live && awaitingMasterRun(pr, now) && pr.mergedAt) {
+    const verifyEnd = Math.max(now + 60_000, ms(pr.mergedAt) + verifyMs);
+    return {
+      segments: [
+        { kind: "verify", start: now, end: verifyEnd, overdue: false },
+        { kind: "deploy", start: verifyEnd, end: verifyEnd + deployMs, overdue: false },
+      ],
+      landsAt: verifyEnd + deployMs,
+      overdueBy: 0,
+    };
+  }
   if (!live) {
     // Passed its queue run and waits for the entries ahead; the queue pass sets when.
     if (pr.queue) return { segments: [{ kind: "queue", start: now, end: now, overdue: false }], landsAt: now + verifyMs + deployMs, overdueBy: 0 };
@@ -135,30 +163,34 @@ export function forecast(pr: Pr, now: number, snap: Snapshot): Forecast {
   return { segments, landsAt: live.kind === "checks" ? null : cursor, overdueBy };
 }
 
-/** A queue entry merges no earlier than the one ahead of it; shift every entry's forecast to respect the order. */
+/**
+ * A queue entry merges no earlier than the one ahead of it. GitHub builds only a few entries at once (state QUEUED means
+ * no build yet), so a waiting entry's build starts when the entry that many places ahead of it merges.
+ */
 function applyQueueOrder(rows: Row[], now: number, snap: Snapshot): void {
   const queued = rows.filter((r) => r.pr.queue).sort((a, b) => a.pr.queue!.position - b.pr.queue!.position);
-  let prevMerge = now;
-  let ahead: number | null = null;
-  for (const r of queued) {
-    const own = r.forecast.segments.find((s) => s.kind === "queue")?.end ?? now;
-    const mergeAt = Math.max(own, prevMerge);
-    const verify = snap.medians.verify * 1000;
-    const deploy = snap.medians.deploy * 1000;
+  const building = queued.filter((r) => r.pr.queue!.state !== "QUEUED").length;
+  const queueRunMs = snap.medians.queue * 1000;
+  const verify = snap.medians.verify * 1000;
+  const deploy = snap.medians.deploy * 1000;
+  const mergeAt: number[] = [];
+  queued.forEach((r, i) => {
+    const waiting = r.pr.queue!.state === "QUEUED";
+    const slotFrees = waiting && building > 0 && i - building >= 0 ? mergeAt[i - building] : now;
+    const own = waiting ? Math.max(now, slotFrees) + queueRunMs : (r.forecast.segments.find((s) => s.kind === "queue")?.end ?? now);
+    mergeAt[i] = Math.max(own, i ? mergeAt[i - 1] : now);
     const overdue = r.forecast.segments[0]?.overdue ?? false;
     r.forecast = {
       segments: [
-        { kind: "queue", start: now, end: mergeAt, overdue },
-        { kind: "verify", start: mergeAt, end: mergeAt + verify, overdue: false },
-        { kind: "deploy", start: mergeAt + verify, end: mergeAt + verify + deploy, overdue: false },
+        { kind: "queue", start: now, end: mergeAt[i], overdue },
+        { kind: "verify", start: mergeAt[i], end: mergeAt[i] + verify, overdue: false },
+        { kind: "deploy", start: mergeAt[i] + verify, end: mergeAt[i] + verify + deploy, overdue: false },
       ],
-      landsAt: mergeAt + verify + deploy,
+      landsAt: mergeAt[i] + verify + deploy,
       overdueBy: r.forecast.overdueBy,
     };
-    r.queueAhead = ahead;
-    ahead = r.pr.number;
-    prevMerge = mergeAt;
-  }
+    r.queueAhead = i ? queued[i - 1].pr.number : null;
+  });
 }
 
 const ordinal = (n: number): string => (n === 1 ? "1st" : n === 2 ? "2nd" : n === 3 ? "3rd" : `${n}th`);
@@ -167,7 +199,7 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
   const agentOn = sessions.some((s) => workingOn(s, pr.branch));
   const live = runningSpan(pr);
   const since = (iso: string) => formatDuration(now - ms(iso));
-  const eta = f.landsAt ? `live ~${formatClock(f.landsAt)}` : null;
+  const eta = f.landsAt ? `live ${formatIn(f.landsAt, now)}` : null;
   if (pr.state === "closed") return { kind: "closed", text: "Closed", fact: null, next: null, tone: "muted" };
   if (pr.state === "merged") {
     const deploy = lastSpanOf(pr, ["deploy"]);
@@ -175,17 +207,30 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
       return { kind: "live", text: "Live", fact: formatClock(ms(deploy.end)), next: null, tone: "live" };
     if (live?.kind === "deploy") return { kind: "deploying", text: "Deploying", fact: eta, next: eta, tone: "live" };
     if (live?.kind === "verify") return { kind: "building", text: "Master build", fact: eta, next: eta, tone: "queue" };
+    if (awaitingMasterRun(pr, now)) return { kind: "building", text: "Master build starting", fact: eta, next: eta, tone: "queue" };
     if (pr.shippedBy?.outcome === "failure") return { kind: "failed", text: "Master run failed", fact: null, next: "fix master", tone: "danger" };
     return { kind: "merged", text: "Merged", fact: "nothing to deploy", next: null, tone: "muted" };
   }
-  if (pr.isDraft) return { kind: "draft", text: "Draft", fact: agentOn ? "agent working" : `idle ${since(pr.createdAt)}`, next: null, tone: "muted" };
   if (pr.queue || live?.kind === "queue") {
     const pos = pr.queue?.position;
-    const passed = live?.kind !== "queue";
+    // GitHub's entry state is the truth: QUEUED has no build yet, MERGEABLE built green and waits for the entries ahead.
+    const state = pr.queue?.state;
+    const fact =
+      state === "QUEUED"
+        ? "waiting for a build slot"
+        : state === "MERGEABLE"
+          ? ahead
+            ? `built green, merges after #${ahead}`
+            : "built green, merging"
+          : state === "UNMERGEABLE"
+            ? "can't merge, conflicts or failed checks"
+            : f.overdueBy
+              ? `build running long, ${eta ?? "no estimate"}`
+              : eta;
     return {
       kind: "queued",
       text: pos ? `${ordinal(pos)} in queue` : "In queue",
-      fact: passed ? (ahead ? `passed, merges after #${ahead}` : "passed, merging") : f.overdueBy ? `slow, ${eta ?? "no estimate"}` : eta,
+      fact,
       next: eta,
       tone: f.overdueBy ? "danger" : "queue",
     };
@@ -195,8 +240,8 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
     return {
       kind: "checks",
       text: "Checks running",
-      fact: f.overdueBy ? `${formatDuration(f.overdueBy)} over usual` : end ? `done ~${formatClock(end)}` : since(live.start),
-      next: end ? `done ~${formatClock(end)}` : null,
+      fact: f.overdueBy ? `${formatDuration(f.overdueBy)} over usual` : end ? `done ${formatIn(end, now)}` : since(live.start),
+      next: end ? `done ${formatIn(end, now)}` : null,
       tone: f.overdueBy ? "danger" : "neutral",
     };
   }
@@ -212,6 +257,8 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
       tone: agentOn ? "neutral" : "danger",
     };
   }
+  if (pr.isDraft && lastCi?.outcome === "success")
+    return { kind: "draft", text: "Draft", fact: "checks green, still a draft", next: agentOn ? "agent working" : "mark ready", tone: "neutral" };
   if (pr.needsYou.includes("ready-to-merge")) {
     const ready = lastSpanOf(pr, ["ready"]);
     const wait = ready ? since(ready.start) : null;
@@ -229,6 +276,7 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
     const n = pr.unresolvedThreads;
     return { kind: "threads", text: "In review", fact: `${n} open ${n === 1 ? "thread" : "threads"}`, next: "resolve threads", tone: "attention" };
   }
+  if (pr.isDraft) return { kind: "draft", text: "Draft", fact: agentOn ? "agent working" : `idle ${since(pr.markers.at(-1)?.at ?? pr.createdAt)}`, next: null, tone: "muted" };
   if (agentOn) return { kind: "working", text: "Agent working", fact: null, next: null, tone: "neutral" };
   return { kind: "open", text: "Open", fact: `idle ${since(pr.markers.at(-1)?.at ?? pr.createdAt)}`, next: null, tone: "muted" };
 }
@@ -310,7 +358,7 @@ const SECTION_OF: Record<StatusKind, SectionKey> = {
   ejected: "failing",
   threads: "review",
   working: "working",
-  draft: "working",
+  draft: "drafts",
   live: "landed",
   merged: "landed",
   open: "quiet",
@@ -325,14 +373,12 @@ const SECTIONS: Array<{ key: SectionKey; title: string; tone: Tone; icon: Status
   { key: "failing", title: "Failing", tone: "danger", icon: "failed", history: false },
   { key: "review", title: "In review", tone: "attention", icon: "threads", history: false },
   { key: "working", title: "Agents working", tone: "neutral", icon: "working", history: false },
+  { key: "drafts", title: "Drafts", tone: "muted", icon: "draft", history: false },
   { key: "landed", title: "Shipped", tone: "live", icon: "live", history: true },
   { key: "quiet", title: "Quiet", tone: "muted", icon: "open", history: true },
 ];
 
-const sectionOf = (r: Row): SectionKey => {
-  if (r.status.kind === "draft" && r.status.fact !== "agent working") return "quiet";
-  return SECTION_OF[r.status.kind];
-};
+const sectionOf = (r: Row): SectionKey => SECTION_OF[r.status.kind];
 
 const waitStart = (r: Row): number => ms(lastSpanOf(r.pr, ["ready", "checks", "queue"])?.start ?? r.pr.createdAt);
 
@@ -344,6 +390,7 @@ const SORT: Record<SectionKey, (a: Row, b: Row) => number> = {
   failing: (a, b) => Number(a.status.tone !== "danger") - Number(b.status.tone !== "danger") || waitStart(b) - waitStart(a),
   review: (a, b) => b.pr.unresolvedThreads - a.pr.unresolvedThreads,
   working: (a, b) => waitStart(b) - waitStart(a),
+  drafts: (a, b) => waitStart(b) - waitStart(a),
   landed: (a, b) => ms(b.pr.mergedAt ?? b.pr.createdAt) - ms(a.pr.mergedAt ?? a.pr.createdAt),
   quiet: (a, b) => ms(b.pr.createdAt) - ms(a.pr.createdAt),
 };
@@ -370,7 +417,7 @@ function sectionSummary(key: SectionKey, rows: Row[], now: number): string | nul
   if (!first) return null;
   if (key === "shipping" || key === "queue") {
     const last = Math.max(...rows.map((r) => r.forecast.landsAt ?? 0));
-    return last ? `all live by ~${formatClock(last)}` : null;
+    return last ? `all live ${formatEta(last, now)}` : null;
   }
   if (key === "ready") return `longest green for ${formatDuration(now - waitStart(first))}`;
   if (key === "checks") return first.status.next;

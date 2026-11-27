@@ -3,7 +3,7 @@ import { ArrowUpRight01Icon, Cancel01Icon, Github01Icon, Layers01Icon } from "@t
 import type { Row } from "../lib/derive.ts";
 import { failedLanes } from "../lib/derive.ts";
 import { MEDIAN_OF, STAGE_INK } from "../lib/stage.ts";
-import { formatClock, formatDuration, ms } from "../lib/time.ts";
+import { formatClock, formatDuration, formatEta, ms } from "../lib/time.ts";
 import { TOOL_NAME } from "../lib/tools.ts";
 import type { Snapshot, Span } from "../model.ts";
 import { PrStateIcon, StatusIcon, ToolIcon } from "./icons.tsx";
@@ -54,7 +54,7 @@ export function DetailPanel({ row, snap, now, onClose, onOpenRun }: Props) {
         <div className="panel-meta">
           <PrStateIcon pr={pr} />
           <PrLink n={pr.number} className="panel-number" />
-          <Truncate text={pr.branch} className="mono panel-branch" />
+          <Truncate text={pr.branch} className="panel-branch" />
           <Button size="sm" variant="ghost" isIconOnly aria-label="Close" onPress={onClose}>
             <Cancel01Icon size={16} />
           </Button>
@@ -89,7 +89,20 @@ export function DetailPanel({ row, snap, now, onClose, onOpenRun }: Props) {
       <section>
         <h3>Path to production</h3>
         <ol className="path">
-          {path.map((s) => {
+          {[...forecast.segments].reverse().map((f) => (
+            <li key={`f-${f.kind}`} className="forecast">
+              <div className="path-item">
+                <span className="path-dot hollow" style={{ borderColor: STAGE_INK[f.kind] }} />
+                <span className="path-main">
+                  <span className="path-line">
+                    <span className="path-label muted">{f.kind === "verify" ? "Master build" : f.kind === "deploy" ? "Live" : f.kind === "queue" ? "Merges" : "Checks finish"}</span>
+                    <span className="path-time num">{formatEta(f.end, now)}</span>
+                  </span>
+                </span>
+              </div>
+            </li>
+          ))}
+          {[...path].reverse().map((s) => {
             const lanes = failedLanes(s);
             const openable = Boolean(s.lanes?.length);
             const body = (
@@ -130,19 +143,6 @@ export function DetailPanel({ row, snap, now, onClose, onOpenRun }: Props) {
               </li>
             );
           })}
-          {forecast.segments.map((f) => (
-            <li key={`f-${f.kind}`} className="forecast">
-              <div className="path-item">
-                <span className="path-dot hollow" style={{ borderColor: STAGE_INK[f.kind] }} />
-                <span className="path-main">
-                  <span className="path-line">
-                    <span className="path-label muted">{f.kind === "verify" ? "Master build" : f.kind === "deploy" ? "Live" : f.kind === "queue" ? "Merges" : "Checks finish"}</span>
-                    <span className="path-time num">~{formatClock(f.end)}</span>
-                  </span>
-                </span>
-              </div>
-            </li>
-          ))}
         </ol>
       </section>
 

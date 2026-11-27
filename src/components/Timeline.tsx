@@ -4,7 +4,6 @@ import { memo, type RefObject, useState } from "react";
 import type { Deploy, Group, Row } from "../lib/derive.ts";
 import { formatClock, formatDay, HOUR, type Scale, tickStep } from "../lib/time.ts";
 import { StatusIcon, ToolIcon } from "./icons.tsx";
-import { Legend } from "./Legend.tsx";
 import { Hint } from "./Text.tsx";
 import { DeployTip } from "./Tips.tsx";
 import { RowLabel } from "./RowLabel.tsx";
@@ -104,7 +103,11 @@ interface RowProps {
 
 const BoardRow = memo(function BoardRow({ row, history, selected, showState, stackAbove, stackBelow, scale, now, onSelect, onOpenRun }: RowProps) {
   return (
-    <div data-pr={row.pr.number} className={`row${selected ? " selected" : ""}`} onClick={() => onSelect(row.pr.number)}>
+    <div
+      data-pr={row.pr.number}
+      className={`row${selected ? " selected" : ""}`}
+      onClick={() => onSelect(row.pr.number)}
+    >
       <div className="gutter">
         <RowLabel row={row} history={history} showState={showState} stackAbove={stackAbove} stackBelow={stackBelow} />
       </div>
@@ -130,9 +133,7 @@ export const Timeline = memo(function Timeline({ groups, deploys, scale, now, se
       <div className="scroller" ref={scrollRef}>
         <div className="canvas" style={{ width: `calc(var(--gutter) + ${scale.width}px)` }}>
           <div className="axis-row">
-            <div className="corner">
-              <Legend />
-            </div>
+            <div className="corner" />
             <Axis scale={scale} now={now} deploys={deploys} />
           </div>
           <div className="body">

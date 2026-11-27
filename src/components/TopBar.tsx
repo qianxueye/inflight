@@ -1,8 +1,8 @@
 import { Button, Dropdown, Label, Popover } from "@heroui/react";
-import { AlertCircleIcon, MinusSignIcon, PlusSignIcon, Rocket01Icon, SlidersHorizontalIcon } from "@theexperiencecompany/gaia-icons/solid-rounded";
-import type { Key } from "react";
+import { AlertCircleIcon, MinusSignIcon, PlusSignIcon, RefreshIcon, Rocket01Icon, SlidersHorizontalIcon } from "@theexperiencecompany/gaia-icons/solid-rounded";
+import { type Key, useState } from "react";
 import { GROUP_LABEL, type GroupBy, ORDER_LABEL, type OrderBy, type Summary } from "../lib/derive.ts";
-import { formatClock } from "../lib/time.ts";
+import { formatClock, formatIn } from "../lib/time.ts";
 import "./TopBar.css";
 
 const NEXT_SHOWN = 4;
@@ -17,6 +17,7 @@ interface Props {
   onZoom: (factor: number) => void;
   onNow: () => void;
   onJump: (pr: number) => void;
+  onRefresh: () => Promise<void>;
 }
 
 function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: Record<T, string>; onChange: (v: T) => void }) {
@@ -47,7 +48,16 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
   );
 }
 
-export function TopBar({ summary, now, group, order, onGroup, onOrder, onZoom, onNow, onJump }: Props) {
+export function TopBar({ summary, now, group, order, onGroup, onOrder, onZoom, onNow, onJump, onRefresh }: Props) {
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const refresh = () => {
+    setRefreshing(true);
+    setRefreshError(null);
+    onRefresh()
+      .catch((e: unknown) => setRefreshError(String(e)))
+      .finally(() => setRefreshing(false));
+  };
   const { ready, failing, review } = summary.needYou;
   const needs = ready + failing + review;
   const parts = [ready && `${ready} to queue`, failing && `${failing} failing, no agent`, review && `${review} in review`].filter(Boolean);
@@ -67,7 +77,7 @@ export function TopBar({ summary, now, group, order, onGroup, onOrder, onZoom, o
         {summary.next.slice(0, NEXT_SHOWN).map((n) => (
           <Button key={n.pr} size="sm" variant="ghost" className="tb-next-item" onPress={() => onJump(n.pr)}>
             <span className="num">#{n.pr}</span>
-            <span className="num tb-at">~{formatClock(n.at)}</span>
+            <span className="num tb-at">{formatIn(n.at, now)}</span>
           </Button>
         ))}
       </div>
@@ -100,7 +110,13 @@ export function TopBar({ summary, now, group, order, onGroup, onOrder, onZoom, o
         <Button size="sm" variant="tertiary" onPress={onNow}>
           Now
         </Button>
-        <span className="tb-stamp num">{formatClock(now)}</span>
+        <Button size="sm" variant="tertiary" isPending={refreshing} onPress={refresh}>
+          {!refreshing && <RefreshIcon size={15} />}
+          {refreshing ? "Refreshing" : "Refresh"}
+        </Button>
+        <span className={`tb-stamp num${refreshError ? " tone-danger" : ""}`} title={refreshError ?? undefined}>
+          {refreshError ? "refresh failed" : `as of ${formatClock(now)}`}
+        </span>
       </div>
     </header>
   );
