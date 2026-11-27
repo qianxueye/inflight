@@ -75,10 +75,13 @@ export function AgentCard({ session, branch, now }: { session: Session; branch: 
 
 /** The last few messages each way, newest at the bottom like the chat itself, scrolled there on open. */
 function Conversation({ session, now }: { session: Session; now: number }) {
-  const end = useRef<HTMLDivElement>(null);
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [session.recent]);
+  const list = useRef<HTMLDivElement>(null);
+  // Start at the newest message, scrolling only the conversation, never the panel around it.
+  useEffect(() => {
+    if (list.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [session.recent]);
   return (
-    <ScrollShadow className="convo" hideScrollBar={false}>
+    <ScrollShadow ref={list} className="convo" hideScrollBar={false}>
       {session.recent.map((m) => (
         <div key={`${m.at}-${m.role}`} className={`msg msg-${m.role}`}>
           <div className="msg-head">
@@ -89,7 +92,6 @@ function Conversation({ session, now }: { session: Session; now: number }) {
           <div className="msg-text">{m.text}</div>
         </div>
       ))}
-      <div ref={end} />
     </ScrollShadow>
   );
 }
