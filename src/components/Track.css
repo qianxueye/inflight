@@ -38,6 +38,9 @@
 .seg:hover {
   filter: brightness(1.3);
 }
+.seg.openable {
+  cursor: zoom-in;
+}
 .seg-failure {
   box-shadow: inset 0 0 0 1px rgba(239, 91, 96, 0.5);
 }
@@ -92,15 +95,18 @@
   color: var(--danger) !important;
   opacity: 0.85;
 }
-.eta {
+/* What happens next, said where the rail ends: the one instruction a glance should carry away. */
+.rail-next {
   position: absolute;
   top: calc(var(--rail-top) + var(--rail-h) / 2);
   translate: 0 -50%;
   font-size: 13px;
-  font-weight: 600;
-  color: var(--text-2);
+  font-weight: 620;
   white-space: nowrap;
   pointer-events: none;
+}
+.rail-next.tone-neutral {
+  color: var(--text-2);
 }
 
 .marker {

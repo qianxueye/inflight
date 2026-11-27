@@ -1,0 +1,198 @@
+.sheet {
+  position: fixed;
+  left: 24px;
+  right: 24px;
+  bottom: 24px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  height: min(62vh, 640px);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  box-shadow: 0 -12px 64px rgba(0, 0, 0, 0.65);
+  animation: sheet-in 180ms var(--ease);
+  overflow: hidden;
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+.sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 14px 16px 14px 22px;
+  box-shadow: 0 1px 0 var(--hairline);
+}
+.sheet-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+}
+.sheet-pr {
+  color: var(--text-2);
+  font-weight: 600;
+}
+.sheet-name {
+  font-size: 15px;
+  font-weight: 650;
+}
+.sheet-outcome {
+  padding: 2px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 650;
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+.sheet-outcome.o-success {
+  background: rgba(82, 207, 145, 0.16);
+  color: var(--live);
+}
+.sheet-outcome.o-failure {
+  background: rgba(239, 91, 96, 0.16);
+  color: var(--danger);
+}
+.sheet-outcome.o-running {
+  background: rgba(154, 161, 255, 0.18);
+  color: var(--queue);
+}
+.sheet-facts {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 18px;
+  color: var(--text-3);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.sheet-facts b {
+  color: var(--text);
+  font-weight: 620;
+}
+.sheet-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.key-critical {
+  width: 16px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--queue);
+}
+.sheet-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ctl.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 36px;
+}
+.sheet-body {
+  flex: 1;
+  overflow: auto;
+}
+.graph {
+  position: relative;
+}
+.edges {
+  position: absolute;
+  inset: 0;
+}
+.edges path {
+  fill: none;
+  stroke: var(--hairline-strong);
+  stroke-width: 1.5;
+}
+.edges path.critical {
+  stroke: var(--queue);
+  stroke-width: 2;
+}
+
+.node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 12px 6px;
+  border-radius: 12px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.node.critical {
+  box-shadow: inset 0 0 0 1.5px rgba(154, 161, 255, 0.55);
+}
+.node.s-failure {
+  background: color-mix(in srgb, var(--danger) 13%, var(--surface-3));
+}
+.node.s-pending,
+.node.s-queued {
+  background: transparent;
+  outline: 1px dashed var(--hairline-strong);
+  outline-offset: -1px;
+}
+.node.s-running {
+  box-shadow: inset 0 0 0 1.5px var(--queue);
+}
+.node-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.node-name {
+  flex: 1;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.node-time {
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+.node-sub {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-left: 23px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.node-bar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 7px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.05);
+}
+.node-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--text-3);
+}
+.s-failure .node-fill {
+  background: var(--danger);
+}
+.s-running .node-fill {
+  background: var(--queue);
+}
+.node-usual {
+  position: absolute;
+  top: -2px;
+  width: 2px;
+  height: 7px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text-2);
+}

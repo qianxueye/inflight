@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import type { Lane, Marker, NeedsYou, Outcome, Pr, Snapshot, Span, StageMedians } from "../src/model.ts";
 import { fetchPrs, type GhJob, type GhRun, type GqlPr, listCiRuns, listJobs, listPrNumbers, pool } from "./github.ts";
 import { collectSessions, type SessionData } from "./sessions.ts";
+import { fetchWorkflow } from "./workflow.ts";
 
 const REPO = "theexperiencecompany/gaia";
 const HOURS = Number(process.argv[2] ?? 30);
@@ -12,8 +13,7 @@ const QUEUE_BRANCH = /^gh-readonly-queue\/master\/pr-(\d+)-([0-9a-f]{40})$/;
 const DEPLOY_JOB = /trigger-deploy \/ deploy$|^deploy-web/;
 const MEDIAN_DAYS = 7;
 const RELEASE_BRANCH_PREFIX = "release-please--";
-/** Jobs that only report other jobs' verdicts; they never say where a run broke. */
-const AGGREGATE_JOBS = new Set(["quality-gate"]);
+const WORKFLOW_PATH = ".github/workflows/ci.yml";
 
 function outcome(status: string, conclusion: string | null): Outcome {
   if (status === "queued" || status === "waiting" || status === "pending") return "queued";
@@ -25,7 +25,7 @@ function outcome(status: string, conclusion: string | null): Outcome {
 
 function lanes(jobs: GhJob[]): Lane[] {
   return jobs
-    .filter((j) => j.conclusion !== "skipped" && j.started_at && !AGGREGATE_JOBS.has(j.name))
+    .filter((j) => j.conclusion !== "skipped" && j.started_at)
     .map((j) => ({
       name: j.name,
       start: j.started_at as string,
@@ -262,6 +262,17 @@ function linkStacks(prs: Pr[]): void {
   }
 }
 
+function jobMedians(jobs: GhJob[]): Record<string, number> {
+  const byName = new Map<string, number[]>();
+  for (const j of jobs) {
+    if (j.conclusion !== "success" || !j.started_at || !j.completed_at) continue;
+    const list = byName.get(j.name) ?? [];
+    list.push((Date.parse(j.completed_at) - Date.parse(j.started_at)) / 1000);
+    byName.set(j.name, list);
+  }
+  return Object.fromEntries([...byName].map(([name, secs]) => [name, quantile(secs, 0.5)]));
+}
+
 /** A queue run is only "behind" a PR whose group was still unmerged when the run started. */
 function dropMergedQueueParents(prs: Pr[]): void {
   const mergedAt = new Map(prs.map((p) => [p.number, p.mergedAt]));
@@ -276,11 +287,12 @@ function dropMergedQueueParents(prs: Pr[]): void {
 async function main(): Promise<void> {
   const sinceMs = Date.now() - HOURS * 3600_000;
   const since = new Date(sinceMs).toISOString();
-  const [numbers, runs, sessions, stats] = await Promise.all([
+  const [numbers, runs, sessions, stats, workflow] = await Promise.all([
     listPrNumbers(REPO, since.slice(0, 10)),
     listCiRuns(REPO, since.slice(0, 19)),
     collectSessions(sinceMs),
     stageStats(),
+    fetchWorkflow(REPO, WORKFLOW_PATH),
   ]);
   const gql = await fetchPrs(REPO, numbers);
   const jobsList = await pool(runs, 8, (r) => listJobs(REPO, r.id));
@@ -307,6 +319,8 @@ async function main(): Promise<void> {
     sessions: sessions.sessions.filter((s) => linked.has(s.id) || s.end >= since),
     medians: stats.medians,
     p90: stats.p90,
+    workflow,
+    jobMedians: jobMedians(jobsList.flat()),
   };
   mkdirSync(dirname(OUT), { recursive: true });
   writeFileSync(OUT, JSON.stringify(snapshot, null, 2));

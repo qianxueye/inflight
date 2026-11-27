@@ -42,7 +42,7 @@
   --row: 58px;
   --row-history: 36px;
   --header: 72px;
-  --axis: 44px;
+  --axis: 52px;
 
   --font: "Allo", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --mono: "SF Mono", ui-monospace, Menlo, monospace;
@@ -52,7 +52,7 @@
   font-family: var(--font);
   font-size: 14px;
   line-height: 1.4;
-  font-variation-settings: "ROND" 80;
+  font-variation-settings: "ROND" 100;
   font-optical-sizing: auto;
   color: var(--text);
   background: var(--bg);
@@ -149,4 +149,63 @@ a {
 ::-webkit-scrollbar-corner,
 ::-webkit-scrollbar-track {
   background: transparent;
+}
+
+.truncate {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pr-link {
+  color: inherit;
+  text-decoration: none;
+  border-radius: 4px;
+  transition: color 120ms var(--ease);
+}
+.pr-link:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--text-4);
+  text-underline-offset: 3px;
+}
+
+/* Shared controls: every button on the board is one of these two. */
+.ctl {
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ctl:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.ctl.icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  padding: 0;
+}
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.icon-btn:hover {
+  background: var(--surface-3);
+  color: var(--text);
 }

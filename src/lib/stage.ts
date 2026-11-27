@@ -3,7 +3,7 @@ import type { Outcome, StageKind, StageMedians } from "../model.ts";
 export const STAGE_LABEL: Record<StageKind, string> = {
   local: "Local",
   checks: "Checks",
-  ready: "Waiting",
+  ready: "Waiting on you",
   queue: "Queue",
   verify: "Master",
   deploy: "Deploy",
@@ -43,3 +43,6 @@ export const MEDIAN_OF: Partial<Record<StageKind, keyof StageMedians>> = {
 };
 
 export const stackColor = (hue: number): string => `hsl(${hue} 70% 68%)`;
+
+/** The required check that only reports the other jobs' verdicts; it never says where a run broke. */
+export const GATE_JOB = "quality-gate";

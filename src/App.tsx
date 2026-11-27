@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DetailPanel } from "./components/DetailPanel.tsx";
-import type { HoverState, OnHover } from "./components/hover.ts";
+import { RunSheet } from "./components/RunSheet.tsx";
 import { Timeline } from "./components/Timeline.tsx";
 import { Tooltip } from "./components/Tooltip.tsx";
 import { type GroupMode, TopBar } from "./components/TopBar.tsx";
-import { buildRows, groupByAgent, groupByStatus, summarize } from "./lib/derive.ts";
+import { buildRows, deploys, groupByAgent, groupByStatus, summarize } from "./lib/derive.ts";
+import { setHover } from "./lib/hover.ts";
+import { RepoContext } from "./lib/repo.ts";
 import { HOUR, makeScale, MINUTE, ms } from "./lib/time.ts";
 import type { Snapshot } from "./model.ts";
 
@@ -12,7 +14,7 @@ const SNAPSHOT_URL = "/snapshot.json";
 const FUTURE = 3 * HOUR;
 /** On load the board shows this much history, so a second display needs no scrolling. */
 const FIT_PAST = 7 * HOUR;
-const FIT_FUTURE = 1.25 * HOUR;
+const FIT_FUTURE = 1.5 * HOUR;
 const NOW_AT = FIT_PAST / (FIT_PAST + FIT_FUTURE);
 const MIN_PX_PER_MIN = 0.3;
 const MAX_PX_PER_MIN = 24;
@@ -22,18 +24,24 @@ const PINCH_SENSITIVITY = 0.012;
 const gutterWidth = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--gutter"));
 const clampZoom = (z: number) => Math.min(MAX_PX_PER_MIN, Math.max(MIN_PX_PER_MIN, z));
 
+interface OpenRun {
+  pr: number;
+  spanStart: string;
+}
+
 function Board({ snap }: { snap: Snapshot }) {
   const now = ms(snap.generatedAt);
   const [pxPerMin, setPxPerMin] = useState<number | null>(null);
   const [mode, setMode] = useState<GroupMode>("status");
   const [selected, setSelected] = useState<number | null>(null);
-  const [hover, setHover] = useState<HoverState | null>(null);
+  const [run, setRun] = useState<OpenRun | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ t: number; offset: number } | null>(null);
 
   const rows = useMemo(() => buildRows(snap, now), [snap, now]);
-  const groups = useMemo(() => (mode === "status" ? groupByStatus(rows) : groupByAgent(rows)), [rows, mode]);
+  const groups = useMemo(() => (mode === "status" ? groupByStatus(rows, now) : groupByAgent(rows, now)), [rows, mode, now]);
   const summary = useMemo(() => summarize(rows), [rows]);
+  const deployMarks = useMemo(() => deploys(rows), [rows]);
   const ordered = useMemo(() => groups.flatMap((g) => (g.history ? [] : g.rows)), [groups]);
   const start = Math.floor(ms(snap.windowStart) / HOUR) * HOUR;
 
@@ -58,7 +66,8 @@ function Board({ snap }: { snap: Snapshot }) {
       const el = scrollRef.current;
       if (!el || pxPerMin === null) return;
       const rect = el.getBoundingClientRect();
-      const offset = (clientX ?? rect.left + gutterWidth() + (rect.width - gutterWidth()) / 2) - rect.left - gutterWidth();
+      const g = gutterWidth();
+      const offset = (clientX ?? rect.left + g + (rect.width - g) / 2) - rect.left - g;
       const t = scale.start + ((el.scrollLeft + offset) / scale.pxPerMin) * MINUTE;
       anchor.current = { t, offset };
       setPxPerMin(clampZoom(pxPerMin * factor));
@@ -80,8 +89,7 @@ function Board({ snap }: { snap: Snapshot }) {
 
   const toNow = useCallback(() => {
     const el = scrollRef.current;
-    if (!el) return;
-    el.scrollLeft = scale.x(now) - (el.clientWidth - gutterWidth()) * NOW_AT;
+    if (el) el.scrollLeft = scale.x(now) - (el.clientWidth - gutterWidth()) * NOW_AT;
   }, [now, scale]);
 
   const jump = useCallback((pr: number | null) => {
@@ -89,6 +97,10 @@ function Board({ snap }: { snap: Snapshot }) {
     if (pr !== null) scrollRef.current?.querySelector(`[data-pr="${pr}"]`)?.scrollIntoView({ block: "nearest" });
   }, []);
   const toggle = useCallback((pr: number) => setSelected((cur) => (cur === pr ? null : pr)), []);
+  const openRun = useCallback((pr: number, spanStart: string) => {
+    setHover(null);
+    setRun({ pr, spanStart });
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -96,8 +108,10 @@ function Board({ snap }: { snap: Snapshot }) {
       const i = ordered.findIndex((r) => r.pr.number === selected);
       if (e.key === "j" || e.key === "ArrowDown") jump(ordered[Math.min(ordered.length - 1, i + 1)].pr.number);
       else if (e.key === "k" || e.key === "ArrowUp") jump(ordered[Math.max(0, i - 1)].pr.number);
-      else if (e.key === "Escape") jump(null);
-      else if (e.key === "n") toNow();
+      else if (e.key === "Escape") {
+        if (run) setRun(null);
+        else jump(null);
+      } else if (e.key === "n") toNow();
       else if (e.key === "=" || e.key === "+") zoomAt(1.4);
       else if (e.key === "-") zoomAt(1 / 1.4);
       else if (e.key === "g") setMode((m) => (m === "status" ? "agent" : "status"));
@@ -106,29 +120,29 @@ function Board({ snap }: { snap: Snapshot }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [ordered, selected, jump, toNow, zoomAt]);
-
-  const onHover: OnHover = useCallback((target, e) => {
-    setHover(target && e ? { target, x: e.clientX, y: e.clientY } : null);
-  }, []);
+  }, [ordered, selected, run, jump, toNow, zoomAt]);
 
   const selectedRow = rows.find((r) => r.pr.number === selected);
+  const runPr = run ? rows.find((r) => r.pr.number === run.pr)?.pr : undefined;
+  const runSpan = runPr?.spans.find((s) => s.start === run?.spanStart);
   return (
-    <>
-      <TopBar summary={summary} now={now} mode={mode} onMode={setMode} onZoom={(f) => zoomAt(f)} onNow={toNow} onJump={jump} />
+    <RepoContext.Provider value={snap.repo}>
+      <TopBar summary={summary} now={now} mode={mode} onMode={setMode} onZoom={zoomAt} onNow={toNow} onJump={jump} />
       <Timeline
         groups={groups}
+        deploys={deployMarks}
         scale={scale}
         now={now}
         selected={selected}
-        showAgent={mode === "status"}
+        showState={mode === "agent"}
         onSelect={toggle}
-        onHover={onHover}
+        onOpenRun={openRun}
         scrollRef={scrollRef}
       />
-      {selectedRow && <DetailPanel row={selectedRow} snap={snap} now={now} onClose={() => jump(null)} onJump={jump} />}
-      {hover && <Tooltip hover={hover} now={now} medians={snap.medians} p90={snap.p90} />}
-    </>
+      {selectedRow && <DetailPanel row={selectedRow} snap={snap} now={now} onClose={() => jump(null)} onOpenRun={openRun} />}
+      {runPr && runSpan && <RunSheet pr={runPr} span={runSpan} snap={snap} now={now} onClose={() => setRun(null)} />}
+      <Tooltip now={now} medians={snap.medians} p90={snap.p90} />
+    </RepoContext.Provider>
   );
 }
 

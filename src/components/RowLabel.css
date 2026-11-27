@@ -1,64 +1,45 @@
 .row-label {
   position: relative;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  height: 100%;
+  padding: 0 20px 0 30px;
+}
+
+.main {
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 4px;
-  height: 100%;
-  padding: 0 20px 0 22px;
-}
-.row-label.stack-child {
-  padding-left: 42px;
-}
-
-.line1,
-.line2 {
-  display: flex;
-  align-items: center;
+  gap: 5px;
   min-width: 0;
-  gap: 9px;
 }
-
 .title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: block;
   font-size: 14.5px;
-  font-weight: 550;
+  font-weight: 560;
+  letter-spacing: -0.005em;
   color: var(--text);
 }
-
-.status {
-  flex: none;
-  display: inline-flex;
+.meta {
+  display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13.5px;
-  font-weight: 600;
-}
-
-.line2 {
-  padding-left: 25px;
+  gap: 10px;
+  min-width: 0;
   font-size: 13px;
-  color: var(--text-3);
 }
 .pr-number {
   flex: none;
-  color: var(--text-3);
+  color: var(--text-4);
+  font-size: 12.5px;
+  font-weight: 500;
 }
 .agent {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
   color: var(--text-3);
-}
-.agent-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .agent.live {
   color: var(--text-2);
@@ -67,7 +48,29 @@
   color: var(--text-4);
 }
 .more {
+  flex: none;
   color: var(--text-4);
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  max-width: 190px;
+}
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 620;
+  white-space: nowrap;
+}
+.fact-sub {
+  color: var(--text-3);
+  font-size: 12.5px;
+  white-space: nowrap;
 }
 .chip {
   flex: none;
@@ -78,59 +81,72 @@
   padding: 0 7px;
   border-radius: 7px;
   background: var(--surface-2);
-  color: var(--text-2);
-  font-size: 12px;
-  font-weight: 550;
-}
-.stack-chip {
-  color: var(--stack);
-  background: color-mix(in srgb, var(--stack) 14%, transparent);
-}
-.detail {
-  flex: none;
-  margin-left: auto;
   color: var(--text-3);
+  font-size: 12px;
+  font-weight: 600;
   white-space: nowrap;
 }
+.chip.danger {
+  background: rgba(239, 91, 96, 0.14);
+  color: var(--danger);
+}
+.chip.danger-soft {
+  color: #d58a8d;
+}
+.chip.stack {
+  background: color-mix(in srgb, var(--stack) 14%, transparent);
+  color: var(--stack);
+}
 
-/* A stack is one thread of colour down the left edge, with an elbow into each upper PR. */
-.stack-rail {
+/* Stacked PRs are joined by one continuous line, like a branch in a git graph. */
+.stack-line {
   position: absolute;
-  left: 9px;
+  left: 0;
   top: 0;
   bottom: 0;
+  width: 30px;
+  pointer-events: none;
+}
+.stack-up,
+.stack-down {
+  position: absolute;
+  left: 14px;
   width: 2px;
   background: var(--stack);
-  opacity: 0.55;
 }
-.row-label:not(.stack-child) .stack-rail {
+.stack-up {
+  top: 0;
+  height: 50%;
+}
+.stack-down {
   top: 50%;
+  bottom: 0;
 }
-.stack-child .stack-rail::after {
-  content: "";
+.stack-node {
   position: absolute;
-  top: 18px;
-  left: 0;
-  width: 14px;
-  height: 2px;
+  left: 11px;
+  top: calc(50% - 4px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
   background: var(--stack);
+  box-shadow: 0 0 0 3px var(--surface);
 }
 
 .row-label.history {
-  padding-left: 22px;
-}
-.history .line1 {
-  gap: 10px;
-}
-.history .pr-number {
-  font-size: 13px;
+  display: flex;
+  gap: 12px;
 }
 .history .title {
+  flex: 1;
   font-size: 13.5px;
-  font-weight: 500;
+  font-weight: 480;
   color: var(--text-2);
 }
-.history .status {
+.history .fact {
+  flex: none;
+  min-width: 64px;
+  text-align: right;
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 560;
 }

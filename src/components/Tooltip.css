@@ -2,7 +2,7 @@
   position: fixed;
   z-index: 50;
   min-width: 220px;
-  max-width: 360px;
+  max-width: 420px;
   padding: 10px 12px;
   border-radius: 12px;
   background: var(--surface-3);
@@ -77,4 +77,10 @@
 }
 .tt-more {
   color: var(--text-4);
+}
+
+.tt-text {
+  white-space: pre-line;
+  color: var(--text);
+  line-height: 1.5;
 }

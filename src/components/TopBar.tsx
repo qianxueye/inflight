@@ -1,18 +1,11 @@
-import {
-  AlertCircleIcon,
-  Loading03Icon,
-  MinusSignIcon,
-  PlusSignIcon,
-  Queue01Icon,
-  Rocket01Icon,
-  ServerStack01Icon,
-} from "@theexperiencecompany/gaia-icons/stroke-rounded";
-import type { ComponentType } from "react";
-import type { Summary, Tone } from "../lib/derive.ts";
+import { AlertCircleIcon, MinusSignIcon, PlusSignIcon, Rocket01Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
+import type { Summary } from "../lib/derive.ts";
 import { formatClock } from "../lib/time.ts";
 import "./TopBar.css";
 
 export type GroupMode = "status" | "agent";
+
+const NEXT_SHOWN = 4;
 
 interface Props {
   summary: Summary;
@@ -24,70 +17,69 @@ interface Props {
   onJump: (pr: number) => void;
 }
 
-interface Stat {
-  n: number;
-  label: string;
-  tone: Tone;
-  Icon: ComponentType<{ size?: number; strokeWidth?: number; className?: string }>;
-  spin?: boolean;
-}
-
 export function TopBar({ summary, now, mode, onMode, onZoom, onNow, onJump }: Props) {
-  const stats: Stat[] = [
-    { n: summary.needs, label: "need you", tone: "attention", Icon: AlertCircleIcon },
-    { n: summary.checks, label: "checks running", tone: "neutral", Icon: Loading03Icon, spin: true },
-    { n: summary.shipping, label: "shipping", tone: "queue", Icon: ServerStack01Icon },
-    { n: summary.shippedToday, label: "landed", tone: "live", Icon: Rocket01Icon },
-  ];
+  const { ready, failing, review } = summary.needYou;
+  const needs = ready + failing + review;
+  const parts = [
+    ready && `${ready} to queue`,
+    failing && `${failing} failing with no agent`,
+    review && `${review} in review`,
+  ].filter(Boolean);
   return (
     <header className="topbar">
-      <div className="stats">
-        {stats.map(({ n, label, tone, Icon, spin }) => (
-          <div key={label} className={`stat${n === 0 ? " zero" : ""}`}>
-            <span className={`stat-icon tone-${n ? tone : "muted"}`}>
-              <Icon size={16} strokeWidth={1.9} className={spin && n ? "spin" : undefined} />
-            </span>
-            <span className="stat-n num">{n}</span>
-            <span className="stat-label">{label}</span>
-          </div>
-        ))}
+      <div className={`block needs${needs ? "" : " calm"}`}>
+        <AlertCircleIcon size={18} />
+        <span className="block-n num">{needs}</span>
+        <span className="block-text">
+          <span className="block-label">{needs === 1 ? "needs you" : "need you"}</span>
+          <span className="block-sub">{parts.length ? parts.join(" · ") : "nothing waiting on you"}</span>
+        </span>
       </div>
 
-      <div className="queue-lane">
-        <span className="queue-title">
-          <Queue01Icon size={16} strokeWidth={1.9} />
-          Merge queue
+      <div className="block tb-next">
+        <Rocket01Icon size={18} />
+        <span className="block-text">
+          <span className="block-label">Next to production</span>
+          <span className="next-list">
+            {summary.next.length === 0 && <span className="block-sub">nothing on its way</span>}
+            {summary.next.slice(0, NEXT_SHOWN).map((n) => (
+              <button key={n.pr} type="button" className="next-item" onClick={() => onJump(n.pr)}>
+                <span className="num">#{n.pr}</span>
+                <span className="num next-at">~{formatClock(n.at)}</span>
+              </button>
+            ))}
+          </span>
         </span>
-        {summary.queue.length === 0 && <span className="queue-empty">empty</span>}
-        {summary.queue.map((q) => (
-          <button type="button" key={q.pr} className={`queue-chip${q.slow ? " slow" : ""}`} onClick={() => onJump(q.pr)}>
-            <span className="queue-pos num">{q.position}</span>
-            <span className="num">#{q.pr}</span>
-            {q.landsAt && <span className="queue-eta num">live ~{formatClock(q.landsAt)}</span>}
-          </button>
-        ))}
+      </div>
+
+      <div className="block landed">
+        <span className="block-n num">{summary.landed}</span>
+        <span className="block-text">
+          <span className="block-label">landed</span>
+          <span className="block-sub num">{summary.lastDeploy ? `last deploy ${formatClock(summary.lastDeploy)}` : "no deploy yet"}</span>
+        </span>
       </div>
 
       <div className="controls">
         <div className="segmented" role="tablist" aria-label="Group rows by">
           {(["status", "agent"] as const).map((m) => (
             <button key={m} type="button" role="tab" aria-selected={mode === m} className={mode === m ? "on" : ""} onClick={() => onMode(m)}>
-              {m === "status" ? "By status" : "By agent"}
+              {m === "status" ? "Pipeline" : "Agents"}
             </button>
           ))}
         </div>
         <div className="zoom">
           <button type="button" className="ctl icon" onClick={() => onZoom(1 / 1.4)} aria-label="Zoom out">
-            <MinusSignIcon size={15} strokeWidth={2} />
+            <MinusSignIcon size={15} />
           </button>
           <button type="button" className="ctl icon" onClick={() => onZoom(1.4)} aria-label="Zoom in">
-            <PlusSignIcon size={15} strokeWidth={2} />
+            <PlusSignIcon size={15} />
           </button>
         </div>
         <button type="button" className="ctl" onClick={onNow}>
           Now
         </button>
-        <span className="stamp num">updated {formatClock(now)}</span>
+        <span className="stamp num">{formatClock(now)}</span>
       </div>
     </header>
   );

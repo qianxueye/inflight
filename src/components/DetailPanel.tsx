@@ -1,10 +1,12 @@
-import { ArrowUpRight01Icon, Cancel01Icon, Github01Icon } from "@theexperiencecompany/gaia-icons/stroke-rounded";
-import type { Snapshot, Span } from "../model.ts";
+import { ArrowUpRight01Icon, Cancel01Icon, Github01Icon, Layers01Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import type { Row } from "../lib/derive.ts";
+import { failedLanes } from "../lib/derive.ts";
 import { MEDIAN_OF, STAGE_INK } from "../lib/stage.ts";
-import { TOOL_NAME } from "../lib/tools.ts";
-import { PrStateIcon, StatusIcon, ToolIcon } from "./icons.tsx";
 import { formatClock, formatDuration, ms } from "../lib/time.ts";
+import { TOOL_NAME } from "../lib/tools.ts";
+import type { Snapshot, Span } from "../model.ts";
+import { PrStateIcon, StatusIcon, ToolIcon } from "./icons.tsx";
+import { PrLink, Truncate } from "./Text.tsx";
 import "./DetailPanel.css";
 
 interface Props {
@@ -12,65 +14,71 @@ interface Props {
   snap: Snapshot;
   now: number;
   onClose: () => void;
-  onJump: (pr: number) => void;
+  onOpenRun: (pr: number, spanStart: string) => void;
 }
 
-function vsUsual(span: Span, snap: Snapshot, now: number): string | null {
+function StageBar({ span, snap, now, longest }: { span: Span; snap: Snapshot; now: number; longest: number }) {
   const key = MEDIAN_OF[span.kind];
-  if (!key) return null;
   const took = (span.end ? ms(span.end) : now) - ms(span.start);
-  const usual = snap.medians[key] * 1000;
-  const diff = took - usual;
-  if (Math.abs(diff) < 60_000) return "usual";
-  return diff > 0 ? `${formatDuration(diff)} slower than usual` : `${formatDuration(-diff)} faster than usual`;
-}
-
-function PrLink({ n, onJump }: { n: number; onJump: (pr: number) => void }) {
+  const usual = key ? snap.medians[key] * 1000 : null;
+  const color = span.outcome === "failure" ? "var(--danger)" : STAGE_INK[span.kind];
   return (
-    <button type="button" className="pr-link mono" onClick={() => onJump(n)}>
-      #{n}
-    </button>
+    <span className="stage-bar">
+      <span className="stage-fill" style={{ width: `${Math.max(2, (took / longest) * 100)}%`, background: color }} />
+      {usual && <span className="stage-usual" style={{ left: `${Math.min(100, (usual / longest) * 100)}%` }} title={`usually ${formatDuration(usual)}`} />}
+    </span>
   );
 }
 
-export function DetailPanel({ row, snap, now, onClose, onJump }: Props) {
-  const { pr, sessions, status, forecast } = row;
+function versusUsual(span: Span, snap: Snapshot, now: number): string | null {
+  const key = MEDIAN_OF[span.kind];
+  if (!key || span.outcome === "cancelled") return null;
+  const diff = (span.end ? ms(span.end) : now) - ms(span.start) - snap.medians[key] * 1000;
+  if (Math.abs(diff) < 60_000) return "as usual";
+  return diff > 0 ? `${formatDuration(diff)} slower` : `${formatDuration(-diff)} faster`;
+}
+
+export function DetailPanel({ row, snap, now, onClose, onOpenRun }: Props) {
+  const { pr, sessions, status, forecast, stack } = row;
   const path = pr.spans.filter((s) => s.kind !== "local");
+  const longest = Math.max(...path.map((s) => (s.end ? ms(s.end) : now) - ms(s.start)), 1);
   const local = pr.markers.filter((m) => m.kind === "commit" || m.kind === "gate");
   const commits = local.filter((m) => m.kind === "commit").length;
   const hookTime = local.filter((m) => m.kind === "commit").reduce((a, m) => a + (m.durationMs ?? 0), 0);
+  const conductor = sessions.find((s) => s.url);
   return (
-    <aside className="panel">
+    <aside className="panel" aria-label={`PR ${pr.number}`}>
       <header className="panel-head">
         <div className="panel-meta">
           <PrStateIcon pr={pr} />
-          <span className="num">#{pr.number}</span>
-          <span className="mono branch">{pr.branch}</span>
+          <PrLink n={pr.number} className="panel-number" />
+          <Truncate text={pr.branch} className="mono panel-branch" />
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
-            <Cancel01Icon size={16} strokeWidth={2} />
+            <Cancel01Icon size={16} />
           </button>
         </div>
         <h2>{pr.title}</h2>
-        <div className={`panel-status tone-${status.tone}`}>
+        <div className={`callout tone-${status.tone}`}>
           <StatusIcon kind={status.kind} />
-          <span>{status.text}</span>
-          {status.detail && <span className="panel-detail">· {status.detail}</span>}
+          <span className="callout-text">
+            <span className="callout-main">
+              {status.text}
+              {status.fact && <span className="callout-fact"> · {status.fact}</span>}
+            </span>
+            {status.next && !status.fact?.includes(status.next) && <span className="callout-next">Next: {status.next}</span>}
+          </span>
         </div>
         <div className="panel-links">
           <a href={pr.url} target="_blank" rel="noreferrer">
-            <Github01Icon size={15} strokeWidth={1.9} /> GitHub <ArrowUpRight01Icon size={13} strokeWidth={2} />
+            <Github01Icon size={15} /> GitHub <ArrowUpRight01Icon size={12} />
           </a>
-          {sessions
-            .filter((s) => s.url)
-            .slice(0, 1)
-            .map((s) => (
-              <a key={s.id} href={s.url}>
-                <ToolIcon tool={s.tool} /> Open in {TOOL_NAME[s.tool]} <ArrowUpRight01Icon size={13} strokeWidth={2} />
-              </a>
-            ))}
+          {conductor && (
+            <a href={conductor.url}>
+              <ToolIcon tool={conductor.tool} size={15} /> {TOOL_NAME[conductor.tool]} <ArrowUpRight01Icon size={12} />
+            </a>
+          )}
           <span className="diffstat num">
-            <span className="tone-live">+{pr.additions}</span> <span className="tone-danger">-{pr.deletions}</span> ·{" "}
-            {pr.changedFiles} files
+            <span className="tone-live">+{pr.additions}</span> <span className="tone-danger">-{pr.deletions}</span> · {pr.changedFiles} files
           </span>
         </div>
       </header>
@@ -79,129 +87,136 @@ export function DetailPanel({ row, snap, now, onClose, onJump }: Props) {
         <h3>Path to production</h3>
         <ol className="path">
           {path.map((s) => {
-            const end = s.end ? ms(s.end) : now;
-            const failedLanes = (s.lanes ?? []).filter((l) => l.outcome === "failure").map((l) => l.name);
-            const note = vsUsual(s, snap, now);
-            return (
-              <li key={`${s.kind}-${s.start}`} className={`o-${s.outcome}`}>
+            const lanes = failedLanes(s);
+            const openable = Boolean(s.lanes?.length);
+            const body = (
+              <>
                 <span className="path-dot" style={{ background: s.outcome === "failure" ? "var(--danger)" : STAGE_INK[s.kind] }} />
-                <div className="path-main">
-                  <div className="path-line">
-                    {s.url ? (
-                      <a href={s.url} target="_blank" rel="noreferrer">
-                        {s.label}
-                      </a>
-                    ) : (
-                      <span>{s.label}</span>
-                    )}
-                    <span className="num path-time">
-                      {formatClock(ms(s.start))} · {formatDuration(end - ms(s.start))}
+                <span className="path-main">
+                  <span className="path-line">
+                    <span className={`path-label${s.outcome === "cancelled" ? " muted" : ""}`}>{s.label}</span>
+                    <span className="path-time num">
+                      {formatClock(ms(s.start))} · {formatDuration((s.end ? ms(s.end) : now) - ms(s.start))}
                     </span>
-                  </div>
-                  <div className="path-sub">
-                    {s.outcome === "failure" && failedLanes.length > 0 && (
-                      <span className="tone-danger">failed in {failedLanes.slice(0, 3).join(", ")}</span>
-                    )}
-                    {s.outcome === "cancelled" && <span>cancelled by a newer push</span>}
+                  </span>
+                  <StageBar span={s} snap={snap} now={now} longest={longest} />
+                  <span className="path-sub">
+                    {s.outcome === "failure" && <span className="tone-danger">failed in {lanes.slice(0, 3).join(", ") || "the run"}</span>}
+                    {s.outcome === "cancelled" && <span>replaced by a newer push</span>}
                     {s.outcome === "running" && <span>{s.kind === "ready" ? "waiting for you to queue it" : "running now"}</span>}
                     {s.behindPr !== undefined && (
                       <span>
-                        behind <PrLink n={s.behindPr} onJump={onJump} /> in the queue
+                        behind <PrLink n={s.behindPr} />
                       </span>
                     )}
-                    {note && s.outcome !== "cancelled" && <span>{note}</span>}
-                  </div>
-                </div>
+                    {versusUsual(s, snap, now) && <span>{versusUsual(s, snap, now)}</span>}
+                    {openable && <span className="path-open">view run graph</span>}
+                  </span>
+                </span>
+              </>
+            );
+            return (
+              <li key={`${s.kind}-${s.start}`}>
+                {openable ? (
+                  <button type="button" className="path-item" onClick={() => onOpenRun(pr.number, s.start)}>
+                    {body}
+                  </button>
+                ) : (
+                  <div className="path-item">{body}</div>
+                )}
               </li>
             );
           })}
           {forecast.segments.map((f) => (
             <li key={`f-${f.kind}`} className="forecast">
-              <span className="path-dot hollow" style={{ borderColor: STAGE_INK[f.kind] }} />
-              <div className="path-main">
-                <div className="path-line">
-                  <span>{f.kind === "verify" ? "Master build" : f.kind === "deploy" ? "Deploy" : "Finishes"}</span>
-                  <span className="num path-time">~{formatClock(f.end)}</span>
-                </div>
+              <div className="path-item">
+                <span className="path-dot hollow" style={{ borderColor: STAGE_INK[f.kind] }} />
+                <span className="path-main">
+                  <span className="path-line">
+                    <span className="path-label muted">{f.kind === "verify" ? "Master build" : f.kind === "deploy" ? "Deploy" : "Finishes"}</span>
+                    <span className="path-time num">~{formatClock(f.end)}</span>
+                  </span>
+                </span>
               </div>
             </li>
           ))}
         </ol>
-        {pr.shippedBy && pr.shippedBy.withPrs.length > 0 && (
-          <p className="panel-note">
-            Shipped in one deploy with{" "}
-            {pr.shippedBy.withPrs.map((n, i) => (
-              <span key={n}>
-                {i > 0 && ", "}
-                <PrLink n={n} onJump={onJump} />
-              </span>
-            ))}
-            .
-          </p>
-        )}
-        {(pr.stackParent !== null || pr.stackChildren.length > 0) && (
-          <p className="panel-note">
-            Stack:{" "}
-            {pr.stackParent !== null && (
-              <>
-                on top of <PrLink n={pr.stackParent} onJump={onJump} />
-              </>
-            )}
-            {pr.stackParent !== null && pr.stackChildren.length > 0 && ", "}
-            {pr.stackChildren.length > 0 && (
-              <>
-                under{" "}
-                {pr.stackChildren.map((n) => (
-                  <PrLink key={n} n={n} onJump={onJump} />
-                ))}
-              </>
-            )}
-          </p>
-        )}
       </section>
 
       <section>
-        <h3>Agents</h3>
-        {sessions.length === 0 && <p className="panel-empty">No local session worked on this branch in the window.</p>}
-        {sessions.map((s) => {
-          const active = (s.branchActivity[pr.branch] ?? []).reduce((a, [b, e]) => a + ms(e) - ms(b), 0);
-          return (
-            <div key={s.id} className="panel-agent">
-              <div className="panel-agent-line">
-                <ToolIcon tool={s.tool} size={16} />
-                <span className="panel-agent-title">{s.title}</span>
-              </div>
-              <div className="panel-agent-sub num">
-                {TOOL_NAME[s.tool]} · {s.folder} · on {s.branch ?? "no branch"}
-                {s.model && ` · ${s.model}`}
-                <br />
-                {s.state === "running" ? "working now" : `last active ${formatClock(ms(s.end))}`} · {formatDuration(active)} active on this PR
-              </div>
-            </div>
-          );
-        })}
-      </section>
-
-      {local.length > 0 && (
-        <section>
-          <h3>
-            On the agent's machine
-            <span className="h3-aside num">
-              {commits} {commits === 1 ? "commit" : "commits"} · {formatDuration(hookTime)} in hooks
-            </span>
-          </h3>
-          <ul className="local-list">
-            {local.map((m) => (
-              <li key={`${m.kind}-${m.at}`}>
-                <span className={m.ok ? "" : "tone-danger"}>{m.label}</span>
-                <span className="num">
-                  {formatClock(ms(m.at))} · {formatDuration(m.durationMs ?? 0)}
+        <h3>Context</h3>
+        <dl className="facts">
+          {sessions.map((s) => (
+            <div key={s.id} className="fact-row">
+              <dt>Agent</dt>
+              <dd>
+                <span className="fact-agent">
+                  <ToolIcon tool={s.tool} size={16} />
+                  <Truncate text={s.title} />
                 </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+                <span className="pnl-fact-sub num">
+                  {s.folder} · {s.model ?? "model unknown"} · {s.state === "running" ? "working now" : `last active ${formatClock(ms(s.end))}`}
+                </span>
+              </dd>
+            </div>
+          ))}
+          {sessions.length === 0 && (
+            <div className="fact-row">
+              <dt>Agent</dt>
+              <dd className="muted">none on this machine</dd>
+            </div>
+          )}
+          {stack && (
+            <div className="fact-row">
+              <dt>Stack</dt>
+              <dd>
+                <Layers01Icon size={14} /> {stack.depth + 1} of {stack.size}
+                {pr.stackParent !== null && (
+                  <>
+                    , on <PrLink n={pr.stackParent} />
+                  </>
+                )}
+                {pr.stackChildren.map((c) => (
+                  <span key={c}>
+                    , under <PrLink n={c} />
+                  </span>
+                ))}
+              </dd>
+            </div>
+          )}
+          {pr.shippedBy && pr.shippedBy.withPrs.length > 0 && (
+            <div className="fact-row">
+              <dt>Deployed with</dt>
+              <dd>
+                {pr.shippedBy.withPrs.map((n, i) => (
+                  <span key={n}>
+                    {i > 0 && ", "}
+                    <PrLink n={n} />
+                  </span>
+                ))}
+              </dd>
+            </div>
+          )}
+          {local.length > 0 && (
+            <div className="fact-row">
+              <dt>Local</dt>
+              <dd>
+                {commits} {commits === 1 ? "commit" : "commits"}, {formatDuration(hookTime)} in hooks
+                <ul className="local-list">
+                  {local.map((m) => (
+                    <li key={`${m.kind}-${m.at}`} className={m.ok ? "" : "tone-danger"}>
+                      <span>{m.label}</span>
+                      <span className="num">
+                        {formatClock(ms(m.at))} · {formatDuration(m.durationMs ?? 0)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </dd>
+            </div>
+          )}
+        </dl>
+      </section>
     </aside>
   );
 }

@@ -1,14 +1,13 @@
 import type { Lane, StageMedians } from "../model.ts";
 import { MEDIAN_OF, OUTCOME_LABEL, STAGE_INK, STAGE_LABEL } from "../lib/stage.ts";
+import { type HoverState, useHover } from "../lib/hover.ts";
 import { formatClock, formatDuration, ms } from "../lib/time.ts";
-import type { HoverState } from "./hover.ts";
 import { TOOL_NAME } from "../lib/tools.ts";
 import "./Tooltip.css";
 
 const MAX_LANES = 9;
 
 interface Props {
-  hover: HoverState;
   now: number;
   medians: StageMedians;
   p90: StageMedians;
@@ -40,8 +39,20 @@ function Lanes({ lanes, now }: { lanes: Lane[]; now: number }) {
   );
 }
 
-function Body({ hover, now, medians, p90 }: Props) {
+function Body({ hover, now, medians, p90 }: Props & { hover: HoverState }) {
   const t = hover.target;
+  if (t.type === "text") return <div className="tt-text">{t.text}</div>;
+  if (t.type === "deploy")
+    return (
+      <>
+        <div className="tt-head">
+          <span className="tone-live">Deployed to production</span>
+        </div>
+        <div className="tt-row num">
+          {formatClock(t.at)} · {t.prs.map((n) => `#${n}`).join(", ")}
+        </div>
+      </>
+    );
   if (t.type === "span") {
     const s = t.span;
     const end = s.end ? ms(s.end) : now;
@@ -114,11 +125,13 @@ function Body({ hover, now, medians, p90 }: Props) {
 }
 
 export function Tooltip(props: Props) {
-  const { x, y } = props.hover;
+  const hover = useHover();
+  if (!hover) return null;
+  const { x, y } = hover;
   const flip = x > window.innerWidth - 380;
   return (
     <div className="tooltip" style={{ left: flip ? x - 16 : x + 16, top: y + 18, transform: flip ? "translateX(-100%)" : undefined }}>
-      <Body {...props} />
+      <Body {...props} hover={hover} />
     </div>
   );
 }

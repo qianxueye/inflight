@@ -41,7 +41,7 @@
 }
 .tick-label {
   position: absolute;
-  bottom: 12px;
+  bottom: 8px;
   translate: -50% 0;
   font-size: 12.5px;
   color: var(--text-4);
@@ -52,11 +52,11 @@
 }
 .tick-label .day {
   color: var(--text-2);
-  font-weight: 600;
+  font-weight: 620;
 }
 .now-label {
   position: absolute;
-  bottom: 8px;
+  bottom: 5px;
   translate: -50% 0;
   padding: 3px 8px;
   border-radius: 8px;
@@ -65,10 +65,24 @@
   font-size: 12.5px;
   font-weight: 650;
 }
+/* Each production deploy is a rocket on the axis and a hairline down the board. */
+.deploy-mark {
+  position: absolute;
+  top: 4px;
+  translate: -50% 0;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 7px;
+  background: rgba(82, 207, 145, 0.16);
+  color: var(--live);
+  cursor: default;
+}
 
 .body {
   position: relative;
-  padding-bottom: 8px;
+  padding-bottom: 12px;
 }
 .grid {
   position: absolute;
@@ -86,6 +100,13 @@
 .gridline.midnight {
   border-left: 1px solid var(--hairline-strong);
 }
+.deploy-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(82, 207, 145, 0.16);
+}
 .future {
   position: absolute;
   top: 0;
@@ -102,60 +123,74 @@
   opacity: 0.5;
 }
 
-.group + .group {
-  margin-top: 6px;
+/* Sections: a clear band, a breath of space above, the rows tight beneath. */
+.section {
+  padding-top: 10px;
 }
-.group-head {
+.section + .section {
+  margin-top: 6px;
+  box-shadow: 0 -1px 0 var(--hairline);
+}
+.section-head {
   position: relative;
   display: block;
   width: 100%;
-  height: 42px;
+  height: 44px;
   padding: 0;
   border: 0;
   background: transparent;
   text-align: left;
   cursor: pointer;
 }
-.group-title {
+.section-title {
   position: sticky;
   left: 0;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   height: 100%;
-  padding: 0 22px 0 18px;
-  font-size: 14px;
-  font-weight: 650;
-}
-.group-name.tone-plain {
-  color: var(--text);
-}
-.group-count {
-  min-width: 22px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 7px;
-  background: var(--surface-2);
-  color: var(--text-2);
-  font-size: 12px;
-  font-weight: 600;
-  display: inline-grid;
-  place-items: center;
-}
-.group-meta {
-  color: var(--text-3);
-  font-size: 13px;
-  font-weight: 450;
-}
-.group-meta.live {
-  color: var(--live);
+  padding: 0 20px 0 12px;
 }
 .chev {
-  color: var(--text-3);
+  color: var(--text-4);
   transition: rotate 180ms var(--ease);
 }
 .chev.open {
   rotate: 90deg;
+}
+.section-head:hover .chev {
+  color: var(--text-2);
+}
+.section-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.section-icon.tone-neutral,
+.section-icon.tone-muted {
+  background: var(--surface-2);
+}
+.section-name {
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+.section-count {
+  color: var(--text-3);
+  font-size: 14px;
+  font-weight: 600;
+}
+.section-summary {
+  margin-left: 4px;
+  color: var(--text-3);
+  font-size: 13px;
+}
+.section.collapsed {
+  padding-bottom: 4px;
 }
 
 .row {
@@ -164,7 +199,7 @@
   height: var(--row);
   cursor: pointer;
 }
-.group.history .row {
+.section.history .row {
   height: var(--row-history);
 }
 .gutter {
@@ -184,4 +219,8 @@
 .row.selected,
 .row.selected .gutter {
   background: var(--surface-3);
+}
+.row:hover .stack-node,
+.row.selected .stack-node {
+  box-shadow: none;
 }

@@ -2,155 +2,128 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 24px;
+  gap: 12px;
   height: var(--header);
-  padding: 0 20px 0 24px;
+  padding: 0 12px;
 }
 
-.stats {
-  display: flex;
-  gap: 20px;
-}
-.stat {
+.block {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
+  height: 52px;
+  padding: 0 18px 0 16px;
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--hairline);
   white-space: nowrap;
 }
-.stat-icon {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 10px;
-  background: var(--surface-2);
-}
-.stat-n {
-  font-size: 22px;
-  font-weight: 650;
+.block-n {
+  font-size: 24px;
+  font-weight: 680;
   letter-spacing: -0.02em;
-  font-variation-settings: "ROND" 80, "opsz" 32;
+  font-variation-settings: "ROND" 100, "opsz" 32;
 }
-.stat-label {
-  color: var(--text-2);
+.block-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
 }
-.stat.zero .stat-n,
-.stat.zero .stat-label {
-  color: var(--text-4);
+.block-label {
+  font-size: 13.5px;
+  font-weight: 620;
+  color: var(--text);
+}
+.block-sub {
+  font-size: 12.5px;
+  color: var(--text-3);
 }
 
-.queue-lane {
+.needs {
+  color: var(--attention);
+}
+.needs.calm {
+  color: var(--text-4);
+}
+.needs .block-n {
+  color: var(--attention);
+}
+.needs.calm .block-n {
+  color: var(--text-3);
+}
+
+.tb-next {
   flex: 1;
   min-width: 0;
+  color: var(--live);
+}
+.next-list {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-left: 28px;
-  border-left: 1px solid var(--hairline);
+  gap: 4px;
   overflow: hidden;
 }
-.queue-title {
+.next-item {
   display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  margin-right: 4px;
-  color: var(--queue);
-  font-weight: 550;
-  white-space: nowrap;
-}
-.queue-empty {
-  color: var(--text-4);
-}
-.queue-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 32px;
-  padding: 0 12px 0 5px;
+  gap: 6px;
+  padding: 1px 8px;
+  margin-left: -8px;
+  margin-right: 8px;
   border: 0;
-  border-radius: 10px;
-  background: var(--stage-queue);
-  color: var(--text);
-  font-weight: 550;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 150ms var(--ease);
-}
-.queue-chip:hover {
-  background: rgba(154, 161, 255, 0.3);
-}
-.queue-chip.slow {
-  background: var(--stage-failure);
-}
-.queue-pos {
-  display: grid;
-  place-items: center;
-  min-width: 22px;
-  height: 22px;
   border-radius: 7px;
-  background: rgba(0, 0, 0, 0.28);
-  color: var(--queue);
-  font-size: 12px;
-}
-.queue-eta {
+  background: transparent;
   color: var(--text-2);
-  font-weight: 450;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.next-item:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.next-at {
+  color: var(--text-3);
+  font-weight: 500;
+}
+
+.landed .block-n {
+  color: var(--live);
 }
 
 .controls {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-left: 4px;
 }
 .segmented {
   display: flex;
   padding: 3px;
-  border-radius: 11px;
-  background: var(--surface-2);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--hairline);
 }
 .segmented button {
-  height: 28px;
-  padding: 0 12px;
+  height: 30px;
+  padding: 0 14px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 9px;
   background: transparent;
   color: var(--text-3);
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 600;
   cursor: pointer;
 }
 .segmented button.on {
   background: var(--surface-3);
   color: var(--text);
 }
-.ctl {
-  height: 34px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 11px;
-  background: var(--surface-2);
-  color: var(--text-2);
-  font-size: 13px;
-  font-weight: 550;
-  cursor: pointer;
-}
-.ctl:hover {
-  background: var(--surface-3);
-  color: var(--text);
-}
-.ctl.icon {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  padding: 0;
-}
 .zoom {
   display: flex;
   gap: 4px;
 }
 .stamp {
-  margin-left: 6px;
+  padding: 0 6px;
   color: var(--text-3);
   font-size: 13px;
-  white-space: nowrap;
 }

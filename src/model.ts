@@ -94,6 +94,19 @@ export interface StageMedians {
   deploy: number;
 }
 
+/** One job as ci.yml declares it, enough to draw a run as its real dependency graph. */
+export interface WorkflowJob {
+  id: string;
+  /** The name a run shows for it, before any matrix or reusable-workflow suffix. */
+  label: string;
+  /** Every prefix a run's job name can start with to belong to this job. */
+  bases: string[];
+  needs: string[];
+  /** Runs only on some events or refs (master-only, PR-only), so absence is not "pending". */
+  gated: boolean;
+  reusable: boolean;
+}
+
 export interface Snapshot {
   generatedAt: string;
   windowStart: string;
@@ -103,4 +116,7 @@ export interface Snapshot {
   /** Median seconds per stage over the last seven days of green runs. */
   medians: StageMedians;
   p90: StageMedians;
+  workflow: WorkflowJob[];
+  /** Median seconds per job name across the window's successful runs. */
+  jobMedians: Record<string, number>;
 }
