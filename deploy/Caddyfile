@@ -5,9 +5,10 @@
 	auto_https disable_redirects
 }
 
-# :443 on the tailnet address belongs to tailscaled (it forwards to Rex), so the board takes :5199.
-inflight.aryanranderiya.com:5199 {
-	bind {env.INFLIGHT_TAILNET_IP}
+# Only tailscaled-handled ports receive tailnet traffic on this box, so tailscaled forwards raw TCP from the tailnet's
+# :5199 here (tailscale serve --tcp=5199 tcp://127.0.0.1:5443), the way :443 reaches Rex. Caddy terminates TLS.
+inflight.aryanranderiya.com:5443 {
+	bind 127.0.0.1
 	tls {
 		dns cloudflare {env.CLOUDFLARE_API_TOKEN}
 	}

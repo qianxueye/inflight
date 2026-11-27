@@ -29,7 +29,7 @@ export default defineConfig({
       },
     ],
   },
-  // The board is reached through Tailscale serve, so the tailnet hostname must be allowed.
-  server: { allowedHosts: [".ts.net"] },
+  // The board is reached on the tailnet by its domain (and the ts.net name), so both hosts must be allowed.
+  server: { allowedHosts: [".ts.net", "inflight.aryanranderiya.com"] },
   plugins: lazyPlugins(() => [react(), tailwindcss(), livePlugin()]),
 });

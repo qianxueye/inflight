@@ -1,7 +1,7 @@
 // The Mac side of the live board: every few seconds, post this machine's agent sessions and worktree state to the server.
 import { collectLocal } from "./local-state.ts";
 
-const SERVER = process.env.INFLIGHT_SERVER ?? "https://gaia-home-server.taila76294.ts.net:5199";
+const SERVER = process.env.INFLIGHT_SERVER ?? "https://inflight.aryanranderiya.com:5199";
 const INTERVAL_MS = Number(process.env.INFLIGHT_PUSH_MS ?? 10_000);
 const WINDOW_HOURS = 30;
 
