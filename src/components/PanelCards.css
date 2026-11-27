@@ -1,0 +1,142 @@
+.card {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--surface-3);
+}
+.card + .card {
+  margin-top: 10px;
+}
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.card-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 640;
+}
+.pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 12px;
+  font-weight: 600;
+}
+.pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pulse 1.6s var(--ease) infinite;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pulse {
+    animation: none;
+  }
+}
+
+/* The agent's own words, set off as speech, three lines at most; the rest is one hover away. */
+.quote {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.quote-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--text);
+  line-height: 1.5;
+}
+.quote-at {
+  color: var(--text-3);
+  font-size: 12px;
+}
+.card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+.ctx {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ctx-track {
+  width: 44px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.ctx-fill {
+  display: block;
+  height: 100%;
+  background: var(--text-3);
+}
+.ctx.warn {
+  color: var(--attention);
+}
+.ctx.warn .ctx-fill {
+  background: var(--attention);
+}
+.card-action {
+  justify-self: start;
+}
+
+.facts-list {
+  display: grid;
+  gap: 10px;
+}
+.fact {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 10px;
+  align-items: start;
+}
+.fact-icon {
+  display: grid;
+  place-items: center;
+  height: 20px;
+}
+.fact-body {
+  display: grid;
+  gap: 2px;
+}
+.fact-main {
+  color: var(--text);
+  font-weight: 560;
+}
+.fact.tone-muted .fact-main {
+  color: var(--text-2);
+  font-weight: 480;
+}
+.fact-sub {
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+.conflicts {
+  display: grid;
+  gap: 2px;
+  color: #e48a8d;
+}

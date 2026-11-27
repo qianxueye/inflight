@@ -4,9 +4,9 @@ import type { Row } from "../lib/derive.ts";
 import { failedLanes } from "../lib/derive.ts";
 import { MEDIAN_OF, STAGE_INK } from "../lib/stage.ts";
 import { formatClock, formatDuration, formatEta, ms } from "../lib/time.ts";
-import { TOOL_NAME } from "../lib/tools.ts";
 import type { Snapshot, Span } from "../model.ts";
-import { PrStateIcon, StatusIcon, ToolIcon } from "./icons.tsx";
+import { PrStateIcon, StatusIcon } from "./icons.tsx";
+import { AgentCard, LocalCard } from "./PanelCards.tsx";
 import { PrLink, Truncate } from "./Text.tsx";
 import "./DetailPanel.css";
 
@@ -46,7 +46,6 @@ export function DetailPanel({ row, snap, now, onClose, onOpenRun }: Props) {
   const local = pr.markers.filter((m) => m.kind === "commit" || m.kind === "gate");
   const commits = local.filter((m) => m.kind === "commit").length;
   const hookTime = local.filter((m) => m.kind === "commit").reduce((a, m) => a + (m.durationMs ?? 0), 0);
-  const conductor = sessions.find((s) => s.url);
   return (
     <aside className="panel" aria-label={`PR ${pr.number}`}>
       <header className="panel-head">
@@ -75,16 +74,20 @@ export function DetailPanel({ row, snap, now, onClose, onOpenRun }: Props) {
           <a href={pr.url} target="_blank" rel="noreferrer">
             <Github01Icon size={15} /> GitHub <ArrowUpRight01Icon size={12} />
           </a>
-          {conductor && (
-            <a href={conductor.url}>
-              <ToolIcon tool={conductor.tool} size={15} /> {TOOL_NAME[conductor.tool]} <ArrowUpRight01Icon size={12} />
-            </a>
-          )}
           <span className="diffstat num">
             <span className="tone-live">+{pr.additions}</span> <span className="tone-danger">-{pr.deletions}</span> · {pr.changedFiles} files
           </span>
         </div>
       </header>
+
+      {(sessions.length > 0 || pr.local) && (
+        <section>
+          {sessions.map((s) => (
+            <AgentCard key={s.id} session={s} branch={pr.branch} now={now} />
+          ))}
+          {pr.local && <LocalCard local={pr.local} />}
+        </section>
+      )}
 
       <section>
         <h3>Path to production</h3>
@@ -149,26 +152,6 @@ export function DetailPanel({ row, snap, now, onClose, onOpenRun }: Props) {
       <section>
         <h3>Context</h3>
         <dl className="facts">
-          {sessions.map((s) => (
-            <div key={s.id} className="fact-row">
-              <dt>Agent</dt>
-              <dd>
-                <span className="fact-agent">
-                  <ToolIcon tool={s.tool} size={16} />
-                  <Truncate text={s.title} />
-                </span>
-                <span className="pnl-fact-sub num">
-                  {s.folder} · {s.model ?? "model unknown"} · {s.state === "running" ? "working now" : `last active ${formatClock(ms(s.end))}`}
-                </span>
-              </dd>
-            </div>
-          ))}
-          {sessions.length === 0 && (
-            <div className="fact-row">
-              <dt>Agent</dt>
-              <dd className="muted">none on this machine</dd>
-            </div>
-          )}
           {stack && (
             <div className="fact-row">
               <dt>Stack</dt>

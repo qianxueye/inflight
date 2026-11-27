@@ -72,6 +72,9 @@ function bursts(times: number[]): Array<[string, string]> {
 
 interface ConductorSession {
   id: string;
+  costUsd: number | null;
+  tokens: number | null;
+  contextPct: number | null;
   title: string;
   claudeSessionId: string | null;
   status: string;
@@ -92,24 +95,28 @@ function readConductor(): Map<string, ConductorSession> {
   }
   const rows = db
     .prepare(
-      `select s.id, s.title, s.claude_session_id, s.status, s.model, w.id as workspace_id,
+      `select s.id, s.title, s.claude_session_id, s.status, s.model, s.estimated_cost_usd, s.total_tokens,
+              s.context_used_percent, w.id as workspace_id,
               w.directory_name, w.branch
          from sessions s join workspaces w on w.id = s.workspace_id`,
     )
-    .all() as Array<Record<string, string | null>>;
+    .all() as Array<Record<string, string | number | null>>;
   db.close();
   const byClaudeId = new Map<string, ConductorSession>();
   for (const r of rows) {
     if (!r.claude_session_id) continue;
-    byClaudeId.set(r.claude_session_id, {
+    byClaudeId.set(r.claude_session_id as string, {
       id: r.id as string,
+      costUsd: r.estimated_cost_usd as number | null,
+      tokens: r.total_tokens as number | null,
+      contextPct: r.context_used_percent as number | null,
       title: r.title as string,
-      claudeSessionId: r.claude_session_id,
+      claudeSessionId: r.claude_session_id as string,
       status: r.status as string,
-      model: r.model,
+      model: r.model as string | null,
       workspaceId: r.workspace_id as string,
       folder: r.directory_name as string,
-      branch: r.branch,
+      branch: r.branch as string | null,
       prs: links.get(r.workspace_id as string) ?? [],
     });
   }
@@ -125,6 +132,8 @@ interface TranscriptRead {
   branches: Set<string>;
   lastBranch: string | null;
   events: LocalEvent[];
+  lastWords: { text: string; at: string } | null;
+  midTool: boolean;
 }
 
 /** Branches a command creates or pushes: agents open side worktrees and push branches they never check out here. */
@@ -147,6 +156,8 @@ const emptyRead = (): TranscriptRead => ({
   branches: new Set(),
   lastBranch: null,
   events: [],
+  lastWords: null,
+  midTool: false,
 });
 
 /** Reads one transcript into `out`; a subagent's file adds its branches and work to the session that spawned it. */
@@ -181,6 +192,10 @@ async function readTranscript(path: string, sessionId: string, sinceMs: number, 
     if (typeof content === "string" && d.type === "user" && !subagent) out.firstPrompt ??= content.slice(0, 120);
     if (!Array.isArray(content)) continue;
     for (const block of content as Array<Record<string, unknown>>) {
+      if (!subagent && d.type === "assistant" && block.type === "text" && typeof block.text === "string" && block.text.trim())
+        out.lastWords = { text: block.text.trim(), at: d.timestamp as string };
+      if (!subagent && d.type === "assistant") out.midTool = block.type === "tool_use";
+      if (!subagent && d.type === "user" && block.type === "tool_result") out.midTool = false;
       if (block.type === "tool_use" && block.name === "Bash") {
         const command = String((block.input as { command?: string })?.command ?? "");
         for (const b of branchesIn(command)) out.branches.add(b);
@@ -231,7 +246,7 @@ function readOpenCode(sinceMs: number): Session[] {
   const db = new DatabaseSync(OPENCODE_DB, { readOnly: true });
   const rows = db
     .prepare(
-      `select id, title, directory, model, time_created, time_updated, time_busy
+      `select id, title, directory, model, time_created, time_updated, time_busy, cost, tokens_input, tokens_output
          from session_v2 where time_updated >= ? and parent_id is null and time_archived is null and tokens_input > 0`,
     )
     .all(sinceMs) as Array<Record<string, string | number | null>>;
@@ -254,6 +269,11 @@ function readOpenCode(sinceMs: number): Session[] {
         end,
         activity: [[start, end]] as Array<[string, string]>,
         branchActivity: {} as Record<string, Array<[string, string]>>,
+        lastWords: null,
+        activity_state: null,
+        costUsd: Number(r.cost) || null,
+        tokens: Number(r.tokens_input) + Number(r.tokens_output) || null,
+        contextPct: null,
       };
     });
 }
@@ -302,6 +322,11 @@ export async function collectSessions(sinceMs: number): Promise<SessionData> {
       activity: bursts(times),
       branchActivity: Object.fromEntries([...t.timesByBranch].map(([b, ts]) => [b, bursts(ts)])),
       url: c ? `conductor://workspace?id=${c.workspaceId}&session=${c.id}` : undefined,
+      lastWords: t.lastWords,
+      activity_state: t.midTool ? "tool" : t.lastWords ? "talking" : null,
+      costUsd: c?.costUsd ?? null,
+      tokens: c?.tokens ?? null,
+      contextPct: c?.contextPct ?? null,
     });
     data.branchesBySession.set(id, t.branches);
     if (c) data.prsBySession.set(id, new Set(c.prs));

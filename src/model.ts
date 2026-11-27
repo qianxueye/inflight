@@ -60,6 +60,26 @@ export interface Session {
   /** The same bursts, split by the branch the session was on at the time. */
   branchActivity: Record<string, Array<[string, string]>>;
   url?: string;
+  /** The last thing the agent said in the chat, and when. */
+  lastWords: { text: string; at: string } | null;
+  /** What the agent is doing at the end of its transcript: talking, mid-tool, or waiting for a reply. */
+  activity_state: "talking" | "tool" | "waiting" | null;
+  costUsd: number | null;
+  tokens: number | null;
+  /** Share of the model's context window in use; near 100 means it is about to compact. */
+  contextPct: number | null;
+}
+
+/** The PR's branch on this machine, against what CI and master have seen. */
+export interface LocalBranch {
+  worktree: string;
+  /** Commits on this machine CI has not seen; null when the branch was never pushed. */
+  unpushed: number | null;
+  uncommitted: number;
+  behindMaster: number;
+  /** Files that would conflict merging into origin/master; empty when it merges cleanly. */
+  conflicts: string[];
+  mergeChecked: boolean;
 }
 
 export type NeedsYou = "ready-to-merge" | "failed-unattended" | "review-threads";
@@ -86,6 +106,8 @@ export interface Pr {
   markers: Marker[];
   sessionIds: string[];
   needsYou: NeedsYou[];
+  /** Present when an agent worktree on this machine has the branch checked out. */
+  local: LocalBranch | null;
   /** The master run that shipped this PR, and the other PRs it shipped with. */
   shippedBy: { runId: number; url: string; withPrs: number[]; outcome: Outcome } | null;
 }

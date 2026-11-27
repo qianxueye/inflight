@@ -1,9 +1,11 @@
 import { mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Lane, Marker, NeedsYou, Outcome, Pr, Snapshot, Span, StageMedians } from "../src/model.ts";
 import { fetchPrs, type GhJob, type GhRun, type GqlPr, listCiRuns, listJobs, listPrNumbers, pool } from "./github.ts";
 import { collectSessions, type SessionData } from "./sessions.ts";
+import { localBranch, worktreesByBranch } from "./local.ts";
 import { fetchWorkflow } from "./workflow.ts";
 import { calibration, errorBand, samples } from "../src/lib/backtest.ts";
 
@@ -15,6 +17,8 @@ const DEPLOY_JOB = /trigger-deploy \/ deploy$|^deploy-web/;
 const MEDIAN_DAYS = 7;
 const RELEASE_BRANCH_PREFIX = "release-please--";
 const WORKFLOW_PATH = ".github/workflows/ci.yml";
+/** The checkout whose worktrees the agents work in; every agent worktree of the repo hangs off it. */
+const REPO_ROOT = process.env.INFLIGHT_REPO_ROOT ?? join(homedir(), "Projects/gaia");
 
 function outcome(status: string, conclusion: string | null): Outcome {
   if (status === "queued" || status === "waiting" || status === "pending") return "queued";
@@ -233,6 +237,7 @@ function buildPr(
       sessionIds,
       needsYou,
       shippedBy: null,
+      local: null,
     },
     master,
   };
@@ -320,6 +325,14 @@ async function main(): Promise<void> {
     .filter((p) => !p.branch.startsWith(RELEASE_BRANCH_PREFIX))
     .filter((p) => p.spans.length > 0 || p.markers.some((m) => m.at >= since) || p.sessionIds.length > 0);
   linkStacks(prs);
+  const worktrees = await worktreesByBranch(REPO_ROOT);
+  await pool(
+    prs.filter((p) => p.state === "open" && worktrees.has(p.branch)),
+    4,
+    async (p) => {
+      p.local = await localBranch(worktrees.get(p.branch)!, p.branch);
+    },
+  );
   dropMergedQueueParents(prs);
   const linked = new Set(prs.flatMap((p) => p.sessionIds));
   const jobMedians = jobTypicals(prs);
