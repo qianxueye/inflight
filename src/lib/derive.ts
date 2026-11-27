@@ -47,6 +47,8 @@ export interface Forecast {
   /** When the PR is expected live in production, if the path there is all machines. */
   landsAt: number | null;
   overdueBy: number;
+  /** Jobs already past their typical time; worth naming, but not on their own a slow run. */
+  overrunning: string[];
 }
 
 export interface StackInfo {
@@ -122,7 +124,7 @@ export const failedLanes = (span: Span | undefined): string[] =>
 
 /** Forecast for one PR from its own run's job graph; queue order is applied afterwards across all entries. */
 export function forecast(pr: Pr, now: number, snap: Snapshot): Forecast {
-  const none: Forecast = { segments: [], landsAt: null, overdueBy: 0 };
+  const none: Forecast = { segments: [], landsAt: null, overdueBy: 0, overrunning: [] };
   const live = runningSpan(pr);
   const { medians, p90 } = snap;
   const verifyMs = medians.verify * 1000;
@@ -136,11 +138,12 @@ export function forecast(pr: Pr, now: number, snap: Snapshot): Forecast {
       ],
       landsAt: verifyEnd + deployMs,
       overdueBy: 0,
+      overrunning: [],
     };
   }
   if (!live) {
     // Passed its queue run and waits for the entries ahead; the queue pass sets when.
-    if (pr.queue) return { segments: [{ kind: "queue", start: now, end: now, overdue: false }], landsAt: now + verifyMs + deployMs, overdueBy: 0 };
+    if (pr.queue) return { segments: [{ kind: "queue", start: now, end: now, overdue: false }], landsAt: now + verifyMs + deployMs, overdueBy: 0, overrunning: [] };
     return none;
   }
   const key = MEDIAN_OF[live.kind];
@@ -151,7 +154,8 @@ export function forecast(pr: Pr, now: number, snap: Snapshot): Forecast {
   const factor = live.kind === "checks" || live.kind === "queue" ? snap.etaFactor[live.kind] : 1;
   const end = est ? now + (est.end - now) * factor : Math.max(ms(live.start) + medians[key] * 1000, now + 60_000);
   const overdueBy = Math.max(0, elapsed - p90[key] * 1000);
-  const overdue = overdueBy > 0 || Boolean(est?.overrunning.length);
+  // Red means the stage as a whole is slower than 9 in 10 recent runs, not that one job is a little long.
+  const overdue = overdueBy > 0;
   const segments: ForecastSegment[] = [{ kind: live.kind, start: now, end, overdue }];
   let cursor = end;
   const after: Partial<Record<StageKind, StageKind[]>> = { queue: ["verify", "deploy"], verify: ["deploy"] };
@@ -160,7 +164,7 @@ export function forecast(pr: Pr, now: number, snap: Snapshot): Forecast {
     segments.push({ kind: next, start: cursor, end: cursor + d, overdue: false });
     cursor += d;
   }
-  return { segments, landsAt: live.kind === "checks" ? null : cursor, overdueBy };
+  return { segments, landsAt: live.kind === "checks" ? null : cursor, overdueBy, overrunning: est?.overrunning ?? [] };
 }
 
 /**
@@ -188,6 +192,7 @@ function applyQueueOrder(rows: Row[], now: number, snap: Snapshot): void {
       ],
       landsAt: mergeAt[i] + verify + deploy,
       overdueBy: r.forecast.overdueBy,
+      overrunning: r.forecast.overrunning,
     };
     r.queueAhead = i ? queued[i - 1].pr.number : null;
   });

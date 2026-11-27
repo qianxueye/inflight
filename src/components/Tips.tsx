@@ -5,12 +5,14 @@ import { MEDIAN_OF, OUTCOME_LABEL, STAGE_INK, STAGE_LABEL } from "../lib/stage.t
 import { formatClock, formatDuration, formatEta, ms } from "../lib/time.ts";
 import { TOOL_NAME } from "../lib/tools.ts";
 import type { Lane, Marker, Outcome, Session, Snapshot, Span } from "../model.ts";
+import { type KeyMark, KeyRow } from "./Key.tsx";
 import "./Tips.css";
 
 const MAX_LIST = 8;
 
 /** Every tooltip has the same skeleton: a title with its state, label/value facts, one list, and what a click does. */
-function Tip({ title, state, tone, facts, list, listTitle, hint }: {
+function Tip({ title, state, tone, facts, list, listTitle, hint, mark }: {
+  mark?: KeyMark;
   title: ReactNode;
   state?: string;
   tone?: string;
@@ -21,6 +23,7 @@ function Tip({ title, state, tone, facts, list, listTitle, hint }: {
 }) {
   return (
     <div className="tip">
+      {mark && <KeyRow mark={mark} />}
       <div className="tip-head">
         <span className="tip-title" style={tone ? { color: tone } : undefined}>
           {title}
@@ -78,6 +81,7 @@ export function SpanTip({ span, snap, now }: { span: Span; snap: Snapshot; now: 
   const failed = span.outcome === "failure";
   return (
     <Tip
+      mark={span.kind === "local" ? { kind: "local", failed } : { kind: "stage", stage: span.kind, outcome: span.outcome }}
       title={span.label}
       tone={failed ? "var(--danger)" : STAGE_INK[span.kind]}
       state={OUTCOME_LABEL[span.outcome as Outcome]}
@@ -96,11 +100,17 @@ export function ForecastTip({ forecast, snap, now }: { forecast: Forecast; snap:
   const stage = first.kind === "checks" || first.kind === "queue" ? first.kind : null;
   return (
     <Tip
+      mark={{ kind: "projection", stage: first.kind, overdue: first.overdue }}
       title={forecast.landsAt ? `Live ${formatEta(forecast.landsAt, now)}` : `Checks done ${formatEta(first.end, now)}`}
       tone={forecast.landsAt ? "var(--live)" : undefined}
       state={first.overdue ? "running long" : "estimate"}
       facts={forecast.segments.map((s): [string, ReactNode] => [PROJECTED[s.kind] ?? STAGE_LABEL[s.kind], formatEta(s.end, now)])}
-      list={stage ? [<div key="acc" className="tip-dim">9 in 10 estimates like this landed within {formatDuration(snap.etaBand[stage] * 1000)}</div>] : undefined}
+      list={[
+        ...(stage ? [<div key="acc" className="tip-dim">9 in 10 estimates like this landed within {formatDuration(snap.etaBand[stage] * 1000)}</div>] : []),
+        ...(forecast.overrunning.length
+          ? [<div key="over" className="tip-dim">Past their usual time: {forecast.overrunning.join(", ")}</div>]
+          : []),
+      ]}
       hint="Each job at its typical time, in the order ci.yml runs them, behind the queue entries ahead"
     />
   );
@@ -109,6 +119,7 @@ export function ForecastTip({ forecast, snap, now }: { forecast: Forecast; snap:
 export function MarkerTip({ marker }: { marker: Marker }) {
   return (
     <Tip
+      mark={{ kind: "marker", marker: marker.kind, ok: marker.ok }}
       title={marker.label}
       tone={marker.ok ? undefined : "var(--danger)"}
       state={marker.ok ? undefined : "failed"}
@@ -120,6 +131,7 @@ export function MarkerTip({ marker }: { marker: Marker }) {
 export function ActivityTip({ session, burst }: { session: Session; burst: [string, string] }) {
   return (
     <Tip
+      mark={{ kind: "activity" }}
       title={session.title}
       state={session.state === "running" ? "working now" : "idle"}
       facts={[
@@ -134,6 +146,7 @@ export function ActivityTip({ session, burst }: { session: Session; burst: [stri
 export function DeployTip({ deploy }: { deploy: Deploy }) {
   return (
     <Tip
+      mark={{ kind: "deploy" }}
       title="Deployed to production"
       tone="var(--live)"
       state={formatClock(deploy.at)}
