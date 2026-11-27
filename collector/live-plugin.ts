@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Plugin } from "vite";
 import type { Snapshot } from "../src/model.ts";
 import { assemble, type GithubData, type LocalData } from "./assemble.ts";
@@ -16,6 +16,21 @@ const MAX_BODY_BYTES = 25 * 1024 * 1024;
  * (Tailscale Funnel) can point at it while the board itself stays on the tailnet.
  */
 const WEBHOOK_PORT = Number(process.env.INFLIGHT_WEBHOOK_PORT ?? 5198);
+
+type Handler = (req: IncomingMessage, res: ServerResponse) => void;
+/**
+ * Vite re-imports this plugin whenever a file it depends on changes, while the old instance is still shutting down.
+ * The webhook port is opened once per process and kept on globalThis; each plugin instance only swaps in its handler.
+ */
+const shared = globalThis as typeof globalThis & { inflightHooks?: { server: Server; handler: Handler } };
+function webhookListener(handler: Handler): void {
+  if (!shared.inflightHooks) {
+    const holder: { server: Server; handler: Handler } = { server: createServer((req, res) => holder.handler(req, res)), handler };
+    holder.server.listen(WEBHOOK_PORT, "127.0.0.1");
+    shared.inflightHooks = holder;
+  }
+  shared.inflightHooks.handler = handler;
+}
 
 const EMPTY_LOCAL: LocalData = { collectedAt: new Date(0).toISOString(), sessions: [], branchesBySession: {}, prsBySession: {}, localEvents: [], branches: {} };
 
@@ -89,13 +104,11 @@ export function livePlugin(): Plugin {
     name: "inflight-live",
     configureServer(server) {
       void refreshGithub();
-      const hooks = createServer((req, res) => {
+      webhookListener((req, res) => {
         if (req.method === "POST" && req.url?.split("?")[0] === "/api/github")
           onWebhook(req, res).catch((e: unknown) => json(res, 500, { error: String(e) }));
         else json(res, 404, { error: "not found" });
       });
-      hooks.listen(WEBHOOK_PORT, "127.0.0.1");
-      server.httpServer?.on("close", () => hooks.close());
       const poll = setInterval(() => void refreshGithub(), POLL_MS);
       server.httpServer?.on("close", () => clearInterval(poll));
 
