@@ -3,7 +3,6 @@
 {
 	admin off
 	auto_https disable_redirects
-	storage file_system {env.HOME}/.local/share/caddy-inflight
 }
 
 # :443 on the tailnet address belongs to tailscaled (it forwards to Rex), so the board takes :5199.
