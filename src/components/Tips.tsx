@@ -5,7 +5,8 @@ import { MEDIAN_OF, OUTCOME_LABEL, STAGE_INK, STAGE_LABEL } from "../lib/stage.t
 import { formatClock, formatDuration, formatEta, ms } from "../lib/time.ts";
 import { TOOL_NAME } from "../lib/tools.ts";
 import type { Lane, Marker, Outcome, Session, Snapshot, Span } from "../model.ts";
-import { type KeyMark, KeyRow } from "./Key.tsx";
+import type { KeyMark } from "../lib/key.ts";
+import { KeyRow } from "./Key.tsx";
 import "./Tips.css";
 
 const MAX_LIST = 8;
