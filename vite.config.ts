@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { iconImports } from "./collector/icon-imports.ts";
@@ -34,5 +35,7 @@ export default defineConfig({
   server: { allowedHosts: [".ts.net", "inflight.aryanranderiya.com"] },
   // The icon barrel is rewritten to per-icon files (see icon-imports.ts), so it is never pre-bundled whole.
   optimizeDeps: { exclude: ["@theexperiencecompany/gaia-icons"] },
+  // The same "@/..." alias tsconfig.app.json declares, for the Dither Kit components.
+  resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   plugins: lazyPlugins(() => [iconImports(), react(), tailwindcss(), livePlugin()]),
 });

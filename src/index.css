@@ -49,6 +49,7 @@
   --stage-verify: color-mix(in srgb, var(--build) 22%, var(--surface-2));
   --stage-deploy: color-mix(in srgb, var(--ship) 24%, var(--surface-2));
   --stage-failure: color-mix(in srgb, var(--danger) 22%, var(--surface-2));
+  --stage-wait: color-mix(in srgb, var(--queue) 10%, var(--surface-2));
 
   --radius: 16px;
   --radius-sm: 8px;

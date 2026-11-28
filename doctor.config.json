@@ -1,0 +1,10 @@
+{
+  "ignore": {
+    "overrides": [
+      {
+        "files": ["src/components/dither-kit/**"],
+        "rules": ["deslop/unused-export"]
+      }
+    ]
+  }
+}

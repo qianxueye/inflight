@@ -7,6 +7,7 @@ import { formatDuration, ms, type Scale } from "../lib/time.ts";
 import { workingOn } from "../lib/tools.ts";
 import type { Marker, Pr, Span } from "../model.ts";
 import { Hint } from "./Text.tsx";
+import { ProgressPill } from "./ProgressPill.tsx";
 import { ShippedNoteTip, StatusTip } from "./RowTips.tsx";
 import { ActivityTip, ForecastTip, MarkerTip, SpanTip } from "./Tips.tsx";
 import { CheckmarkCircle02Icon, Globe02Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
@@ -142,25 +143,32 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
   const shipped = pr.state === "merged" && !forecast.segments.length ? shippedNote(row) : null;
   const tailEnd = projEnd ?? (pr.state === "open" ? now : null);
   const wait = queueWait(pr, now);
-  // The running stage and its own time still to go are one pill: solid up to now, dithered after it.
+  // A stage still in progress is one pill to its expected end: solid so far, dithered for the rest. That covers a run
+  // that is going (checks, queue, build, deploy) and a queue entry waiting for its build, whose rest is the queue.
   const live = stages.find((s) => !s.end);
-  const continues = live !== undefined && forecast.segments[0]?.kind === live.kind && forecast.segments[0].end > now;
-  const waitWidth = wait ? scale.x(now) - scale.x(wait.start) : 0;
-  const waitLabel = wait ? fit(wait.labels, waitWidth) : null;
+  const first = forecast.segments[0];
+  const restEnd = first && first.end > now ? first.end : null;
+  const liveContinues = live !== undefined && restEnd !== null && first.kind === live.kind;
+  const waitContinues = wait !== null && restEnd !== null && first.kind === "queue";
+  const restWidth = restEnd !== null ? scale.x(restEnd) - scale.x(now) : 0;
+  // When the rest is the whole forecast, its length is already the "live in" text after the globe.
+  const restLabel = restEnd !== null && projectionParts(forecast.segments).length > 1 ? fit(partLabels(first, true), restWidth - 12) : null;
+  const waitDone = wait ? scale.x(now) - scale.x(wait.start) : 0;
 
   return (
     <div className={`track${history ? " history" : ""}`} style={{ width: scale.width }}>
       <div className={`bar bar-${pr.state}`} style={{ left: barLeft, width: Math.max(4, scale.x(end) - barLeft) }} />
       {stages.map((s) => {
         const style = spanStyle(s, scale, now);
+        const pill = !s.end && liveContinues;
         const label = fit(labels(s, now), style.width);
         const openable = Boolean(s.lanes?.length);
         return (
           <Hint
             key={`${s.kind}-${s.start}`}
             content={<SpanTip span={s} snap={snap} now={now} />}
-            className={`seg seg-${s.outcome}${s.end ? "" : " seg-live"}${!s.end && continues ? " seg-continued" : ""}${openable ? " openable" : ""}${!s.end && forecast.overdueBy ? " running-long" : ""}`}
-            style={style}
+            className={`seg seg-${s.outcome}${s.end ? "" : " seg-live"}${pill ? " seg-pill" : ""}${openable ? " openable" : ""}${!s.end && forecast.overdueBy ? " running-long" : ""}`}
+            style={pill ? { ...style, width: style.width + restWidth, "--pill-fill": style.backgroundColor, backgroundColor: "transparent" } as CSSProperties : style}
             onClick={
               openable
                 ? (e: MouseEvent<HTMLDivElement>) => {
@@ -170,14 +178,26 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
                 : undefined
             }
           >
-            {label && <span className="seg-label num">{label}</span>}
+            {pill ? <ProgressPill doneWidth={style.width} doneLabel={label} restLabel={restLabel} /> : label && <span className="seg-label num">{label}</span>}
           </Hint>
         );
       })}
 
       {wait && (
-        <Hint content={<StatusTip row={row} />} className="seg seg-wait" style={{ left: scale.x(wait.start), width: Math.max(3, waitWidth) }}>
-          {waitLabel && <span className="seg-label num">{waitLabel}</span>}
+        <Hint
+          content={<StatusTip row={row} />}
+          className={`seg seg-wait${waitContinues ? " seg-pill" : ""}`}
+          style={
+            waitContinues
+              ? ({ left: scale.x(wait.start), width: Math.max(3, waitDone) + restWidth, "--pill-fill": "var(--stage-wait)", color: STAGE_INK.queue } as CSSProperties)
+              : { left: scale.x(wait.start), width: Math.max(3, waitDone) }
+          }
+        >
+          {waitContinues ? (
+            <ProgressPill doneWidth={Math.max(3, waitDone)} doneLabel={fit(wait.labels, waitDone)} restLabel={restLabel} />
+          ) : (
+            fit(wait.labels, waitDone) && <span className="seg-label num">{fit(wait.labels, waitDone)}</span>
+          )}
         </Hint>
       )}
 
@@ -189,13 +209,15 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
             style={{ left: scale.x(now), width: Math.max(6, scale.x(projEnd) - scale.x(now)) }}
           >
             {projectionParts(forecast.segments).map((f, i, parts) => {
+              // The first part is already drawn as the rest of the stage's pill.
+              if (i === 0 && (liveContinues || waitContinues)) return null;
               const width = Math.max(3, scale.x(f.end) - scale.x(f.start));
               // A lone part's length is the "live in" figure right after it; only a split needs its parts named.
               const label = parts.length > 1 ? fit(partLabels(f, i === 0), width) : null;
               return (
                 <span
                   key={f.kind}
-                  className={`proj-part${f.overdue ? " overdue" : ""}${i === 0 && continues ? " proj-rest" : ""}`}
+                  className={`proj-part${f.overdue ? " overdue" : ""}`}
                   style={{ left: scale.x(f.start) - scale.x(now), width, color: STAGE_INK[f.kind] }}
                 >
                   {label && <span className="proj-label">{label}</span>}

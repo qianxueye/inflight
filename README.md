@@ -20,7 +20,7 @@ Click a run on the rail for its job graph, with the longest chain highlighted:
 
 - **Sections by where a PR is**: Shipping, Merge queue, Green not queued, Checks running, Failing, In review, Agents working, Drafts, then Shipped and Quiet folded at the bottom. Group by stage, by agent conversation, or not at all; order by merge status, last activity, created, or number (Display menu).
 - **Stages on the rail**, each in its own colour: checks (grey), green and waiting to be queued (green), merge queue (indigo), master build (turquoise), deploy and live in production (blue), failures (red), runs a newer push cancelled (outline), local checks (warm grey, under the bar); merged is violet. A merge-queue entry with nothing building it gets a faint bar for the wait ("waiting · 8m").
-- **Forecasts as dashes** from now to when the PR should be live: "merges in 10m", then "live 12m later". A stage already slower than 9 in 10 recent runs turns amber; red is only for failures. A running stage is one pill: solid up to now for the time it has taken, dithered after now for the time it is still expected to take, so elapsed and remaining never look like two separate things.
+- **Forecasts as dashes** from now to when the PR should be live: "merges in 10m", then "live 12m later". A stage already slower than 9 in 10 recent runs turns amber; red is only for failures. Anything still in progress (a run, a deploy, a queue entry waiting for its build) is one pill: solid up to now for the time it has taken, then a [Dither Kit](https://tripwire.sh/dither-kit) gradient thinning toward where it should end, so elapsed and remaining read as one thing.
 - **Markers** for opened, added to and ejected from the queue, merged, and deployed; globes on the time axis for each production deploy.
 - **Stacks** drawn as a thin line in the stack's colour joining the PR icons, numbered bottom first; a PR higher up says it lands with its stack.
 - **Agents**: the session on each PR (tool icon and tab title), a shimmering title when an agent is on the branch right now, and where a linked agent is otherwise (idle, waiting for you, on another branch). An agent counts as on a branch when its session runs on that branch, or when a command it started (a test stack, a CI watch) is still running in the branch's worktree, which catches background agents whose transcripts go quiet during a long command.
@@ -96,6 +96,10 @@ pnpm dev            # the live board, reading GitHub and webhooks
 pnpm push           # in another terminal: post this Mac's agents and worktrees to it
 pnpm collect        # or: write a one-off public/snapshot.json
 ```
+
+## Dither Kit
+
+`src/components/dither-kit/` is the kit's `gradient`, installed with `pnpm dlx @dither-kit/cli add gradient` (`components.json` and the `@/` alias are what its shadcn-based installer needs; `dither-kit.json` is its lockfile). One local change: `from="currentColor"` takes the element's CSS colour, so stage colours stay defined once, in `src/index.css`. `dither-kit diff` shows it.
 
 ## Demo
 

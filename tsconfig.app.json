@@ -20,7 +20,10 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "erasableSyntaxOnly": true,
-    "noFallthroughCasesInSwitch": true
+    "noFallthroughCasesInSwitch": true,
+
+    /* "@/..." is the shadcn alias the Dither Kit registry writes its imports against. */
+    "paths": { "@/*": ["./src/*"] }
   },
   "include": ["src"]
 }
