@@ -21,17 +21,32 @@ export interface Sample {
   actual: number;
 }
 
+/** The job history without this run's own jobs, so a replay is judged only on what was known about other runs. */
+function withoutRun(durations: Record<string, number[]>, span: Span): Record<string, number[]> {
+  const out = { ...durations };
+  for (const l of span.lanes ?? []) {
+    if (l.outcome !== "success" || !l.end) continue;
+    const key = `${span.kind}:${l.name}`;
+    const own = Math.round((Date.parse(l.end) - Date.parse(l.start)) / 1000);
+    const list = out[key];
+    const i = list?.indexOf(own) ?? -1;
+    if (i >= 0) out[key] = list.toSpliced(i, 1);
+  }
+  return out;
+}
+
 /** Every finished green run replayed at each cut, with what the engine would have said and what happened. */
-export function samples(snap: Pick<Snapshot, "prs" | "workflow" | "jobMedians">): Sample[] {
+export function samples(snap: Pick<Snapshot, "prs" | "workflow" | "jobDurations">): Sample[] {
   const out: Sample[] = [];
   for (const pr of snap.prs)
     for (const s of pr.spans) {
       if (!CALIBRATED_STAGES.includes(s.kind as CalibratedStage) || s.outcome !== "success" || !s.end || !s.lanes?.length) continue;
       const start = Date.parse(s.start);
       const end = Date.parse(s.end);
+      const history = withoutRun(snap.jobDurations, s);
       for (const cut of BACKTEST_CUTS) {
         const at = start + (end - start) * cut;
-        const estimated = estimateEnd(buildFlow(asOf(s, at), snap.workflow, snap.jobMedians, at), at).end;
+        const estimated = estimateEnd(buildFlow(asOf(s, at), snap.workflow, history, at), at).end;
         out.push({ kind: s.kind as CalibratedStage, cut, at, estimated, actual: end });
       }
     }

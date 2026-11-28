@@ -120,11 +120,11 @@ function Conversation({ session, now }: { session: Session; now: number }) {
 
 function Fact({ icon, tone, children, sub }: { icon: ReactNode; tone: string; children: ReactNode; sub?: ReactNode }) {
   return (
-    <div className={`fact tone-${tone}`}>
-      <span className="fact-icon">{icon}</span>
-      <span className="fact-body">
-        <span className="fact-main">{children}</span>
-        {sub && <span className="fact-sub">{sub}</span>}
+    <div className={`local-fact tone-${tone}`}>
+      <span className="local-fact-icon">{icon}</span>
+      <span className="local-fact-body">
+        <span className="local-fact-main">{children}</span>
+        {sub && <span className="local-fact-sub">{sub}</span>}
       </span>
     </div>
   );
@@ -141,7 +141,7 @@ export function LocalCard({ local }: { local: LocalBranch }) {
         <span className="card-title">On this Mac</span>
         <span className="pill tone-muted">{folder}</span>
       </div>
-      <div className="facts-list">
+      <div className="local-facts">
         {local.unpushed === null ? (
           <Fact icon={<CloudUploadIcon size={16} />} tone="attention">
             Never pushed

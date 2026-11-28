@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { type Deploy, type Forecast, runningSpan } from "../lib/derive.ts";
-import type { FlowNode } from "../lib/flow.ts";
+import { type FlowNode, typicalOf } from "../lib/flow.ts";
 import { STAGE_PHRASE } from "../lib/explain.ts";
 import { MEDIAN_OF, OUTCOME_LABEL, STAGE_INK, STAGE_LABEL } from "../lib/stage.ts";
 import { formatClock, formatDuration, formatEta, ms } from "../lib/time.ts";
@@ -104,7 +104,7 @@ const PROJECTED: Record<string, string> = { checks: "Checks finish", queue: "Mer
 function RunningJobs({ span, snap, now }: { span: Span; snap: Snapshot; now: number }): ReactNode[] {
   return (span.lanes ?? [])
     .filter((l) => l.end === null)
-    .map((l) => ({ l, took: now - ms(l.start), usual: snap.jobMedians[`${span.kind}:${l.name}`] }))
+    .map((l) => ({ l, took: now - ms(l.start), usual: typicalOf(snap.jobDurations[`${span.kind}:${l.name}`] ?? []) ?? undefined }))
     .sort((a, b) => b.took - a.took)
     .slice(0, MAX_LIST)
     .map(({ l, took, usual }) => {

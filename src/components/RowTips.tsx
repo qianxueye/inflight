@@ -1,28 +1,49 @@
 import type { ReactNode } from "react";
 import type { Row } from "../lib/derive.ts";
-import { statusMeaning, waitingOn } from "../lib/explain.ts";
+import { agentAbsence, statusMeaning, waitingOn } from "../lib/explain.ts";
 import { formatClock, formatDuration, ms } from "../lib/time.ts";
 import { TOOL_NAME, workingOn } from "../lib/tools.ts";
 import type { Pr, Session } from "../model.ts";
+import { ToolIcon } from "./icons.tsx";
 import { Tip } from "./Tips.tsx";
 
 const LAST_WORDS_CHARS = 160;
 
-/** The row's state: what it means, what it is doing now, what comes next, and whose move it is. */
-export function StatusTip({ row }: { row: Row }) {
+/** One agent session in a list: its tool, its tab title, and where it is now. */
+function AgentLine({ session, pr }: { session: Session; pr: Pr }) {
+  const here = workingOn(session, pr.branch);
+  return (
+    <div className="tip-agent">
+      <ToolIcon tool={session.tool} size={14} />
+      <span className="truncate">{session.title}</span>
+      <span className="tip-dim num">{here ? "working now" : `idle since ${formatClock(ms(session.end))}`}</span>
+    </div>
+  );
+}
+
+/**
+ * The row's state: what it means, what it is doing now, what comes next, whose move it is, and the agents that worked
+ * on it. `withTitle` heads it with the PR's title, for the compact shipped rows where the title is all there is.
+ */
+export function StatusTip({ row, withTitle = false }: { row: Row; withTitle?: boolean }) {
   const { status, pr } = row;
   const agentOn = row.sessions.some((s) => workingOn(s, pr.branch));
   const facts: Array<[string, ReactNode]> = [];
-  if (status.fact) facts.push(["Now", status.fact]);
+  if (status.fact) facts.push([status.kind === "live" ? "Live since" : "Now", status.fact]);
   if (status.next && status.next !== status.fact) facts.push(["Next", status.next]);
   const who = waitingOn(status, agentOn);
   if (who) facts.push(["Waiting on", who]);
   return (
     <Tip
-      title={<span className={`tone-${status.tone}`}>{status.text}</span>}
+      title={withTitle ? pr.title : <span className={`tone-${status.tone}`}>{status.text}</span>}
+      state={withTitle ? status.text : undefined}
       lead={statusMeaning(status, pr)}
       facts={facts}
-      hint="Click the row for its full path to production"
+      listTitle={row.sessions.length ? "Agents on it" : undefined}
+      list={row.sessions.map((s) => (
+        <AgentLine key={s.id} session={s} pr={pr} />
+      ))}
+      hint="Click the row for its full path to production and the conversation"
     />
   );
 }
@@ -54,13 +75,9 @@ export function AgentTip({ session, pr, now }: { session: Session; pr: Pr; now: 
   );
 }
 
-export function NoAgentTip() {
-  return (
-    <Tip
-    title="No local agent"
-      lead="No Conductor, Claude Code or OpenCode session on this Mac has worked on this branch lately, so nothing here is fixing or watching it."
-    />
-  );
+export function NoAgentTip({ row }: { row: Row }) {
+  const why = agentAbsence(row.lead, row.pr);
+  return <Tip title={why.short} lead={why.detail} />;
 }
 
 export function AgentFixingTip() {

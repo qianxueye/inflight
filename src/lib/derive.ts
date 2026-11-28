@@ -158,7 +158,7 @@ export function forecast(pr: Pr, now: number, snap: Snapshot): Forecast {
   const key = MEDIAN_OF[live.kind];
   if (!key) return none;
   const elapsed = now - ms(live.start);
-  const est = live.lanes?.length ? estimateEnd(buildFlow(live, snap.workflow, snap.jobMedians, now), now) : null;
+  const est = live.lanes?.length ? estimateEnd(buildFlow(live, snap.workflow, snap.jobDurations, now), now) : null;
   // The job-graph estimate, stretched by the factor that made last window's estimates for this stage unbiased.
   const factor = live.kind === "checks" || live.kind === "queue" ? snap.etaFactor[live.kind] : 1;
   const end = est ? now + (est.end - now) * factor : Math.max(ms(live.start) + medians[key] * 1000, now + 60_000);
@@ -361,7 +361,7 @@ export function buildRows(snap: Snapshot, now: number): Row[] {
       stack: stackOf.get(pr.number) ?? null,
       ejections: pr.markers.filter((m) => m.kind === "ejected").length,
       failedRuns: pr.spans.filter((s) => (s.kind === "checks" || s.kind === "queue") && s.outcome === "failure").length,
-      progress: live?.lanes?.length ? progressOf(buildFlow(live, snap.workflow, snap.jobMedians, now)) : null,
+      progress: live?.lanes?.length ? progressOf(buildFlow(live, snap.workflow, snap.jobDurations, now)) : null,
       queueAhead: null,
     };
   });

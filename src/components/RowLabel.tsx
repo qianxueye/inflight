@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 import type { Row } from "../lib/derive.ts";
 import type { Category, Progress } from "../lib/flow.ts";
 import { useSnapshot } from "../lib/context.ts";
-import { prStateLabel } from "../lib/explain.ts";
+import { agentAbsence, prStateLabel } from "../lib/explain.ts";
 import { stackColor } from "../lib/stage.ts";
 import { ms } from "../lib/time.ts";
 import { workingOn } from "../lib/tools.ts";
@@ -88,8 +88,8 @@ function StageDetail({ row, showState }: { row: Row; showState: boolean }) {
   // The failing job is already the right column's headline; the second line says who is on it.
   if (status.kind === "failed" || status.kind === "ejected")
     return status.tone === "danger" ? (
-      <Hint content={<NoAgentTip />} className="detail-line num">
-        no agent on it
+      <Hint content={<NoAgentTip row={row} />} className="detail-line num">
+        {agentAbsence(row.lead, row.pr).short}
       </Hint>
     ) : (
       <Hint content={<AgentFixingTip />} className="detail-line num">
@@ -128,9 +128,11 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
         <Hint content={<TextTip text={prStateLabel(pr)} />} className="pr-icon-hint">
           <PrStateIcon pr={pr} size={15} />
         </Hint>
-        <Truncate text={pr.title} className="title" />
+        <Hint content={<StatusTip row={row} withTitle />} className="title truncate">
+          {pr.title}
+        </Hint>
         <PrLink n={pr.number} className="pr-number" />
-        <Hint content={<StatusTip row={row} />} className={`fact tone-${status.tone}`}>
+        <Hint content={<StatusTip row={row} />} className={`history-fact tone-${status.tone}`}>
           {status.fact ?? status.text}
         </Hint>
       </div>
@@ -155,7 +157,7 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
                 {row.sessions.length > 1 && <span className="more num">+{row.sessions.length - 1}</span>}
               </Hint>
             ) : (
-              <Hint content={<NoAgentTip />} className="agent none">
+              <Hint content={<NoAgentTip row={row} />} className="agent none">
                 no local agent
               </Hint>
             ))}

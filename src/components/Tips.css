@@ -3,7 +3,8 @@
   gap: 10px;
   min-width: 220px;
   max-width: 520px;
-  padding: 2px 2px;
+  /* HeroUI's tooltip padding is tight for a paragraph; the tip keeps its text clear of the rounded edge. */
+  padding: 8px 10px;
   font-size: 13px;
   text-align: left;
 }
@@ -187,4 +188,12 @@
 }
 .tip-job-time {
   flex: none;
+}
+
+.tip-agent {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
 }

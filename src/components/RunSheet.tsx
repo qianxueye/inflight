@@ -114,7 +114,7 @@ const Node = memo(function Node({ n, now, x, y, upstreamFailed, dim, onFocus }: 
 const FOCUS_SETTLE_MS = 120;
 
 export function RunSheet({ pr, span, snap, now, onClose }: Props) {
-  const flow = useMemo(() => buildFlow(span, snap.workflow, snap.jobMedians, now), [span, snap, now]);
+  const flow = useMemo(() => buildFlow(span, snap.workflow, snap.jobDurations, now), [span, snap, now]);
   const [focus, setFocus] = useState<string | null>(null);
   const settle = useRef<number | undefined>(undefined);
   const onFocus = useMemo(

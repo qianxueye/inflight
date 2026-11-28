@@ -144,8 +144,8 @@ export interface Snapshot {
   medians: StageMedians;
   p90: StageMedians;
   workflow: WorkflowJob[];
-  /** Typical (70th percentile) seconds per job, keyed "stage:job name", from the window's successful runs. */
-  jobMedians: Record<string, number>;
+  /** Seconds each green job took in the window, keyed "stage:job name", shortest first. */
+  jobDurations: Record<string, number[]>;
   /** Multiplier on estimated time left that made last window's estimates unbiased, per stage. */
   etaFactor: { checks: number; queue: number };
   /** Seconds nine in ten calibrated estimates landed within. */

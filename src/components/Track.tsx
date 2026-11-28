@@ -93,6 +93,8 @@ function labels(s: Span, now: number): string[] {
   }
   if (s.outcome === "cancelled") return ["replaced by a newer push", "replaced", ""];
   if (s.kind === "checks" && s.outcome === "success") return [`Checks passed ${dur}`, `passed ${dur}`, dur];
+  // A running stage's length is time spent so far; the dashes after it are the time still to go.
+  if (!s.end) return [`${name} · ${dur} so far`, `${dur} so far`, dur];
   if (s.behindPr !== undefined) return [`${name} behind #${s.behindPr} · ${dur}`, `${name} ${dur}`, dur];
   return [`${name} ${dur}`, dur];
 }

@@ -104,34 +104,34 @@
   justify-self: start;
 }
 
-.facts-list {
+.local-facts {
   display: grid;
   gap: 10px;
 }
-.fact {
+.local-fact {
   display: grid;
   grid-template-columns: 18px 1fr;
   gap: 10px;
   align-items: start;
 }
-.fact-icon {
+.local-fact-icon {
   display: grid;
   place-items: center;
   height: 20px;
 }
-.fact-body {
+.local-fact-body {
   display: grid;
   gap: 2px;
 }
-.fact-main {
+.local-fact-main {
   color: var(--text);
   font-weight: 560;
 }
-.fact.tone-muted .fact-main {
+.local-fact.tone-muted .local-fact-main {
   color: var(--text-2);
   font-weight: 480;
 }
-.fact-sub {
+.local-fact-sub {
   color: var(--text-3);
   font-size: 12.5px;
 }

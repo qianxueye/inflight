@@ -11,8 +11,11 @@ export interface FlowNode {
   failed: Lane[];
   start: number | null;
   end: number | null;
-  /** Median seconds of the slowest job in this node across recent green runs. */
+  /** Typical seconds of the slowest job in this node across recent green runs. */
   usual: number | null;
+  /** Past green durations, in seconds, for each of this node's jobs (same order as jobs), and for the node as a whole. */
+  jobHistory: number[][];
+  history: number[];
   layer: number;
   order: number;
   critical: boolean;
@@ -82,7 +85,28 @@ function reduce(edges: Array<[string, string]>): Array<[string, string]> {
   return edges.filter(([a, b]) => !reachable(a, b, b));
 }
 
-export function buildFlow(span: Span, workflow: WorkflowJob[], jobMedians: Record<string, number>, now: number): Flow {
+/** "Typical" for a job is its 70th percentile: a little slow, so most estimates err late rather than early. */
+const TYPICAL_QUANTILE = 0.7;
+
+const quantile = (sorted: number[], q: number): number => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))];
+export const typicalOf = (sorted: number[]): number | null => (sorted.length ? quantile(sorted, TYPICAL_QUANTILE) : null);
+
+/** A job past every recorded run has no history to go on: assume it needs this share of what it has run so far. */
+const BEYOND_HISTORY_SHARE = 0.25;
+const MIN_REMAINING_MS = 60_000;
+
+/**
+ * How much longer a job that has run `elapsedMs` should take: the median of what its past runs that got this far still
+ * needed. A job past its usual time is expected to run long, so the estimate grows with it instead of staying at a minute.
+ */
+export function remainingFor(history: number[], elapsedMs: number): number {
+  const elapsed = elapsedMs / 1000;
+  const longer = history.flatMap((d) => (d > elapsed ? [d - elapsed] : []));
+  if (longer.length) return Math.max(MIN_REMAINING_MS, quantile(longer.sort((a, b) => a - b), 0.5) * 1000);
+  return Math.max(MIN_REMAINING_MS, elapsedMs * BEYOND_HISTORY_SHARE);
+}
+
+export function buildFlow(span: Span, workflow: WorkflowJob[], jobDurations: Record<string, number[]>, now: number): Flow {
   const running = span.end === null;
   const groups: Group[] = [];
   const alias = new Map<string, Group>();
@@ -113,7 +137,7 @@ export function buildFlow(span: Span, workflow: WorkflowJob[], jobMedians: Recor
   const wasSkipped = (g: Group) => skipped.some((name) => matchScore(name, basesOf.get(g.id) ?? [g.label]) > 0);
   // A job that never ran at this stage in the window (deploys in the merge queue) is not coming either.
   const ranHere = (g: Group) =>
-    Object.keys(jobMedians).some((key) => key.startsWith(`${span.kind}:`) && matchScore(key.slice(span.kind.length + 1), basesOf.get(g.id) ?? [g.label]) > 0);
+    Object.keys(jobDurations).some((key) => key.startsWith(`${span.kind}:`) && matchScore(key.slice(span.kind.length + 1), basesOf.get(g.id) ?? [g.label]) > 0);
   const visible = groups.filter((g) => g.jobs.length || (running && !g.gated && !wasSkipped(g) && ranHere(g)));
   const ids = new Set(visible.map((g) => g.id));
   const parentsOf = (g: Group, seen = new Set<string>()): string[] =>
@@ -139,11 +163,16 @@ export function buildFlow(span: Span, workflow: WorkflowJob[], jobMedians: Recor
   const nodes: FlowNode[] = visible.map((g) => {
     const starts = g.jobs.map((j) => ms(j.start));
     const ends = g.jobs.map((j) => (j.end ? ms(j.end) : null));
-    const usuals = g.jobs.map((j) => jobMedians[`${span.kind}:${j.name}`]).filter((u): u is number => u !== undefined);
-    // A job that has not started has no name of its own yet: take the slowest leg this group usually runs.
-    if (!usuals.length)
-      for (const [key, secs] of Object.entries(jobMedians))
-        if (key.startsWith(`${span.kind}:`) && matchScore(key.slice(span.kind.length + 1), basesOf.get(g.id) ?? [g.label]) > 0) usuals.push(secs);
+    // Every job this group has ever run at this stage, pooled: the history for a job with no record of its own
+    // (a new matrix leg) and for a group that has not started yet.
+    const pooled = Object.entries(jobDurations)
+      .flatMap(([key, secs]) => (key.startsWith(`${span.kind}:`) && matchScore(key.slice(span.kind.length + 1), basesOf.get(g.id) ?? [g.label]) > 0 ? secs : []))
+      .sort((a, b) => a - b);
+    const jobHistory = g.jobs.map((j) => jobDurations[`${span.kind}:${j.name}`] ?? pooled);
+    const usuals = (g.jobs.length ? jobHistory : [pooled]).flatMap((h) => {
+      const t = typicalOf(h);
+      return t === null ? [] : [t];
+    });
     return {
       id: g.id,
       label: g.label,
@@ -153,6 +182,8 @@ export function buildFlow(span: Span, workflow: WorkflowJob[], jobMedians: Recor
       start: starts.length ? Math.min(...starts) : null,
       end: ends.length && ends.every((e) => e !== null) ? Math.max(...(ends as number[])) : null,
       usual: usuals.length ? Math.max(...usuals) : null,
+      jobHistory,
+      history: pooled,
       layer: layer.get(g.id)!,
       order: 0,
       critical: false,
@@ -236,10 +267,8 @@ export function progressOf(flow: Flow): Progress {
   };
 }
 
-/** Typical length of a job nobody has timed yet: short, so an unknown job never inflates an estimate. */
+/** A job that has not started and has never been timed at this stage. */
 const UNKNOWN_JOB_MS = 60_000;
-/** A job already past its usual length is assumed to need at least this much more. */
-const OVERRUN_MARGIN_MS = 60_000;
 
 export interface Estimate {
   end: number;
@@ -257,9 +286,10 @@ export function estimateEnd(flow: Flow, now: number): Estimate {
     const usual = n.usual !== null ? n.usual * 1000 : UNKNOWN_JOB_MS;
     if (n.end !== null) finish.set(n.id, n.end);
     else if (n.start !== null) {
-      const expected = n.start + usual;
-      if (expected < now) overrunning.push(n.label);
-      finish.set(n.id, Math.max(expected, now + (expected < now ? OVERRUN_MARGIN_MS : 0)));
+      // Each running job finishes on its own history; the node ends with the last of them.
+      const ends = n.jobs.map((j, i) => (j.end ? ms(j.end) : now + remainingFor(n.jobHistory[i], now - ms(j.start))));
+      if (n.start + usual < now) overrunning.push(n.label);
+      finish.set(n.id, Math.max(now, ...ends));
     } else {
       const ready = Math.max(now, ...parents(n.id).map((p) => finish.get(p) ?? now));
       finish.set(n.id, ready + usual);

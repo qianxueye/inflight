@@ -140,9 +140,21 @@ function buildPr(
     // The merge queue lands several PRs in one push and master builds only the newest commit, so a PR without a run
     // of its own ships in the first master run that started at or after it merged.
     const pushes = runs.filter((r) => r.event === "push" && r.head_branch === "master").sort((a, b) => a.created_at.localeCompare(b.created_at));
-    master =
+    const own =
       pushes.find((r) => r.head_sha === g.mergeCommit!.oid) ??
       (g.mergedAt ? (pushes.find((r) => r.created_at >= g.mergedAt!) ?? null) : null);
+    // Master cancels a run a newer push supersedes; the newer run builds this commit too and is the one that ships it.
+    master = own?.conclusion === "cancelled" ? (pushes.find((r) => r.created_at > own.created_at && r.conclusion !== "cancelled") ?? own) : own;
+    if (own && master && own !== master)
+      spans.push({
+        kind: "verify",
+        start: own.run_started_at,
+        end: runEnd(own, jobs(own)),
+        outcome: "cancelled",
+        label: "Master build",
+        url: own.html_url,
+        lanes: lanes(jobs(own)),
+      });
     if (master) {
       const mj = jobs(master);
       const deploy = mj.find((j) => DEPLOY_JOB.test(j.name) && j.started_at && j.conclusion !== "skipped");
@@ -231,15 +243,9 @@ function buildPr(
   };
 }
 
-/** A superseded master run is cancelled; the next run that finishes ships its PRs too. */
-function linkShipping(built: Built[], runs: GhRun[]): void {
-  const pushes = runs.filter((r) => r.event === "push" && r.head_branch === "master").sort((a, b) => a.created_at.localeCompare(b.created_at));
-  const shipper = new Map<number, GhRun>();
-  for (const b of built) {
-    if (!b.master) continue;
-    const ship = pushes.find((r) => r.created_at >= b.master!.created_at && r.conclusion !== "cancelled") ?? b.master;
-    shipper.set(b.pr.number, ship);
-  }
+/** Which PRs each master run shipped together; buildPr already chose the run that ships each one. */
+function linkShipping(built: Built[]): void {
+  const shipper = new Map(built.flatMap((b) => (b.master ? [[b.pr.number, b.master] as const] : [])));
   for (const b of built) {
     const ship = shipper.get(b.pr.number);
     if (!ship) continue;
@@ -259,11 +265,8 @@ function linkStacks(prs: Pr[]): void {
   }
 }
 
-/** Backtested on finished runs, the 70th percentile of each job's time gives the least biased run ETA. */
-const JOB_TYPICAL_QUANTILE = 0.7;
-
-/** Typical seconds per job, keyed by stage and job name: the same job does more work in the merge queue than on a PR. */
-function jobTypicals(prs: Pr[]): Record<string, number> {
+/** Every green job's duration in the window, by "stage:job name", shortest first. */
+function jobDurations(prs: Pr[]): Record<string, number[]> {
   const byKey = new Map<string, number[]>();
   for (const p of prs)
     for (const s of p.spans)
@@ -271,10 +274,10 @@ function jobTypicals(prs: Pr[]): Record<string, number> {
         if (l.outcome !== "success" || !l.end) continue;
         const key = `${s.kind}:${l.name}`;
         const list = byKey.get(key) ?? [];
-        list.push((Date.parse(l.end) - Date.parse(l.start)) / 1000);
+        list.push(Math.round((Date.parse(l.end) - Date.parse(l.start)) / 1000));
         byKey.set(key, list);
       }
-  return Object.fromEntries([...byKey].map(([key, secs]) => [key, quantile(secs, JOB_TYPICAL_QUANTILE)]));
+  return Object.fromEntries([...byKey].map(([key, secs]) => [key, secs.sort((a, b) => a - b)]));
 }
 
 /** A queue run is only "behind" a PR whose group was still unmerged when the run started. */
@@ -297,7 +300,7 @@ export function assemble(gh: GithubData, local: LocalData, githubError: string |
     if (m) groupHeadToPr.set(r.head_sha, Number(m[1]));
   }
   const built = gh.gql.map((g) => buildPr(g, gh.runs, gh.jobsByRun, groupHeadToPr, local));
-  linkShipping(built, gh.runs);
+  linkShipping(built);
   const prs = built.flatMap(({ pr: p }) =>
     !p.branch.startsWith(RELEASE_BRANCH_PREFIX) && (p.spans.length > 0 || p.markers.some((m) => m.at >= since) || p.sessionIds.length > 0) ? [p] : [],
   );
@@ -305,8 +308,8 @@ export function assemble(gh: GithubData, local: LocalData, githubError: string |
   for (const p of prs) if (p.state === "open") p.local = local.branches[p.branch] ?? null;
   dropMergedQueueParents(prs);
   const linked = new Set(prs.flatMap((p) => p.sessionIds));
-  const jobMedians = jobTypicals(prs);
-  const replay = samples({ prs, workflow: gh.workflow, jobMedians });
+  const durations = jobDurations(prs);
+  const replay = samples({ prs, workflow: gh.workflow, jobDurations: durations });
   const etaFactor = calibration(replay);
   const now = Date.now();
   const snap: Snapshot = {
@@ -318,7 +321,7 @@ export function assemble(gh: GithubData, local: LocalData, githubError: string |
     medians: gh.stats.medians,
     p90: gh.stats.p90,
     workflow: gh.workflow,
-    jobMedians,
+    jobDurations: durations,
     etaFactor,
     etaBand: errorBand(replay, etaFactor),
     sources: { githubAt: gh.fetchedAt, localAt: local.collectedAt, githubError },

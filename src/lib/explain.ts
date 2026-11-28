@@ -1,4 +1,4 @@
-import type { Pr, StageKind } from "../model.ts";
+import type { Pr, Session, StageKind } from "../model.ts";
 import type { SectionKey, Status } from "./derive.ts";
 
 /** What a section holds and why it is on the board, for the hover on its header. */
@@ -28,7 +28,6 @@ export const SUMMARY_MEANING: Partial<Record<SectionKey, string>> = {
 
 /** Whose move it is: the thing a glance at a stuck PR needs most. */
 const WAITING_ON: Partial<Record<Status["kind"], string>> = {
-  live: "nobody, it is done",
   deploying: "the deploy job",
   building: "master's build",
   queued: "the merge queue",
@@ -96,3 +95,20 @@ export const STAGE_PHRASE: Record<StageKind, string> = {
 };
 
 export const prStateLabel = (pr: Pr): string => (pr.state === "open" ? (pr.isDraft ? "Draft PR" : "Open PR") : pr.state === "merged" ? "Merged PR" : "Closed PR");
+
+/** Why nobody is fixing a failing PR, said so it never contradicts the agent chip beside it. */
+export function agentAbsence(lead: Session | undefined, pr: Pr): { short: string; detail: string } {
+  if (!lead)
+    return {
+      short: "no agent on it",
+      detail: "No Conductor, Claude Code or OpenCode session on this Mac has worked on this branch lately, so nothing here is fixing or watching it.",
+    };
+  if (lead.state === "running" && lead.branch !== pr.branch)
+    return {
+      short: "agent on another branch",
+      detail: `"${lead.title}" worked on this branch earlier, but it is working on ${lead.branch ?? "another branch"} now, so nothing is fixing this one.`,
+    };
+  if (lead.state === "waiting")
+    return { short: "agent waiting for you", detail: `"${lead.title}" worked on this branch and is waiting for a reply before it does anything else.` };
+  return { short: "agent idle", detail: `"${lead.title}" worked on this branch but has finished its turn, so nothing is fixing it until someone asks.` };
+}
