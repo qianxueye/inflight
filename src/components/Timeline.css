@@ -129,6 +129,7 @@
 }
 
 .section + .section .section-heading {
+  margin-top: 10px;
   border-top: 1px solid var(--hairline);
 }
 /* The lines run unbroken through every section; only the title itself sits on a solid backing, so no line crosses it. */
@@ -143,7 +144,8 @@
   left: 0;
   display: block;
   background: var(--surface);
-  width: fit-content;
+  /* The left column's width, so the chevron can sit at its right end. */
+  width: var(--gutter);
   height: 56px;
   padding-top: 8px;
   text-align: left;
@@ -154,16 +156,19 @@
   padding: 0;
 }
 .section-title {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 10px;
   height: 100%;
-  padding: 0 20px 0 12px;
+  padding: 0 20px 0 14px;
+  min-width: 0;
 }
 .chev {
-  margin: 0;
+  flex: none;
+  margin: 0 0 0 auto;
   color: var(--text-4);
 }
+
 .section-head:hover .chev {
   color: var(--text-2);
 }
@@ -191,6 +196,10 @@
   font-weight: 600;
 }
 .section-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   margin-left: 4px;
   color: var(--text-3);
   font-size: 13px;

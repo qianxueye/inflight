@@ -79,7 +79,6 @@ function Grid({ scale, now, deploys }: { scale: Scale; now: number; deploys: Dep
 function SectionTitle({ group }: { group: Group }) {
   return (
     <span className="section-title">
-      <Disclosure.Indicator className="chev" />
       <span className={`section-icon tone-${group.tone}`}>
         {group.session ? <ToolIcon tool={group.session.tool} size={18} /> : <StatusIcon kind={group.icon} size={15} />}
       </span>
@@ -96,6 +95,8 @@ function SectionTitle({ group }: { group: Group }) {
           {group.summary}
         </Hint>
       )}
+      {/* Icon and title read from the left edge; the fold control sits at the column's right end, out of their way. */}
+      <Disclosure.Indicator className="chev" />
     </span>
   );
 }
