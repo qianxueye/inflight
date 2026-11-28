@@ -35,12 +35,15 @@ const AGENT_SHELL = "/.claude/shell-snapshots/";
 /** The command the agent asked for, without the wrapper Claude Code puts around it. */
 const AGENT_EVAL = /eval '(.*?)' < \/dev\/null/s;
 const COMMAND_CHARS = 200;
+/** Full paths: launchd starts the uploader with a PATH that has neither /usr/sbin nor much else. */
+const LSOF = "/usr/sbin/lsof";
+const PS = "/bin/ps";
 
 /** Agent-started commands running now, by the directory each runs in. */
 export async function agentCommands(): Promise<Map<string, AgentCommand[]>> {
   const out = new Map<string, AgentCommand[]>();
   // lsof exits 1 when a listed process has nothing to report; its output is still the answer.
-  const lsof = await run("lsof", ["-a", "-d", "cwd", "-c", "zsh", "-c", "bash", "-Fpn"], { maxBuffer: 16 * 1024 * 1024 }).catch(
+  const lsof = await run(LSOF, ["-a", "-d", "cwd", "-c", "zsh", "-c", "bash", "-Fpn"], { maxBuffer: 16 * 1024 * 1024 }).catch(
     (e: { stdout?: string; code?: number }) => {
       if (e.code === 1 && typeof e.stdout === "string") return { stdout: e.stdout };
       throw e;
@@ -53,7 +56,7 @@ export async function agentCommands(): Promise<Map<string, AgentCommand[]>> {
     if (line.startsWith("n") && pid) cwdOf.set(pid, line.slice(1));
   }
   if (!cwdOf.size) return out;
-  const { stdout } = await run("ps", ["-o", "pid=,lstart=,command=", "-p", [...cwdOf.keys()].join(",")], { maxBuffer: 16 * 1024 * 1024 });
+  const { stdout } = await run(PS, ["-o", "pid=,lstart=,command=", "-p", [...cwdOf.keys()].join(",")], { maxBuffer: 16 * 1024 * 1024 });
   for (const line of stdout.split("\n")) {
     const m = /^\s*(\d+)\s+(\w{3} \w{3}\s+\d+ [\d:]+ \d{4})\s+(.*)$/.exec(line);
     if (!m || !m[3].includes(AGENT_SHELL)) continue;
