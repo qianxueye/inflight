@@ -68,9 +68,9 @@ Mac uploader ── POST /api/local every 10s ──▶  Vite dev server + live 
                          GitHub API, GHCR, prod health endpoints (on refresh)
 ```
 
-- **Server** (`collector/live-plugin.ts`, inside `vp dev`): job and run webhooks patch the board at once; PR, queue and review events trigger a debounced re-read; a five-minute poll catches anything missed. Clients hear about changes at most once a second, with a heartbeat so the board can tell a quiet stream from a dead one. State (GitHub data, the Mac's data, the estimate log) is saved to disk atomically so a restart picks up where it left off.
+- **Server** (`collector/live-plugin.ts`, attached to `vp preview` serving the production build, and to `vp dev` while developing): job and run webhooks patch the board at once; PR, queue and review events trigger a debounced re-read; a five-minute poll catches anything missed. Clients hear about changes at most once a second, with a heartbeat so the board can tell a quiet stream from a dead one. State (GitHub data, the Mac's data, the estimate log) is saved to disk atomically so a restart picks up where it left off.
 - **Mac uploader** (`collector/push.ts`): reads Conductor's database, Claude Code transcripts (subagents included), OpenCode's database, each open PR's worktree (unpushed and uncommitted changes, behind master, conflicts with master) and agent commands running in those worktrees, and posts them to the server.
-- **Home server**: `deploy/systemd/` runs the dev server, the tunnel and Caddy as user services (`deploy/install.sh`; root steps in `deploy/root.sh`). Caddy serves `inflight.aryanranderiya.com` with a Cloudflare DNS certificate on the tailnet only, via `tailscale serve --tcp`.
+- **Home server**: `deploy/systemd/` runs the board (it builds on every start, then serves the bundle), the tunnel and Caddy as user services (`deploy/install.sh`; root steps in `deploy/root.sh`). Caddy serves `inflight.aryanranderiya.com` with a Cloudflare DNS certificate on the tailnet only, via `tailscale serve --tcp`.
 - **Mac**: `deploy/launchd/com.inflight.push.plist` keeps the uploader running; fill in `__NODE__`, `__HOME__` and `__SERVER__`, copy it to `~/Library/LaunchAgents/` and `launchctl load` it.
 
 ### Configuration

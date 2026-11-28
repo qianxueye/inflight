@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Plugin } from "vite";
+import type { Http2SecureServer } from "node:http2";
+import type { Connect, Plugin } from "vite";
 import type { RefreshState, RefreshTrigger, Snapshot } from "../src/model.ts";
 import { GITHUB_POLL_MS, HEARTBEAT_MS } from "../src/lib/freshness.ts";
 import { emptyLog, type EstimateLog } from "./accuracy.ts";
@@ -225,9 +226,8 @@ export function livePlugin(): Plugin {
     return json(res, 202, { event, patched });
   };
 
-  return {
-    name: "inflight-live",
-    configureServer(server) {
+  /** The live board's endpoints and background work, the same on the dev server and on the production preview. */
+  const attach = (server: { middlewares: Connect.Server; httpServer: Server | Http2SecureServer | null }) => {
       publish();
       void refreshGithub("startup");
       webhookListener((req, res) => {
@@ -275,6 +275,7 @@ export function livePlugin(): Plugin {
         }
         next();
       });
-    },
   };
+
+  return { name: "inflight-live", configureServer: attach, configurePreviewServer: attach };
 }

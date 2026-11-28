@@ -167,7 +167,7 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
           <Hint
             key={`${s.kind}-${s.start}`}
             content={<SpanTip span={s} snap={snap} now={now} />}
-            className={`seg seg-${s.outcome}${s.end ? "" : " seg-live"}${pill ? " seg-pill" : ""}${openable ? " openable" : ""}${!s.end && forecast.overdueBy ? " running-long" : ""}`}
+            className={`seg seg-${s.outcome}${pill ? " seg-pill" : ""}${openable ? " openable" : ""}${!s.end && forecast.overdueBy ? " running-long" : ""}`}
             style={pill ? { ...style, width: style.width + restWidth, "--pill-fill": style.backgroundColor, backgroundColor: "transparent" } as CSSProperties : style}
             onClick={
               openable

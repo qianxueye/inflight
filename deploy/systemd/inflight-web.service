@@ -1,12 +1,14 @@
 [Unit]
-Description=inflight board (Vite dev server with the live plugin)
+Description=inflight board (production build served by vp preview, with the live plugin)
 After=network-online.target
 
 [Service]
 WorkingDirectory=%h/Projects/inflight
 EnvironmentFile=%h/.config/inflight/env
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=%h/.local/bin/mise exec -- %h/Projects/inflight/node_modules/.bin/vp dev --host 127.0.0.1 --port 5199 --strictPort
+# Build on every start, so a restart after `git pull` serves the new code; the build takes about a second.
+ExecStartPre=%h/.local/bin/mise exec -- %h/Projects/inflight/node_modules/.bin/vp build
+ExecStart=%h/.local/bin/mise exec -- %h/Projects/inflight/node_modules/.bin/vp preview --host 127.0.0.1 --port 5199 --strictPort
 Restart=always
 RestartSec=3
 

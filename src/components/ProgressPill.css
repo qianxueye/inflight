@@ -1,29 +1,37 @@
+/* Both halves use the stage's fill colour: the dither is that same fill thinning out, so there is no seam to see. */
 .pill-done {
   position: absolute;
   inset: 0 auto 0 0;
-  display: flex;
-  align-items: center;
-  overflow: hidden;
-  /* The stage's own fill, brightening toward now: the leading edge is where the work is. */
   background-color: var(--pill-fill);
-  background-image: linear-gradient(90deg, transparent 0%, color-mix(in srgb, currentColor 30%, transparent) 100%);
 }
 .pill-rest {
   position: absolute;
   inset: 0 0 0 auto;
   right: 0;
+  /* Dots of exactly the solid's colour, thinning into whatever is behind them: no seam at the start, and a hover that
+     brightens the pill brightens solid and dots alike. */
+  color: var(--pill-fill);
+}
+.pill-outline {
+  position: absolute;
+  inset: 0 0 0 auto;
+  right: 0;
+  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  border-left: 0;
+  border-radius: 0 8px 8px 0;
+  pointer-events: none;
+}
+.pill-label {
+  position: absolute;
+  top: 0;
+  bottom: 0;
   display: flex;
   align-items: center;
   overflow: hidden;
+  white-space: nowrap;
 }
-/* Text over the dither sits on a quiet backing so it stays readable. */
 .pill-rest-label {
-  position: relative;
-  margin-left: 6px;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: var(--surface-2);
+  padding: 0 9px;
   font-size: 12px;
   font-weight: 560;
-  white-space: nowrap;
 }

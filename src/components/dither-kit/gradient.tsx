@@ -35,7 +35,7 @@ export type DitherGradientProps = {
 
 type PaintSpec = {
   from: Rgb
-  to: PixelColor | "transparent"
+  to: Rgb | "transparent"
   direction: GradientDirection
   cell: number
   opacity: number
@@ -61,7 +61,7 @@ function paintGradient(
   canvas.height = rows
 
   const fromFill = spec.from
-  const toFill = spec.to === "transparent" ? null : fillOf(spec.to)
+  const toFill = spec.to === "transparent" ? null : spec.to
   const o = spec.opacity
 
   for (let y = 0; y < rows; y++) {
@@ -136,7 +136,7 @@ export function DitherGradient({
       const box = wrap.getBoundingClientRect()
       paintGradient(canvas, bloomRef.current, box.width, box.height, {
         from: from === "currentColor" ? cssRgb(getComputedStyle(wrap).color) : fillOf(from),
-        to,
+        to: to === "transparent" ? to : fillOf(to),
         direction,
         cell,
         opacity,

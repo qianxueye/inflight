@@ -33,7 +33,8 @@ export function meaning(mark: KeyMark): string {
   if (mark.kind === "stage") {
     if (mark.outcome === "failure") return `Red: this ${mark.stage === "queue" ? "merge-queue run" : "run"} failed`;
     if (mark.outcome === "cancelled") return "Outline only: GitHub cancelled this run because a newer push replaced it";
-    if (mark.outcome === "running" || mark.outcome === "queued") return `${STAGE_MEANING[mark.stage]}, running now (the sheen moves while it runs)`;
+    if (mark.outcome === "running" || mark.outcome === "queued")
+      return `${STAGE_MEANING[mark.stage]}, running now: solid for the time so far, dithered for the time still expected`;
     return STAGE_MEANING[mark.stage];
   }
   if (mark.kind === "projection")

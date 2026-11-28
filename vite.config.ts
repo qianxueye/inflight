@@ -33,6 +33,8 @@ export default defineConfig({
   },
   // The board is reached on the tailnet by its domain (and the ts.net name), so both hosts must be allowed.
   server: { allowedHosts: [".ts.net", "inflight.aryanranderiya.com"] },
+  // Production serves the built bundle through `vp preview`, behind the same hosts.
+  preview: { allowedHosts: [".ts.net", "inflight.aryanranderiya.com"] },
   // The icon barrel is rewritten to per-icon files (see icon-imports.ts), so it is never pre-bundled whole.
   optimizeDeps: { exclude: ["@theexperiencecompany/gaia-icons"] },
   // The same "@/..." alias tsconfig.app.json declares, for the Dither Kit components.
