@@ -120,6 +120,7 @@ export function livePlugin(): Plugin {
   let githubError: string | null = null;
   let broadcast: NodeJS.Timeout | undefined;
   let snapshot: Snapshot | null = null;
+  let snapshotBody: string | null = null;
   let refreshing: Promise<void> | null = null;
   let refresh: RefreshState | null = null;
   let progressTimer: NodeJS.Timeout | undefined;
@@ -138,6 +139,8 @@ export function livePlugin(): Plugin {
   const publish = () => {
     if (!github) return;
     snapshot = assemble(github, local, githubError, estimates);
+    // Serialized once per change, not once per request: every board that opens or reloads reads the same ~1 MB.
+    snapshotBody = JSON.stringify(snapshot);
     if (Date.now() - lastSave > SAVE_EVERY_MS) {
       lastSave = Date.now();
       saveState({ github, local, estimates });
@@ -243,7 +246,11 @@ export function livePlugin(): Plugin {
         try {
           if (url === "/snapshot.json" && req.method === "GET") {
             if (!snapshot) await refreshGithub("startup");
-            return snapshot ? json(res, 200, snapshot) : json(res, 503, { error: "first GitHub refresh failed; see the server log" });
+            if (!snapshotBody) return json(res, 503, { error: "first GitHub refresh failed; see the server log" });
+            res.statusCode = 200;
+            res.setHeader("content-type", "application/json");
+            res.setHeader("cache-control", "no-store");
+            return res.end(snapshotBody);
           }
           if (url === "/api/refresh" && req.method === "POST") {
             await refreshGithub("button");
