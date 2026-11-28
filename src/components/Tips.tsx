@@ -103,7 +103,7 @@ export function SpanTip({ span, snap, now }: { span: Span; snap: Snapshot; now: 
       title={span.label}
       tone={failed ? "var(--danger)" : STAGE_INK[span.kind]}
       state={OUTCOME_LABEL[span.outcome as Outcome]}
-      lead={span.kind === "local" ? "A check an agent ran on this Mac, in the branch's worktree, before pushing." : undefined}
+      lead={span.kind === "local" ? LOCAL_MARK_LEAD[span.label.startsWith("commit") ? "commit" : "gate"] : undefined}
       facts={facts}
       listTitle={span.lanes?.length ? (failed ? "Failed and slowest jobs" : "Slowest jobs") : undefined}
       list={span.lanes?.length ? LaneRows({ lanes: span.lanes, now }) : undefined}
