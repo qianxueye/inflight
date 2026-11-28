@@ -2,6 +2,8 @@
 
 One timeline of every pull request on its way to production: which agent is on it, where it is (checks, merge queue, master build, deploy), how long each stage is taking against recent runs, and when it should be live. Built for a second display: glanceable, live, and honest about what it does not know.
 
+**[Live demo](https://inflight-demo.heygaia.io)** (made-up data)
+
 Each row is a PR. The rail is the PR's life; stages sit on it, dashed parts are forecasts, and the thin line underneath shows when a local agent (Conductor, Claude Code, OpenCode) was working that branch.
 
 ![The board: every open PR grouped by where it is, from shipping to quiet](docs/board.png)
@@ -104,3 +106,5 @@ pnpm collect        # or: write a one-off public/snapshot.json
 ## Demo
 
 `/?demo` loads `public/demo-snapshot.json` instead of the live stream: made-up states (deploying, a slow build, queued, waiting for a slot, ejected, failing, stacked, drafts, shipped, images) on real merged PR titles. Rebuild it from a real snapshot with `pnpm demo <snapshot.json>`.
+
+The public demo at [inflight-demo.heygaia.io](https://inflight-demo.heygaia.io) is the same snapshot as a static build: `vercel.json` builds with `VITE_INFLIGHT_DEMO=1`, which makes the demo the default and drops the live stream.
