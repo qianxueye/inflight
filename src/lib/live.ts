@@ -2,8 +2,11 @@ import { useSyncExternalStore } from "react";
 import type { RefreshState, Snapshot } from "../model.ts";
 import type { StreamHealth } from "./freshness.ts";
 
-/** `?demo` shows the bundled demo snapshot (every section filled, for screenshots) with no live updates. */
-export const DEMO = new URLSearchParams(location.search).has("demo");
+/**
+ * `?demo`, or a build with VITE_INFLIGHT_DEMO=1 (the public demo site), shows the bundled demo snapshot with no live
+ * updates.
+ */
+export const DEMO = import.meta.env.VITE_INFLIGHT_DEMO === "1" || new URLSearchParams(location.search).has("demo");
 const SNAPSHOT_URL = DEMO ? "/demo-snapshot.json" : "/snapshot.json";
 const STREAM_URL = "/api/stream";
 const REFRESH_URL = "/api/refresh";
