@@ -167,7 +167,7 @@ export function ForecastTip({ forecast, pr, snap, now }: { forecast: Forecast; p
         ...forecast.segments.flatMap((s): Array<[string, ReactNode]> =>
           forecast.landsAt && s.end === forecast.landsAt ? [] : [[PROJECTED[s.kind] ?? STAGE_LABEL[s.kind], formatEta(s.end, now)]],
         ),
-        ...(calibrated ? ([["Accuracy", `9 in 10 estimates like this landed within ${formatDuration(snap.etaBand[calibrated] * 1000)}`]] as Array<[string, ReactNode]>) : []),
+        ...(calibrated ? ([["In replays", `9 in 10 past runs at this point landed within ${formatDuration(snap.etaBand[calibrated] * 1000)} of this kind of estimate`]] as Array<[string, ReactNode]>) : []),
       ]}
       wide
       listTitle={jobs.length ? "Still running" : live?.lanes?.length ? "Every job has finished; slowest first" : undefined}

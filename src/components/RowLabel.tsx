@@ -41,7 +41,8 @@ function CategoryTip({ p }: { p: Progress }) {
         </span>
       </div>
       <p className="tip-lead">
-        The bar is this run's job groups: green done{p.failed ? ", red failed" : ""}, the rest running or not started. Each kind of work below.
+        This run's job groups: {p.done} done, {p.running} running, {p.left} not started yet{p.failed ? `, ${p.failed} failed` : ""}. The bar fills
+        green as they finish{p.failed ? " and red for those that failed" : ""}; each kind of work below.
       </p>
       <div className="tip-cats">
         {p.categories.map((c) => {
@@ -66,16 +67,22 @@ function CategoryTip({ p }: { p: Progress }) {
   );
 }
 
-/** One bar for the whole run, and how many job groups are left; the breakdown by kind of work is on hover. */
+/** What the bar's text says, in the same counts the tooltip lists: failed, running, and not started yet. */
+function runSummary(p: Progress): string {
+  if (p.failed) return `${p.failed} failed`;
+  const parts = [p.running && `${p.running} running`, p.left && `${p.left} to start`].filter(Boolean);
+  return parts.length ? parts.join(", ") : "done";
+}
+
+/** One bar for the whole run, and where its job groups stand; the breakdown by kind of work is on hover. */
 function RunBar({ p }: { p: Progress }) {
-  const left = p.total - p.done - p.failed;
   return (
     <Hint content={<CategoryTip p={p} />} className="runbar">
       <span className="runbar-track">
         <span className="runbar-fill" style={{ width: `${(p.done / p.total) * 100}%` }} />
         {p.failed > 0 && <span className="runbar-failed" style={{ width: `${(p.failed / p.total) * 100}%` }} />}
       </span>
-      <span className={`runbar-text num${p.failed ? " tone-danger" : ""}`}>{p.failed ? `${p.failed} failed` : left ? `${left} left` : "done"}</span>
+      <span className={`runbar-text num${p.failed ? " tone-danger" : ""}`}>{runSummary(p)}</span>
     </Hint>
   );
 }
