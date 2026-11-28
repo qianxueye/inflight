@@ -16,7 +16,7 @@ export function ProgressPill({ doneWidth, doneLabel, restLabel }: { doneWidth: n
     <>
       <span className="pill-done" style={{ width: solid }} />
       <span className="pill-rest" style={{ left: solid }}>
-        <DitherGradient from="currentColor" direction="right" cell={2} />
+        <DitherGradient from="currentColor" direction="right" cell={2} crisp />
       </span>
       {/* The dither's outline, open on the left where it joins the solid, so the part still to come reads as a shape. */}
       <span className="pill-outline" style={{ left: doneWidth }} />

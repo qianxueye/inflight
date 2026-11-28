@@ -30,12 +30,16 @@ export type DitherGradientProps = {
   opacity?: number
   /** Glow on the dither fill. */
   bloom?: PixelBloom
+  /** Local change: every lit cell at full colour, the density alone making the fade, so the ramp reads as the same
+   * colour as a solid it continues. Off keeps the kit's soft falloff. */
+  crisp?: boolean
   className?: string
 }
 
 type PaintSpec = {
   from: Rgb
   to: Rgb | "transparent"
+  crisp: boolean
   direction: GradientDirection
   cell: number
   opacity: number
@@ -84,7 +88,7 @@ function paintGradient(
       } else {
         // Dissolve to transparent: lit cells carry the ramp, off cells keep a
         // faint tint that also fades out, so the falloff reads smooth.
-        const alpha = (lit ? 0.35 + 0.65 * density : 0.12 * density) * o
+        const alpha = spec.crisp ? (lit ? o : 0) : (lit ? 0.35 + 0.65 * density : 0.12 * density) * o
         if (alpha <= 0.004) continue
         ctx.fillStyle = rgb(fromFill, 1, alpha)
         ctx.fillRect(x, y, 1, 1)
@@ -122,6 +126,7 @@ export function DitherGradient({
   cell = 3,
   opacity = 1,
   bloom = "off",
+  crisp = false,
   className,
 }: DitherGradientProps) {
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -140,6 +145,7 @@ export function DitherGradient({
         direction,
         cell,
         opacity,
+        crisp,
       })
     }
     paint()
@@ -147,7 +153,7 @@ export function DitherGradient({
     const ro = new ResizeObserver(paint)
     ro.observe(wrap)
     return () => ro.disconnect()
-  }, [from, to, direction, cell, opacity, bloom])
+  }, [from, to, direction, cell, opacity, bloom, crisp])
 
   const bloomStyle = pixelBloomStyle(bloom)
 
