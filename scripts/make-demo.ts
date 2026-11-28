@@ -71,7 +71,7 @@ const ready = (startMinAgo: number, endMinAgo: number | null): Span => ({
   start: at(startMinAgo),
   end: endMinAgo === null ? null : at(endMinAgo),
   outcome: endMinAgo === null ? "running" : "success",
-  label: "Green, not queued",
+  label: "Ready, not queued",
 });
 
 const mark = (kind: Marker["kind"], minAgo: number, label: string, ok = true): Marker => ({ kind, at: at(minAgo), label, ok });
@@ -175,7 +175,7 @@ pr({
   markers: [mark("enqueued", 95, "added to merge queue"), mark("ejected", 74, "ejected: failed checks", false), mark("enqueued", 8, "added to merge queue")],
 });
 
-// Green, not queued: a two-PR stack and one on its own.
+// Ready, not queued: a two-PR stack and one on its own.
 const base = pr({
   openedMinAgo: 150,
   needsYou: ["ready-to-merge"],

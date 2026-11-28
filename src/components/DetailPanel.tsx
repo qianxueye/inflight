@@ -66,8 +66,15 @@ export function DetailPanel({ row, snap, now, onClose, onOpenRun }: Props) {
           <StatusIcon kind={status.kind} />
           <span className="callout-text">
             <span className="callout-main">
-              {status.text}
-              {status.fact && <span className="callout-fact"> · {status.fact}</span>}
+              {/* "Ready · ready for 46m" says one thing twice: when the fact already starts with the state, it is the line. */}
+              {status.fact?.toLowerCase().startsWith(status.text.toLowerCase()) ? (
+                status.fact.charAt(0).toUpperCase() + status.fact.slice(1)
+              ) : (
+                <>
+                  {status.text}
+                  {status.fact && <span className="callout-fact"> · {status.fact}</span>}
+                </>
+              )}
             </span>
             {status.next && !status.fact?.includes(status.next) && <span className="callout-next">Next: {status.next}</span>}
           </span>
@@ -151,60 +158,63 @@ export function DetailPanel({ row, snap, now, onClose, onOpenRun }: Props) {
         </ol>
       </section>
 
-      <section>
-        <h3>Context</h3>
-        <dl className="facts">
-          {stack && (
-            <div className="fact-row">
-              <dt>Stack</dt>
-              <dd>
-                <Layers01Icon size={14} /> {stack.depth + 1} of {stack.size}
-                {pr.stackParent !== null && (
-                  <>
-                    , on <PrLink n={pr.stackParent} />
-                  </>
-                )}
-                {pr.stackChildren.map((c) => (
-                  <span key={c}>
-                    , under <PrLink n={c} />
-                  </span>
-                ))}
-              </dd>
-            </div>
-          )}
-          {pr.shippedBy && pr.shippedBy.withPrs.length > 0 && (
-            <div className="fact-row">
-              <dt>Deployed with</dt>
-              <dd>
-                {pr.shippedBy.withPrs.map((n, i) => (
-                  <span key={n}>
-                    {i > 0 && ", "}
-                    <PrLink n={n} />
-                  </span>
-                ))}
-              </dd>
-            </div>
-          )}
-          {local.length > 0 && (
-            <div className="fact-row">
-              <dt>Local</dt>
-              <dd>
-                {commits} {commits === 1 ? "commit" : "commits"}, {formatDuration(hookTime)} in hooks
-                <ul className="local-list">
-                  {local.map((m) => (
-                    <li key={`${m.kind}-${m.at}`} className={m.ok ? "" : "tone-danger"}>
-                      <span>{m.label}</span>
-                      <span className="num">
-                        {formatClock(ms(m.at))} · {formatDuration(m.durationMs ?? 0)}
-                      </span>
-                    </li>
+      {/* Only when there is something to say: a stack, PRs that shipped with it, or local work. */}
+      {(stack || (pr.shippedBy && pr.shippedBy.withPrs.length > 0) || local.length > 0) && (
+        <section>
+          <h3>Context</h3>
+          <dl className="facts">
+            {stack && (
+              <div className="fact-row">
+                <dt>Stack</dt>
+                <dd>
+                  <Layers01Icon size={14} /> {stack.depth + 1} of {stack.size}
+                  {pr.stackParent !== null && (
+                    <>
+                      , on <PrLink n={pr.stackParent} />
+                    </>
+                  )}
+                  {pr.stackChildren.map((c) => (
+                    <span key={c}>
+                      , under <PrLink n={c} />
+                    </span>
                   ))}
-                </ul>
-              </dd>
-            </div>
-          )}
-        </dl>
-      </section>
+                </dd>
+              </div>
+            )}
+            {pr.shippedBy && pr.shippedBy.withPrs.length > 0 && (
+              <div className="fact-row">
+                <dt>Deployed with</dt>
+                <dd>
+                  {pr.shippedBy.withPrs.map((n, i) => (
+                    <span key={n}>
+                      {i > 0 && ", "}
+                      <PrLink n={n} />
+                    </span>
+                  ))}
+                </dd>
+              </div>
+            )}
+            {local.length > 0 && (
+              <div className="fact-row">
+                <dt>Local</dt>
+                <dd>
+                  {commits} {commits === 1 ? "commit" : "commits"}, {formatDuration(hookTime)} in hooks
+                  <ul className="local-list">
+                    {local.map((m) => (
+                      <li key={`${m.kind}-${m.at}`} className={m.ok ? "" : "tone-danger"}>
+                        <span>{m.label}</span>
+                        <span className="num">
+                          {formatClock(ms(m.at))} · {formatDuration(m.durationMs ?? 0)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </dd>
+              </div>
+            )}
+          </dl>
+        </section>
+      )}
     </aside>
   );
 }

@@ -291,9 +291,9 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
     const blocked = parent?.state === "open";
     return {
       kind: "green",
-      text: "Green",
+      text: "Ready",
       fact: wait ? `ready for ${wait}` : null,
-      next: blocked ? `lands with #${parent!.number}'s stack` : "ready for the queue",
+      next: blocked ? `lands with #${parent!.number}'s stack` : "add to the queue",
       tone: "ready",
     };
   }
