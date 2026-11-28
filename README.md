@@ -18,7 +18,7 @@ Click a run on the rail for its job graph, with the longest chain highlighted:
 
 ### The board
 
-- **Sections by where a PR is**: Shipping, Merge queue, Green not queued, Checks running, Failing, In review, Agents working, Drafts, then Shipped and Quiet folded at the bottom. Group by stage, by agent conversation, or not at all; order by merge status, last activity, created, or number (Display menu).
+- **Sections by where a PR is**: Shipping, Merge queue, Ready not queued, Checks running, Failing, In review, Agents working, Drafts, then Shipped and Quiet folded at the bottom. Group by stage, by agent conversation, or not at all; order by merge status, last activity, created, or number (Display menu).
 - **Stages on the rail**, each in its own colour: checks (grey), green and waiting to be queued (green), merge queue (indigo), master build (turquoise), deploy and live in production (blue), failures (red), runs a newer push cancelled (outline), local checks (warm grey, under the bar); merged is violet. A merge-queue entry with nothing building it gets a faint bar for the wait ("waiting · 8m").
 - **Forecasts as dashes** from now to when the PR should be live: "merges in 10m", then "live 12m later". A stage already slower than 9 in 10 recent runs turns amber; red is only for failures. Anything still in progress (a run, a deploy, a queue entry waiting for its build) is one pill: solid up to now for the time it has taken, then a [Dither Kit](https://tripwire.sh/dither-kit) gradient thinning toward where it should end, so elapsed and remaining read as one thing.
 - **Markers** for opened, added to and ejected from the queue, merged, and deployed; globes on the time axis for each production deploy.
@@ -32,10 +32,10 @@ Hover anything: an agent's activity line (when it worked, what it committed, pus
 
 ### Top bar
 
-- **Need you**: PRs only a person can move: green but not queued, failing with no agent on them, or holding review threads.
+- **Need you**: PRs only a person can move: ready but not queued, failing with no agent on them, or holding review threads.
 - **Next live**, with how far off "live in" times have been (see Estimates).
 - **Landed**, with what production runs now, image by image.
-- **Where PR time went** over the last 24 hours: green not queued, checks, queue, red waiting on a fix, shipping.
+- **Where PR time went** over the last 24 hours: ready not queued, checks, queue, red waiting on a fix, shipping.
 - **Freshness**: GitHub, the Mac's agent data and the live stream each report their age; the board dims when GitHub or the stream is behind instead of passing old data off as live.
 - **Refresh**, whose tooltip shows the server's GitHub refresh step by step with each step's time, open while it runs.
 

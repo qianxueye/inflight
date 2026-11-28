@@ -154,6 +154,8 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
   // When the rest is the whole forecast, its length is already the "live in" text after the globe.
   const restLabel = restEnd !== null && projectionParts(forecast.segments).length > 1 ? fit(partLabels(first, true), restWidth - 12) : null;
   const waitDone = wait ? scale.x(now) - scale.x(wait.start) : 0;
+  // The pill owns its whole length, so it has one hover and one click; the dashed steps after it start where it ends.
+  const projFrom = (liveContinues || waitContinues) && restEnd !== null ? restEnd : now;
 
   return (
     <div className={`track${history ? " history" : ""}`} style={{ width: scale.width }}>
@@ -166,7 +168,7 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
         return (
           <Hint
             key={`${s.kind}-${s.start}`}
-            content={<SpanTip span={s} snap={snap} now={now} />}
+            content={pill ? <ForecastTip forecast={forecast} pr={pr} snap={snap} now={now} /> : <SpanTip span={s} snap={snap} now={now} />}
             className={`seg seg-${s.outcome}${pill ? " seg-pill" : ""}${openable ? " openable" : ""}${!s.end && forecast.overdueBy ? " running-long" : ""}`}
             style={pill ? { ...style, width: style.width + restWidth, "--pill-fill": style.backgroundColor, backgroundColor: "transparent" } as CSSProperties : style}
             onClick={
@@ -203,28 +205,31 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
 
       {forecast.segments.length > 0 && projEnd !== null && (
         <>
-          <Hint
-            content={<ForecastTip forecast={forecast} pr={pr} snap={snap} now={now} />}
-            className="projection"
-            style={{ left: scale.x(now), width: Math.max(6, scale.x(projEnd) - scale.x(now)) }}
-          >
-            {projectionParts(forecast.segments).map((f, i, parts) => {
-              // The first part is already drawn as the rest of the stage's pill.
-              if (i === 0 && (liveContinues || waitContinues)) return null;
-              const width = Math.max(3, scale.x(f.end) - scale.x(f.start));
-              // A lone part's length is the "live in" figure right after it; only a split needs its parts named.
-              const label = parts.length > 1 ? fit(partLabels(f, i === 0), width) : null;
-              return (
-                <span
-                  key={f.kind}
-                  className={`proj-part${f.overdue ? " overdue" : ""}`}
-                  style={{ left: scale.x(f.start) - scale.x(now), width, color: STAGE_INK[f.kind] }}
-                >
-                  {label && <span className="proj-label">{label}</span>}
-                </span>
-              );
-            })}
-          </Hint>
+          {/* Only the steps after the pill: when the pill is the whole forecast, there is nothing here to hover. */}
+          {projEnd > projFrom && (
+            <Hint
+              content={<ForecastTip forecast={forecast} pr={pr} snap={snap} now={now} />}
+              className="projection"
+              style={{ left: scale.x(projFrom), width: Math.max(6, scale.x(projEnd) - scale.x(projFrom)) }}
+            >
+              {projectionParts(forecast.segments).map((f, i, parts) => {
+                // The first part is already drawn as the rest of the stage's pill.
+                if (i === 0 && (liveContinues || waitContinues)) return null;
+                const width = Math.max(3, scale.x(f.end) - scale.x(f.start));
+                // A lone part's length is the "live in" figure right after it; only a split needs its parts named.
+                const label = parts.length > 1 ? fit(partLabels(f, i === 0), width) : null;
+                return (
+                  <span
+                    key={f.kind}
+                    className={`proj-part${f.overdue ? " overdue" : ""}`}
+                    style={{ left: scale.x(f.start) - scale.x(projFrom), width, color: STAGE_INK[f.kind] }}
+                  >
+                    {label && <span className="proj-label">{label}</span>}
+                  </span>
+                );
+              })}
+            </Hint>
+          )}
           <Hint
             content={<ForecastTip forecast={forecast} pr={pr} snap={snap} now={now} />}
             className={`proj-end${forecast.landsAt ? " live" : ""}`}

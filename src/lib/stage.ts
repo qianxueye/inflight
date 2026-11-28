@@ -3,7 +3,7 @@ import type { Outcome, StageKind, StageMedians } from "../model.ts";
 export const STAGE_LABEL: Record<StageKind, string> = {
   local: "Local",
   checks: "Checks",
-  ready: "Not queued",
+  ready: "Ready, not queued",
   queue: "Queue",
   verify: "Build",
   deploy: "Deploy",

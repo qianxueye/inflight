@@ -394,7 +394,7 @@ const SECTION_OF: Record<StatusKind, SectionKey> = {
 const SECTIONS: Array<{ key: SectionKey; title: string; tone: Tone; icon: StatusKind; history: boolean }> = [
   { key: "shipping", title: "Shipping", tone: "ship", icon: "deploying", history: false },
   { key: "queue", title: "Merge queue", tone: "queue", icon: "queued", history: false },
-  { key: "ready", title: "Green, not queued", tone: "ready", icon: "green", history: false },
+  { key: "ready", title: "Ready, not queued", tone: "ready", icon: "green", history: false },
   { key: "checks", title: "Checks running", tone: "neutral", icon: "checks", history: false },
   { key: "failing", title: "Failing", tone: "danger", icon: "failed", history: false },
   { key: "review", title: "In review", tone: "attention", icon: "threads", history: false },

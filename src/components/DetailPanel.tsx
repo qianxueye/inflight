@@ -7,7 +7,8 @@ import { formatClock, formatDuration, formatEta, ms } from "../lib/time.ts";
 import type { Snapshot, Span } from "../model.ts";
 import { PrStateIcon, StatusIcon } from "./icons.tsx";
 import { AgentCard, LocalCard } from "./PanelCards.tsx";
-import { PrLink, Truncate } from "./Text.tsx";
+import { Hint, PrLink, Truncate } from "./Text.tsx";
+import { TextTip } from "./Tips.tsx";
 import "./DetailPanel.css";
 
 interface Props {
@@ -26,7 +27,9 @@ function StageBar({ span, snap, now, longest }: { span: Span; snap: Snapshot; no
   return (
     <span className="stage-bar">
       <span className="stage-fill" style={{ width: `${Math.max(2, (took / longest) * 100)}%`, background: color }} />
-      {usual && <span className="stage-usual" style={{ left: `${Math.min(100, (usual / longest) * 100)}%` }} title={`usually ${formatDuration(usual)}`} />}
+      {usual && (
+        <Hint content={<TextTip text={`The tick is the usual time: ${formatDuration(usual)}`} />} className="stage-usual" style={{ left: `${Math.min(100, (usual / longest) * 100)}%` }} />
+      )}
     </span>
   );
 }

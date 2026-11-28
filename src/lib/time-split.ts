@@ -6,7 +6,7 @@ export const SPLIT_WINDOW_MS = 24 * 60 * 60_000;
 export type Bucket = "ready" | "checks" | "queue" | "red" | "shipping";
 
 export const BUCKET_LABEL: Record<Bucket, string> = {
-  ready: "green, not queued",
+  ready: "ready, not queued",
   checks: "checks",
   queue: "merge queue",
   red: "red, waiting on a fix",
@@ -15,7 +15,7 @@ export const BUCKET_LABEL: Record<Bucket, string> = {
 
 /** The same, short enough for the top bar. */
 export const BUCKET_SHORT: Record<Bucket, string> = {
-  ready: "not queued",
+  ready: "ready, not queued",
   checks: "in checks",
   queue: "in the queue",
   red: "red",

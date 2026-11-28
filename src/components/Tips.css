@@ -137,39 +137,6 @@
   background: var(--danger);
 }
 
-.tip-cats {
-  display: grid;
-  grid-template-columns: auto 80px auto;
-  align-items: center;
-  gap: 6px 10px;
-}
-.tip-cat {
-  display: contents;
-}
-.tip-cat-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-weight: 600;
-}
-.tip-cat-bar {
-  position: relative;
-  height: 5px;
-  border-radius: 3px;
-  background: var(--surface-3);
-  overflow: hidden;
-}
-.tip-cat-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  background: #4e8a6c;
-}
-.tip-cat-fill.f-failed {
-  background: var(--danger);
-}
-.tip-cat-count {
-  color: var(--text-2);
-}
 
 .tip-lead {
   margin: 0;

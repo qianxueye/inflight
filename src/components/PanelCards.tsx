@@ -57,12 +57,12 @@ export function AgentCard({ session, branch, now }: { session: Session; branch: 
         {session.model && <span>{session.model}</span>}
         {session.costUsd !== null && <span>${session.costUsd.toFixed(2)}</span>}
         {ctx !== null && (
-          <span className={`ctx${ctx >= CONTEXT_WARN_PCT ? " warn" : ""}`} title="Share of the model's context window in use">
+          <Hint content={<TextTip text="Share of the model's context window in use; near 100% it compacts." />} className={`ctx${ctx >= CONTEXT_WARN_PCT ? " warn" : ""}`}>
             <span className="ctx-track">
               <span className="ctx-fill" style={{ width: `${Math.min(100, ctx)}%` }} />
             </span>
             {Math.round(ctx)}% context
-          </span>
+          </Hint>
         )}
       </div>
       {session.url && (

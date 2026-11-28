@@ -235,7 +235,6 @@ export function buildFlow(span: Span, workflow: WorkflowJob[], jobDurations: Rec
 
 /** Where a run stands, counted in the groups ci.yml declares rather than raw jobs. */
 export interface Progress {
-  categories: Category[];
   done: number;
   running: number;
   left: number;
@@ -255,7 +254,6 @@ export function progressOf(flow: Flow): Progress {
   const left = by(["pending"]);
   const failed = by(["failure"]);
   return {
-    categories: categories(flow),
     done: by(["success", "cancelled"]).length,
     running: running.length,
     left: left.length,
@@ -298,42 +296,3 @@ export function estimateEnd(flow: Flow, now: number): Estimate {
   return { end: Math.max(now, ...finish.values()), overrunning };
 }
 
-export interface Category {
-  name: string;
-  done: number;
-  running: number;
-  left: number;
-  failed: number;
-  total: number;
-  jobs: Array<{ label: string; status: NodeStatus }>;
-  /** Earliest layer any of its jobs sits in, so categories read in the order the run reaches them. */
-  layer: number;
-}
-
-/** Words that name what a CI job does; a job's category is the first of these in its name, else its first word. */
-const KINDS = ["lint", "test", "e2e", "build", "image", "scan", "audit", "mutation", "coverage", "deploy", "gate"];
-const SETUP = ["select", "detect", "probe", "watchdog", "cache", "runner", "unwedge"];
-
-function categoryOf(label: string): string {
-  const words = label.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  if (words.some((w) => SETUP.includes(w))) return "setup";
-  return words.find((w) => KINDS.includes(w)) ?? words[0] ?? "other";
-}
-
-/** The run grouped into kinds of work, derived from the job names ci.yml declares. */
-export function categories(flow: Flow): Category[] {
-  const by = new Map<string, Category>();
-  for (const n of flow.nodes) {
-    const name = categoryOf(n.label);
-    const c = by.get(name) ?? { name, done: 0, running: 0, left: 0, failed: 0, total: 0, jobs: [], layer: n.layer };
-    c.total += 1;
-    c.layer = Math.min(c.layer, n.layer);
-    c.jobs.push({ label: n.label, status: n.status });
-    if (n.status === "failure") c.failed += 1;
-    else if (n.status === "running" || n.status === "queued") c.running += 1;
-    else if (n.status === "pending") c.left += 1;
-    else c.done += 1;
-    by.set(name, c);
-  }
-  return [...by.values()].sort((a, b) => a.layer - b.layer || a.name.localeCompare(b.name));
-}

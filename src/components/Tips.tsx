@@ -1,7 +1,8 @@
 import { AlertCircleIcon, CheckmarkCircle02Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import type { ReactNode } from "react";
 import { type Deploy, type Forecast, runningSpan } from "../lib/derive.ts";
-import { type FlowNode, typicalOf } from "../lib/flow.ts";
+import type { FlowNode } from "../lib/flow.ts";
+import { runProgressSections } from "./run-progress.tsx";
 import { useSnapshot } from "../lib/context.ts";
 import { STAGE_PHRASE } from "../lib/explain.ts";
 import { MEDIAN_OF, OUTCOME_LABEL, STAGE_INK, STAGE_LABEL } from "../lib/stage.ts";
@@ -105,35 +106,17 @@ export function SpanTip({ span, snap, now }: { span: Span; snap: Snapshot; now: 
       state={OUTCOME_LABEL[span.outcome as Outcome]}
       lead={span.kind === "local" ? LOCAL_MARK_LEAD[span.label.startsWith("commit") ? "commit" : "gate"] : undefined}
       facts={facts}
-      listTitle={span.lanes?.length ? (failed ? "Failed and slowest jobs" : "Slowest jobs") : undefined}
-      list={span.lanes?.length ? LaneRows({ lanes: span.lanes, now }) : undefined}
+      // A run in progress lists done, running and next, like every other progress tooltip; a finished one, its slowest jobs.
+      listTitle={!span.end ? undefined : span.lanes?.length ? (failed ? "Failed and slowest jobs" : "Slowest jobs") : undefined}
+      list={!span.end ? undefined : span.lanes?.length ? LaneRows({ lanes: span.lanes, now }) : undefined}
+      sections={!span.end && span.lanes?.length ? runProgressSections(span, snap, now) : undefined}
+      wide={Boolean(span.lanes?.length)}
       hint={span.lanes?.length ? "Click to open the run graph" : undefined}
     />
   );
 }
 
 const PROJECTED: Record<string, string> = { checks: "Checks finish", queue: "Merges", verify: "Master build done", deploy: "Live" };
-
-/** Jobs still running in the live run, longest first, each against its usual time. */
-function RunningJobs({ span, snap, now }: { span: Span; snap: Snapshot; now: number }): ReactNode[] {
-  return (span.lanes ?? [])
-    .filter((l) => l.end === null)
-    .map((l) => ({ l, took: now - ms(l.start), usual: typicalOf(snap.jobDurations[`${span.kind}:${l.name}`] ?? []) ?? undefined }))
-    .sort((a, b) => b.took - a.took)
-    .slice(0, MAX_LIST)
-    .map(({ l, took, usual }) => {
-      const slow = usual !== undefined && took > usual * 1000;
-      return (
-        <div key={l.name} className="tip-job">
-          <span className={`tip-job-name${slow ? " tone-attention" : ""}`}>{l.name}</span>
-          <span className="num tip-job-time">
-            {formatDuration(took)}
-            {usual !== undefined && <span className="tip-dim">, usually {formatDuration(usual * 1000)}</span>}
-          </span>
-        </div>
-      );
-    });
-}
 
 /** The dashed part: what is running, whether it is slow, what it is waiting on, and when each step should land. */
 export function ForecastTip({ forecast, pr, snap, now }: { forecast: Forecast; pr: Pr; snap: Snapshot; now: number }) {
@@ -154,10 +137,11 @@ export function ForecastTip({ forecast, pr, snap, now }: { forecast: Forecast; p
       `${STAGE_PHRASE[live.kind]} has taken ${took} so far; it usually takes ${usual}.`
     );
   }
-  const jobs = live ? RunningJobs({ span: live, snap, now }) : [];
+  const progress = live?.lanes?.length ? runProgressSections(live, snap, now) : [];
   return (
     <Tip
-      mark={{ kind: "projection", stage: first.kind, overdue: first.overdue }}
+      // On a running stage's own pill, the key says what that pill is; on the dashes, what the dashes are.
+      mark={live && !first.overdue ? { kind: "stage", stage: live.kind, outcome: "running" } : { kind: "projection", stage: first.kind, overdue: first.overdue }}
       title={forecast.landsAt ? `Live ${formatEta(forecast.landsAt, now)}` : `Checks done ${formatEta(first.end, now)}`}
       tone={first.overdue ? "var(--attention)" : forecast.landsAt ? "var(--ship)" : undefined}
       state={first.overdue ? "slower than usual" : "estimate"}
@@ -170,8 +154,7 @@ export function ForecastTip({ forecast, pr, snap, now }: { forecast: Forecast; p
         ...(calibrated ? ([["In replays", `9 in 10 past runs at this point landed within ${formatDuration(snap.etaBand[calibrated] * 1000)} of this kind of estimate`]] as Array<[string, ReactNode]>) : []),
       ]}
       wide
-      listTitle={jobs.length ? "Still running" : live?.lanes?.length ? "Every job has finished; slowest first" : undefined}
-      list={jobs.length ? jobs : live?.lanes?.length ? LaneRows({ lanes: live.lanes, now }) : undefined}
+      sections={progress}
       hint="Worked out from each job's typical time in the order ci.yml runs them, after any queue entries ahead."
     />
   );

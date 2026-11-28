@@ -3,6 +3,8 @@
 
 @theme {
   --font-sans: "Allo", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  /* No monospace anywhere: HeroUI's mono slots (code, kbd) use the board's own font too. */
+  --font-mono: "Allo", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 }
 
 @font-face {
