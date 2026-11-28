@@ -212,7 +212,18 @@ export function ActivityTip({ session, burst, pr }: { session: Session; burst: [
   const from = ms(burst[0]);
   const to = ms(burst[1]);
   const within = (at: string) => ms(at) >= from - BURST_SLACK_MS && ms(at) <= to + BURST_SLACK_MS;
-  const did = pr.markers.filter((m) => AGENT_MARKS.has(m.kind) && within(m.at));
+  // The same check run several times in a row reads as one line with a count and its time range.
+  const did = pr.markers
+    .filter((m) => AGENT_MARKS.has(m.kind) && within(m.at))
+    .reduce<Array<{ m: Marker; count: number; last: string; ok: boolean }>>((runs, m) => {
+      const prev = runs.at(-1);
+      if (prev && prev.m.label === m.label && prev.m.kind === m.kind) {
+        prev.count += 1;
+        prev.last = m.at;
+        prev.ok &&= m.ok;
+      } else runs.push({ m, count: 1, last: m.at, ok: m.ok });
+      return runs;
+    }, []);
   const said = session.recent.filter((m) => within(m.at)).slice(-SAID_SHOWN);
   const now = session.state === "running" && session.branch === pr.branch && burst[1] === session.end;
   const facts: Array<[string, ReactNode]> = [["Agent", `${TOOL_NAME[session.tool]} · ${session.folder}`]];
@@ -223,11 +234,14 @@ export function ActivityTip({ session, burst, pr }: { session: Session; burst: [
   if (did.length)
     sections.push({
       title: "What it did",
-      body: did.map((m) => (
+      body: did.map(({ m, count, last, ok }) => (
         <div key={m.at + m.kind} className="tip-did">
-          {m.ok ? <CheckmarkCircle02Icon size={13} className="tone-live" /> : <AlertCircleIcon size={13} className="tone-danger" />}
-          <span className="truncate">{m.label}</span>
-          <span className="num tip-dim">{formatClock(ms(m.at))}</span>
+          {ok ? <CheckmarkCircle02Icon size={13} className="tone-live" /> : <AlertCircleIcon size={13} className="tone-danger" />}
+          <span className="truncate">
+            {m.label}
+            {count > 1 && <span className="tip-dim num"> × {count}</span>}
+          </span>
+          <span className="num tip-dim">{count > 1 ? `${formatClock(ms(m.at))} to ${formatClock(ms(last))}` : formatClock(ms(m.at))}</span>
         </div>
       )),
     });
