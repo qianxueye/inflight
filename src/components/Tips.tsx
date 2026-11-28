@@ -1,3 +1,4 @@
+import { AlertCircleIcon, CheckmarkCircle02Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import type { ReactNode } from "react";
 import { type Deploy, type Forecast, runningSpan } from "../lib/derive.ts";
 import { type FlowNode, typicalOf } from "../lib/flow.ts";
@@ -15,7 +16,7 @@ import "./Tips.css";
 const MAX_LIST = 8;
 
 /** Every tooltip has the same skeleton: a title with its state, label/value facts, one list, and what a click does. */
-export function Tip({ title, state, tone, lead, facts, list, listTitle, sections, hint, mark }: {
+export function Tip({ title, state, tone, lead, facts, list, listTitle, sections, hint, mark, wide = false }: {
   mark?: KeyMark;
   title: ReactNode;
   /** One plain sentence on what this means, before any numbers. */
@@ -28,9 +29,11 @@ export function Tip({ title, state, tone, lead, facts, list, listTitle, sections
   /** Further titled blocks after the list, for a tip that has more than one kind of thing to list. */
   sections?: Array<{ title: string; body: ReactNode }>;
   hint?: string;
+  /** A tip that is mostly a table (images, jobs, PR lists) gets more room; prose wraps at the normal width. */
+  wide?: boolean;
 }) {
   return (
-    <div className="tip">
+    <div className={`tip${wide ? " tip-wide" : ""}`}>
       {mark && <KeyRow mark={mark} />}
       <div className="tip-head">
         <span className="tip-title" style={tone ? { color: tone } : undefined}>
@@ -100,6 +103,7 @@ export function SpanTip({ span, snap, now }: { span: Span; snap: Snapshot; now: 
       title={span.label}
       tone={failed ? "var(--danger)" : STAGE_INK[span.kind]}
       state={OUTCOME_LABEL[span.outcome as Outcome]}
+      lead={span.kind === "local" ? "A check an agent ran on this Mac, in the branch's worktree, before pushing." : undefined}
       facts={facts}
       listTitle={span.lanes?.length ? (failed ? "Failed and slowest jobs" : "Slowest jobs") : undefined}
       list={span.lanes?.length ? LaneRows({ lanes: span.lanes, now }) : undefined}
@@ -155,7 +159,7 @@ export function ForecastTip({ forecast, pr, snap, now }: { forecast: Forecast; p
     <Tip
       mark={{ kind: "projection", stage: first.kind, overdue: first.overdue }}
       title={forecast.landsAt ? `Live ${formatEta(forecast.landsAt, now)}` : `Checks done ${formatEta(first.end, now)}`}
-      tone={first.overdue ? "var(--attention)" : forecast.landsAt ? "var(--live)" : undefined}
+      tone={first.overdue ? "var(--attention)" : forecast.landsAt ? "var(--prod)" : undefined}
       state={first.overdue ? "slower than usual" : "estimate"}
       lead={lead}
       facts={[
@@ -165,6 +169,7 @@ export function ForecastTip({ forecast, pr, snap, now }: { forecast: Forecast; p
         ),
         ...(calibrated ? ([["Accuracy", `9 in 10 estimates like this landed within ${formatDuration(snap.etaBand[calibrated] * 1000)}`]] as Array<[string, ReactNode]>) : []),
       ]}
+      wide
       listTitle={jobs.length ? "Still running" : live?.lanes?.length ? "Every job has finished; slowest first" : undefined}
       list={jobs.length ? jobs : live?.lanes?.length ? LaneRows({ lanes: live.lanes, now }) : undefined}
       hint="Worked out from each job's typical time in the order ci.yml runs them, after any queue entries ahead."
@@ -172,29 +177,88 @@ export function ForecastTip({ forecast, pr, snap, now }: { forecast: Forecast; p
   );
 }
 
-export function MarkerTip({ marker }: { marker: Marker }) {
+/** Marks an agent leaves on this Mac: what each one was, in plain words. */
+const LOCAL_MARK_LEAD: Partial<Record<Marker["kind"], string>> = {
+  commit: "A commit on this Mac, with the commit hooks it ran.",
+  push: "Pushed from this Mac, which started CI on GitHub.",
+  gate: "A local CI check run on this Mac before pushing.",
+};
+
+export function MarkerTip({ marker, pr }: { marker: Marker; pr?: Pr }) {
+  const facts: Array<[string, ReactNode]> = [["At", formatClock(ms(marker.at))]];
+  if (marker.durationMs !== undefined) facts.push(["Took", formatDuration(marker.durationMs)]);
+  if (LOCAL_MARK_LEAD[marker.kind] && pr?.local) facts.push(["Where", pr.local.worktree.split("/").slice(-2).join("/")]);
   return (
     <Tip
       mark={{ kind: "marker", marker: marker.kind, ok: marker.ok }}
       title={marker.label}
       tone={marker.ok ? undefined : "var(--danger)"}
       state={marker.ok ? undefined : "failed"}
-      facts={[["At", formatClock(ms(marker.at))], ...(marker.durationMs !== undefined ? ([["Took", formatDuration(marker.durationMs)]] as Array<[string, ReactNode]>) : [])]}
+      lead={LOCAL_MARK_LEAD[marker.kind]}
+      facts={facts}
     />
   );
 }
 
-export function ActivityTip({ session, burst }: { session: Session; burst: [string, string] }) {
+/** Local marks that say what an agent did with the branch. */
+const AGENT_MARKS = new Set<Marker["kind"]>(["commit", "push", "gate"]);
+/** A message or a mark this close to a stretch of work belongs to it. */
+const BURST_SLACK_MS = 60_000;
+const SAID_CHARS = 160;
+const SAID_SHOWN = 3;
+
+/** One stretch of an agent's work on the branch: who, when, what it did, and what it said meanwhile. */
+export function ActivityTip({ session, burst, pr }: { session: Session; burst: [string, string]; pr: Pr }) {
+  const from = ms(burst[0]);
+  const to = ms(burst[1]);
+  const within = (at: string) => ms(at) >= from - BURST_SLACK_MS && ms(at) <= to + BURST_SLACK_MS;
+  const did = pr.markers.filter((m) => AGENT_MARKS.has(m.kind) && within(m.at));
+  const said = session.recent.filter((m) => within(m.at)).slice(-SAID_SHOWN);
+  const now = session.state === "running" && session.branch === pr.branch && burst[1] === session.end;
+  const facts: Array<[string, ReactNode]> = [["Agent", `${TOOL_NAME[session.tool]} · ${session.folder}`]];
+  if (session.model) facts.push(["Model", session.model]);
+  if (session.costUsd !== null) facts.push(["Spent", `$${session.costUsd.toFixed(2)} in the session`]);
+  if (session.contextPct !== null) facts.push(["Context", `${Math.round(session.contextPct)}% full`]);
+  const sections: Array<{ title: string; body: ReactNode }> = [];
+  if (did.length)
+    sections.push({
+      title: "What it did",
+      body: did.map((m) => (
+        <div key={m.at + m.kind} className="tip-did">
+          {m.ok ? <CheckmarkCircle02Icon size={13} className="tone-live" /> : <AlertCircleIcon size={13} className="tone-danger" />}
+          <span className="truncate">{m.label}</span>
+          <span className="num tip-dim">{formatClock(ms(m.at))}</span>
+        </div>
+      )),
+    });
+  if (said.length)
+    sections.push({
+      title: "What was said",
+      body: said.map((m) => (
+        <div key={m.at} className="tip-said">
+          <span className="tip-dim num">
+            {m.role === "user" ? "You" : "Agent"} · {formatClock(ms(m.at))}
+          </span>
+          <span className="tip-said-text">
+            {m.text.slice(0, SAID_CHARS)}
+            {m.text.length > SAID_CHARS ? "…" : ""}
+          </span>
+        </div>
+      )),
+    });
   return (
     <Tip
       mark={{ kind: "activity" }}
       title={session.title}
-      state={session.state === "running" ? "working now" : "idle"}
-      facts={[
-        ["Agent", `${TOOL_NAME[session.tool]} · ${session.folder}`],
-        ...(session.model ? ([["Model", session.model]] as Array<[string, ReactNode]>) : []),
-        ["Worked", `${formatClock(ms(burst[0]))} to ${formatClock(ms(burst[1]))} · ${formatDuration(ms(burst[1]) - ms(burst[0]))}`],
-      ]}
+      state={now ? "working now" : session.state === "running" ? "on another branch now" : "idle now"}
+      lead={
+        now
+          ? `Working on this branch now, for ${formatDuration(to - from)} so far, since ${formatClock(from)}.`
+          : `Worked on this branch for ${formatDuration(to - from)}, from ${formatClock(from)} to ${formatClock(to)}.`
+      }
+      facts={facts}
+      sections={sections}
+      hint="Click the row for the whole conversation"
     />
   );
 }
@@ -214,9 +278,10 @@ export function DeployTip({ deploy }: { deploy: Deploy }) {
   });
   return (
     <Tip
+      wide
       mark={{ kind: "deploy" }}
       title="Deployed to production"
-      tone="var(--live)"
+      tone="var(--prod)"
       state={formatClock(deploy.at)}
       facts={[["Deploy took", formatDuration(deploy.at - deploy.start)], ["Commit", deploy.sha.slice(0, 7)], ...targets]}
       sections={[

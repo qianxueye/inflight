@@ -73,6 +73,7 @@ export function TopBar({ summary, now, wall, refresh, registry, split, accuracy,
         className={`tb-block tb-needs${needs ? "" : " calm"}`}
         content={
           <Tip
+            wide
             title={needs ? `${needs} ${needs === 1 ? "PR needs" : "PRs need"} you` : "Nothing needs you"}
             lead="PRs only a person can move: green but not in the merge queue, failing with no agent on them, or holding unresolved review threads."
             list={summary.needYou.prs.length ? [<PrList key="prs" prs={summary.needYou.prs} />] : undefined}
@@ -107,6 +108,7 @@ export function TopBar({ summary, now, wall, refresh, registry, split, accuracy,
         className="tb-block tb-landed"
         content={
           <Tip
+            wide
             title={`${summary.landed} landed`}
             lead="PRs merged and live in production, newest first."
             list={[<PrList key="prs" prs={summary.landedPrs} />]}

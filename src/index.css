@@ -29,16 +29,19 @@
 
   --attention: #f0b24a;
   --danger: #ef5b60;
+  /* Green means passed or working; production has its own navy-leaning blue, apart from the sky-blue deploy. */
   --live: #52cf91;
+  --prod: #5b8bff;
   --queue: #9aa1ff;
   --ship: #00bbff;
   /* Master's build: turquoise, so it reads apart from the blue deploy that follows it. */
   --build: #2dd4bf;
   --pr-open: #5fc88f;
-  --pr-merged: #b58cff;
+  --pr-merged: #d27bff;
   --now: #ededf0;
 
-  --stage-local: #2a2a31;
+  /* Local checks: a warm grey, so they never read as the agent's activity line. */
+  --stage-local: #3d342b;
   --stage-checks: #30323a;
   --stage-ready: rgba(95, 200, 143, 0.11);
   --stage-queue: rgba(154, 161, 255, 0.22);
@@ -120,6 +123,9 @@ a {
 }
 .tone-danger {
   color: var(--danger);
+}
+.tone-prod {
+  color: var(--prod);
 }
 .tone-live {
   color: var(--live);

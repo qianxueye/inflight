@@ -232,7 +232,7 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
             .flatMap((s) => (s.branchActivity[pr.branch] ?? []).map((b) => ({ s, b, at: ms(b[0]) })))
             .sort((a, b) => a.at - b.at)[0];
           return first ? (
-            <Hint content={<ActivityTip session={first.s} burst={first.b} />} className="agent-mark" style={{ left: scale.x(first.at) }}>
+            <Hint content={<ActivityTip session={first.s} burst={first.b} pr={pr} />} className="agent-mark" style={{ left: scale.x(first.at) }}>
               <ToolIcon tool={first.s.tool} size={12} />
             </Hint>
           ) : null;
@@ -249,7 +249,7 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
             return (
               <Hint
                 key={`${s.id}-${b[0]}`}
-                content={<ActivityTip session={s} burst={b} />}
+                content={<ActivityTip session={s} burst={b} pr={pr} />}
                 className={`activity${workingOn(s, pr.branch) && b[1] === s.end ? " activity-live" : ""}`}
                 style={{ left, width: Math.max(3, scale.x(ms(b[1])) - left) }}
               />
@@ -271,7 +271,7 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
       {!history &&
         pr.markers.flatMap((m) =>
           LOCAL_MARKERS.has(m.kind) && !m.ok && (m.durationMs ?? 0) <= LONG_LOCAL_MS
-            ? [<Hint key={`lm-${m.kind}-${m.at}`} content={<MarkerTip marker={m} />} className="tick" style={{ left: scale.x(ms(m.at)) }} />]
+            ? [<Hint key={`lm-${m.kind}-${m.at}`} content={<MarkerTip marker={m} pr={pr} />} className="tick" style={{ left: scale.x(ms(m.at)) }} />]
             : [],
         )}
     </div>

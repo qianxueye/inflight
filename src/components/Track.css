@@ -196,7 +196,7 @@
   background: var(--pr-merged);
 }
 .marker-deployed {
-  background: var(--live);
+  background: var(--prod);
   border-radius: 50%;
   transform: none;
 }

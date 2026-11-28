@@ -5,7 +5,7 @@ import { GATE_JOB, MEDIAN_OF } from "./stage.ts";
 import { formatClock, formatDuration, formatEta, formatIn, ms } from "./time.ts";
 import { agentOnBranch, leadSession, TOOL_NAME } from "./tools.ts";
 
-export type Tone = "neutral" | "attention" | "ready" | "danger" | "live" | "queue" | "ship" | "muted";
+export type Tone = "neutral" | "attention" | "ready" | "danger" | "live" | "prod" | "queue" | "ship" | "muted";
 
 export type StatusKind =
   | "live"
@@ -218,7 +218,7 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
   if (pr.state === "merged") {
     const deploy = lastSpanOf(pr, ["deploy"]);
     if (deploy?.outcome === "success" && deploy.end)
-      return { kind: "live", text: "Live", fact: formatClock(ms(deploy.end)), next: null, tone: "live" };
+      return { kind: "live", text: "Live", fact: formatClock(ms(deploy.end)), next: null, tone: "prod" };
     if (live?.kind === "deploy") return { kind: "deploying", text: "Deploying", fact: eta, next: eta, tone: "ship" };
     if (live?.kind === "verify") {
       // Name the job master is on, so "Master build" says what it is building.
@@ -400,7 +400,7 @@ const SECTIONS: Array<{ key: SectionKey; title: string; tone: Tone; icon: Status
   { key: "review", title: "In review", tone: "attention", icon: "threads", history: false },
   { key: "working", title: "Agents working", tone: "neutral", icon: "working", history: false },
   { key: "drafts", title: "Drafts", tone: "muted", icon: "draft", history: false },
-  { key: "landed", title: "Shipped", tone: "live", icon: "live", history: true },
+  { key: "landed", title: "Shipped", tone: "prod", icon: "live", history: true },
   { key: "quiet", title: "Quiet", tone: "muted", icon: "open", history: true },
 ];
 

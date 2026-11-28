@@ -32,7 +32,7 @@ function RefreshTip({ refresh, wall, error }: { refresh: RefreshState | null; wa
   const running = refresh.endedAt === null;
   const took = (refresh.endedAt ? ms(refresh.endedAt) : wall) - ms(refresh.startedAt);
   return (
-    <div className="tip refresh-tip">
+    <div className="tip tip-wide refresh-tip">
       <div className="tip-head">
         <span className={`tip-title${refresh.error ? " tone-danger" : ""}`}>
           {running ? "Refreshing from GitHub" : refresh.error ? "Last refresh failed" : "Last refresh"}

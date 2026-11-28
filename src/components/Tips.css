@@ -2,7 +2,8 @@
   display: grid;
   gap: 10px;
   min-width: 220px;
-  max-width: 520px;
+  /* Text wraps at a readable measure; only tips that are tables (images, jobs, PR lists) get more room. */
+  max-width: 380px;
   /* HeroUI's tooltip padding is tight for a paragraph; the tip keeps its text clear of the rounded edge. */
   padding: 8px 10px;
   font-size: 13px;
@@ -191,6 +192,25 @@
 }
 
 .tip-agent {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
+}
+
+.tip.tip-wide {
+  max-width: 500px;
+}
+.tip-said {
+  display: grid;
+  gap: 2px;
+}
+.tip-said-text {
+  color: var(--text-2);
+  line-height: 1.4;
+}
+.tip-did {
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr) auto;
   align-items: center;
