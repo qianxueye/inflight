@@ -52,17 +52,22 @@ function projectionParts(segments: ForecastSegment[]): ForecastSegment[] {
 }
 
 /** What the end of each dashed part is: the first part counts from now, the later ones from where the previous ends. */
-const PART_GOAL: Partial<Record<ForecastSegment["kind"], { now: string; then: string }>> = {
-  checks: { now: "done", then: "checks done" },
-  queue: { now: "merges", then: "merged" },
-  deploy: { now: "live", then: "live" },
+/**
+ * What each dashed part is. The first counts from now ("merges in 8m"); a later one names the work it is, with its
+ * length ("build + deploy 25m"), so the parts add up to the "live in" time after them instead of reading as a second
+ * live time.
+ */
+const PART_NAME: Partial<Record<ForecastSegment["kind"], { now: string; then: string }>> = {
+  checks: { now: "done in", then: "checks" },
+  queue: { now: "merges in", then: "queue" },
+  deploy: { now: "live in", then: "build + deploy" },
 };
 
 function partLabels(f: ForecastSegment, first: boolean): string[] {
   const dur = formatDuration(f.end - f.start);
-  const goal = PART_GOAL[f.kind];
-  if (!goal) return [dur];
-  return first ? [`${goal.now} in ${dur}`, dur] : [`${goal.then} ${dur} later`, `+${dur}`];
+  const name = PART_NAME[f.kind];
+  if (!name) return [dur];
+  return first ? [`${name.now} ${dur}`, dur] : [`${name.then} ${dur}`, `+${dur}`];
 }
 
 /** An entry in the merge queue with no run building it: from when it joined, or its last green queue run, to now. */

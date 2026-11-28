@@ -222,18 +222,7 @@
 .runbar-text {
   color: var(--text-3);
   font-size: 12.5px;
-}
-.cat-done {
-  color: #74c79c;
-}
-.cat-running {
-  color: var(--queue);
-}
-.cat-failed {
-  color: var(--danger);
-}
-.cat-left {
-  color: var(--text-3);
+  white-space: nowrap;
 }
 
 .pr-icon-hint {

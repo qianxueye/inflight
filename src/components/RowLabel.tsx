@@ -41,7 +41,7 @@ function RunTip({ p, span }: { p: Progress; span: Span }) {
 /** What the bar's text says, in the same counts the tooltip lists: failed, running, and not started yet. */
 function runSummary(p: Progress): string {
   if (p.failed) return `${p.failed} failed`;
-  const parts = [p.running && `${p.running} running`, p.left && `${p.left} to start`].filter(Boolean);
+  const parts = [p.running && `${p.running} running`, p.left && `${p.left} next`].filter(Boolean);
   return parts.length ? parts.join(", ") : "done";
 }
 

@@ -58,17 +58,16 @@ function Axis({ scale, now, deploys }: { scale: Scale; now: number; deploys: Dep
   );
 }
 
-function Grid({ scale, now, deploys }: { scale: Scale; now: number; deploys: Deploy[] }) {
-  const step = Math.max(HOUR, tickStep(scale.pxPerMin));
-  const lines: number[] = [];
-  for (let t = Math.ceil(scale.start / step) * step; t <= scale.end; t += step) lines.push(t);
+/** Behind the rows: now, the time still to come, and the day boundary. The axis carries the hours and deploys. */
+function Grid({ scale, now }: { scale: Scale; now: number }) {
+  const midnights: number[] = [];
+  const first = new Date(scale.start);
+  first.setHours(24, 0, 0, 0);
+  for (let t = first.getTime(); t <= scale.end; t += 24 * HOUR) midnights.push(t);
   return (
     <div className="grid" style={{ width: scale.width }}>
-      {lines.map((t) => (
-        <div key={t} className={`gridline${new Date(t).getHours() === 0 ? " midnight" : ""}`} style={{ left: scale.x(t) }} />
-      ))}
-      {deploys.map((d) => (
-        <div key={d.at} className="deploy-line" style={{ left: scale.x(d.at) }} />
+      {midnights.map((t) => (
+        <div key={t} className="gridline midnight" style={{ left: scale.x(t) }} />
       ))}
       <div className="future" style={{ left: scale.x(now) }} />
       <div className="now-line" style={{ left: scale.x(now) }} />
@@ -158,7 +157,7 @@ export const Timeline = memo(function Timeline({ groups, deploys, scale, now, se
             <Axis scale={scale} now={now} deploys={deploys} />
           </div>
           <div className="body">
-            <Grid scale={scale} now={now} deploys={deploys} />
+            <Grid scale={scale} now={now} />
             {groups.map((g) => {
               const collapsed = isCollapsed(g);
               return (

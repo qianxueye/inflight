@@ -24,7 +24,6 @@
   display: flex;
   height: var(--axis);
   background: var(--surface);
-  box-shadow: 0 1px 0 var(--hairline);
 }
 .corner {
   position: sticky;
@@ -33,7 +32,6 @@
   flex: none;
   width: var(--gutter);
   background: var(--surface);
-  box-shadow: 1px 0 0 var(--hairline);
 }
 .axis {
   position: relative;
@@ -65,7 +63,7 @@
   font-size: 12.5px;
   font-weight: 650;
 }
-/* Each production deploy is a rocket on the axis and a hairline down the board. */
+/* Each production deploy is a globe on the axis. */
 .deploy-mark {
   position: absolute;
   z-index: 1;
@@ -93,24 +91,15 @@
   left: var(--gutter);
   pointer-events: none;
 }
-/* Hours as faint solid lines (dashes read as noise at this density), midnight a step stronger, deploys in the
-   production blue, now in white; the time still to come is a shade lighter. */
+/* Only now and the day boundary run down the board; the time still to come is a shade lighter. */
 .gridline {
   position: absolute;
   top: 0;
   bottom: 0;
   width: 1px;
-  background: rgba(255, 255, 255, 0.035);
 }
 .gridline.midnight {
   background: rgba(255, 255, 255, 0.09);
-}
-.deploy-line {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  background: color-mix(in srgb, var(--ship) 22%, transparent);
 }
 .future {
   position: absolute;
@@ -128,9 +117,9 @@
   opacity: 0.45;
 }
 
+/* Sections are set apart by space alone, no rule. */
 .section + .section .section-heading {
-  margin-top: 10px;
-  border-top: 1px solid var(--hairline);
+  margin-top: 6px;
 }
 /* The lines run unbroken through every section; only the title itself sits on a solid backing, so no line crosses it. */
 .section-heading {
@@ -223,7 +212,6 @@
   width: var(--gutter);
   height: 100%;
   background: var(--surface);
-  box-shadow: 1px 0 0 var(--hairline);
 }
 .row:hover,
 .row:hover .gutter {
