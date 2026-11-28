@@ -103,4 +103,4 @@ pnpm collect        # or: write a one-off public/snapshot.json
 
 ## Demo
 
-`/?demo` loads `public/demo-snapshot.json` instead of the live stream: made-up states (deploying, building in the queue, waiting for a slot after an ejection, a stack, checks running, failing, shipped, images) on real merged PR titles, sized to fit one 14-inch MacBook screen. Rebuild it from a real snapshot with `pnpm demo <snapshot.json>`.
+`/?demo` loads `public/demo-snapshot.json` instead of the live stream: made-up states (deploying, a slow build, queued, waiting for a slot, ejected, failing, stacked, drafts, shipped, images) on real merged PR titles. Rebuild it from a real snapshot with `pnpm demo <snapshot.json>`.
