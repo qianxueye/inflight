@@ -157,6 +157,7 @@ export const Timeline = memo(function Timeline({ groups, deploys, scale, now, se
             <Axis scale={scale} now={now} deploys={deploys} />
           </div>
           <div className="body">
+            <Grid scale={scale} now={now} deploys={deploys} />
             {groups.map((g) => {
               const collapsed = isCollapsed(g);
               return (
@@ -173,8 +174,6 @@ export const Timeline = memo(function Timeline({ groups, deploys, scale, now, se
                   </Disclosure.Heading>
                   <Disclosure.Content>
                     <Disclosure.Body className="section-body">
-                      {/* Each section draws its own lines, so none runs through a heading or the gap between sections. */}
-                      <Grid scale={scale} now={now} deploys={deploys} />
                   {g.rows.map((row, i) => (
                       <BoardRow
                         key={row.pr.number}
