@@ -1,3 +1,5 @@
+[![inflight](public/og.png)](https://inflight-demo.heygaia.io)
+
 # inflight
 
 One timeline of every pull request on its way to production: which agent is on it, where it is (checks, merge queue, master build, deploy), how long each stage is taking against recent runs, and when it should be live. Built for a second display: glanceable, live, and honest about what it does not know.
