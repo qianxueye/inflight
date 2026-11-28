@@ -9,7 +9,7 @@ export const SECTION_MEANING: Record<SectionKey, string> = {
   checks: "CI is running on the latest push.",
   failing: "The latest CI run or merge-queue run failed. Red means no agent on this Mac has the branch open.",
   review: "Unresolved review threads hold these back.",
-  working: "An agent is on the branch, with no CI result to show yet.",
+  working: "No CI to show, but an agent is on the branch right now. A PR with CI running sits with its CI; its agent chip says \"working\" there.",
   drafts: "Drafts: GitHub will not queue them until they are marked ready.",
   landed: "Live in production, newest first.",
   quiet: "Open, but nothing has happened on them lately: no CI, no agent.",

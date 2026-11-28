@@ -155,6 +155,13 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
                 <ToolIcon tool={lead.tool} size={16} />
                 <span className="truncate">{lead.title}</span>
                 {row.sessions.length > 1 && <span className="more num">+{row.sessions.length - 1}</span>}
+                {/* Said in words, not only a shade: an agent on the branch now reads apart from one that was here before. */}
+                {agentHere && (
+                  <span className="agent-working">
+                    <span className="live-dot" aria-hidden />
+                    working
+                  </span>
+                )}
               </Hint>
             ) : (
               <Hint content={<NoAgentTip row={row} />} className="agent none">
