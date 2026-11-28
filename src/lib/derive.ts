@@ -302,7 +302,7 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
     return { kind: "threads", text: "In review", fact: `${n} open ${n === 1 ? "thread" : "threads"}`, next: "resolve threads", tone: "attention" };
   }
   if (pr.isDraft) return { kind: "draft", text: "Draft", fact: agentOn ? "agent working" : `idle ${since(pr.markers.at(-1)?.at ?? pr.createdAt)}`, next: null, tone: "muted" };
-  if (agentOn) return { kind: "working", text: "Agent working", fact: null, next: null, tone: "neutral" };
+  if (agentOn) return { kind: "working", text: "Agent working", fact: "no CI yet", next: "agent working", tone: "neutral" };
   return { kind: "open", text: "Open", fact: `idle ${since(pr.markers.at(-1)?.at ?? pr.createdAt)}`, next: null, tone: "muted" };
 }
 

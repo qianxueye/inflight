@@ -212,10 +212,20 @@ pr({
   markers: [mark("enqueued", 60, "added to merge queue"), mark("ejected", 36, "ejected: failed checks", false)],
 });
 
-// In review, an agent mid-change, and a draft left alone.
+// A failure with review threads on top.
 pr({ openedMinAgo: 120, needsYou: ["review-threads"], threads: 3, spans: [run("checks", 110, { took: 15, outcome: "failure", failLane: "ts-build-test" })] });
-pr({ openedMinAgo: 20, sessions: ["s-claude-1"], spans: [] });
+
+// In review: green, held back by unresolved threads.
+pr({ openedMinAgo: 75, needsYou: ["review-threads"], threads: 2, spans: [run("checks", 65, { took: 15 })] });
+pr({ openedMinAgo: 55, needsYou: ["review-threads"], threads: 4, sessions: ["s-conductor-2"], spans: [run("checks", 45, { took: 16 })] });
+
+// Agents working: no CI yet, an agent on the branch right now.
+pr({ openedMinAgo: 30, sessions: ["s-opencode-2"], spans: [] });
+pr({ openedMinAgo: 18, sessions: ["s-claude-2"], spans: [] });
+
+// Drafts: green but still drafts.
 pr({ openedMinAgo: 130, draft: true, spans: [run("checks", 120, { took: 14 })] });
+pr({ openedMinAgo: 90, draft: true, sessions: ["s-opencode-1"], spans: [run("checks", 80, { took: 15 })] });
 
 /** A stable made-up commit per deploy, so its images line up with the PRs it shipped. */
 const demoSha = (minAgo: number) => createHash("sha1").update(`demo-${minAgo}`).digest("hex");
@@ -250,6 +260,7 @@ for (const p of pairs) p.shippedBy!.withPrs = pairs.filter((q) => q !== p).map((
 
 // Quiet: open and idle.
 pr({ openedMinAgo: 900, spans: [run("checks", 880, { took: 15 })] });
+pr({ openedMinAgo: 600, spans: [run("checks", 590, { took: 14 })] });
 
 const burst = (fromMinAgo: number, toMinAgo: number): [string, string] => [at(fromMinAgo), at(toMinAgo)];
 const prsOf = (id: string) => prs.filter((p) => p.sessionIds.includes(id));
@@ -325,6 +336,36 @@ const sessions: Session[] = [
     costUsd: 12.1,
     tokens: 41_000_000,
     contextPct: 31,
+  }),
+  session("s-opencode-2", {
+    tool: "opencode",
+    title: "Briefing edition layout",
+    folder: "gaia",
+    state: "running",
+    model: "muse-spark-1.3",
+    start: at(30),
+    end: at(0),
+    lastWords: { text: "Splitting the edition renderer so the briefing layout can be tested on its own.", at: at(0) },
+    recent: recent([["agent", "Splitting the edition renderer so the briefing layout can be tested on its own.", 0]]),
+    activity_state: "tool",
+    costUsd: null,
+    tokens: null,
+    contextPct: null,
+  }),
+  session("s-claude-2", {
+    tool: "claude-code",
+    title: "Calendar trigger window",
+    folder: "gaia",
+    state: "running",
+    model: "opus-5-5",
+    start: at(18),
+    end: at(0),
+    lastWords: { text: "Reproducing the early trigger against a recorded calendar before touching the window.", at: at(1) },
+    recent: recent([["agent", "Reproducing the early trigger against a recorded calendar before touching the window.", 1]]),
+    activity_state: "talking",
+    costUsd: 4.2,
+    tokens: 14_000_000,
+    contextPct: 12,
   }),
   session("s-opencode-1", {
     tool: "opencode",
