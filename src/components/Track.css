@@ -96,7 +96,16 @@
   overflow: hidden;
   border: 1.5px dashed color-mix(in srgb, currentColor 65%, transparent);
   border-radius: 6px;
-  background: color-mix(in srgb, currentColor 8%, transparent);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  transition: background-color 120ms var(--ease), border-color 120ms var(--ease);
+}
+/* Hovering the forecast lifts every dashed part together: a fuller fill and a brighter edge, never a thicker one. */
+.projection:hover .proj-part {
+  border-color: color-mix(in srgb, currentColor 90%, transparent);
+  background: color-mix(in srgb, currentColor 22%, transparent);
+}
+.seg-wait:not(.seg-pill):hover {
+  background: color-mix(in srgb, var(--queue) 18%, var(--rail));
 }
 .proj-part + .proj-part {
   border-left-width: 0;
@@ -128,8 +137,14 @@
   z-index: 2;
 }
 .proj-end.live {
-  background: rgba(0, 187, 255, 0.2);
+  background: color-mix(in srgb, var(--ship) 20%, var(--surface));
   color: var(--ship);
+}
+.proj-end:hover {
+  background: var(--text-4);
+}
+.proj-end.live:hover {
+  background: color-mix(in srgb, var(--ship) 34%, var(--surface));
 }
 /* Running past its usual length: the live segment itself says so. */
 .seg.running-long {

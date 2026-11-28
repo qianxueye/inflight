@@ -32,7 +32,7 @@ Hover anything: an agent's activity line (when it worked, what it committed, pus
 
 ### Top bar
 
-- **Need you**: PRs only a person can move: ready but not queued, failing with no agent on them, or holding review threads.
+- **Need you**: PRs only a person can move: ready but not queued, failing with nobody fixing them, or holding review threads.
 - **Next live**, with how far off "live in" times have been (see Estimates).
 - **Landed**, with what production runs now, image by image.
 - **Where PR time went** over the last 24 hours: ready not queued, checks, queue, red waiting on a fix, shipping.

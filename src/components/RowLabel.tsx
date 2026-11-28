@@ -42,7 +42,8 @@ function RunTip({ p, span }: { p: Progress; span: Span }) {
 function runSummary(p: Progress): string {
   if (p.failed) return `${p.failed} failed`;
   const parts = [p.running && `${p.running} running`, p.left && `${p.left} next`].filter(Boolean);
-  return parts.length ? parts.join(", ") : "done";
+  // Every group finished but the run is not closed yet: "done" would claim more than GitHub does.
+  return parts.length ? parts.join(", ") : "finishing";
 }
 
 /** One bar for the whole run, and where its job groups stand; the breakdown by kind of work is on hover. */

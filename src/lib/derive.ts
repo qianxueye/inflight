@@ -221,9 +221,9 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
       return { kind: "live", text: "Live", fact: formatClock(ms(deploy.end)), next: null, tone: "ship" };
     if (live?.kind === "deploy") return { kind: "deploying", text: "Deploying", fact: eta, next: eta, tone: "ship" };
     if (live?.kind === "verify") {
-      // Name the job master is on, so "Master build" says what it is building.
+      // Name the job master is on, so "Building" says what it is building; the bar calls this stage "Build" too.
       const step = live.lanes?.flatMap((l) => (l.end ? [] : [l.name.split(" / ").at(-1)])).at(-1);
-      return { kind: "building", text: "Master build", fact: step ? `on ${step}` : eta, next: eta, tone: "ship" };
+      return { kind: "building", text: "Building", fact: step ? `on ${step}` : eta, next: eta, tone: "ship" };
     }
     if (awaitingMasterRun(pr, now))
       return {
@@ -292,7 +292,7 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
     return {
       kind: "green",
       text: "Green",
-      fact: wait ? `green for ${wait}` : null,
+      fact: wait ? `ready for ${wait}` : null,
       next: blocked ? `lands with #${parent!.number}'s stack` : "ready for the queue",
       tone: "ready",
     };
@@ -445,11 +445,12 @@ function sectionSummary(key: SectionKey, rows: Row[], now: number): string | nul
     const last = Math.max(...rows.map((r) => r.forecast.landsAt ?? 0));
     return last ? `all live ${formatEta(last, now)}` : null;
   }
-  if (key === "ready") return `longest green for ${formatDuration(now - waitStart(first))}`;
+  if (key === "ready") return `longest ready for ${formatDuration(now - waitStart(first))}`;
   if (key === "checks") return first.status.next;
   if (key === "failing") {
     const alone = rows.filter((r) => r.status.tone === "danger").length;
-    return alone ? `${alone} with no agent on it` : "agents on all of them";
+    // Counts PRs nobody is on right now, whether they never had an agent or theirs is idle or on another branch.
+    return alone ? `${alone} nobody is fixing` : "agents on all of them";
   }
   if (key === "review") return `${rows.reduce((n, r) => n + r.pr.unresolvedThreads, 0)} open threads`;
   if (key === "landed") {

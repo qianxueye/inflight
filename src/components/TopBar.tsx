@@ -66,7 +66,7 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
 export function TopBar({ summary, now, wall, refresh, registry, split, accuracy, fresh, group, order, onGroup, onOrder, onZoom, onNow, onJump, onRefresh }: Props) {
   const { ready, failing, review } = summary.needYou;
   const needs = ready + failing + review;
-  const parts = [ready && `${ready} to queue`, failing && `${failing} failing, no agent`, review && `${review} in review`].filter(Boolean);
+  const parts = [ready && `${ready} to queue`, failing && `${failing} failing, nobody fixing`, review && `${review} in review`].filter(Boolean);
   return (
     <header className="topbar">
       <Hint

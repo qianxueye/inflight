@@ -21,7 +21,7 @@ export const SUMMARY_MEANING: Partial<Record<SectionKey, string>> = {
   queue: "When the last PR in the queue should be live, merging in queue order.",
   ready: "The PR that has waited longest since its checks passed.",
   checks: "When the soonest of these runs should finish.",
-  failing: "How many failing PRs have no agent on this Mac working on them.",
+  failing: "How many failing PRs nobody is fixing right now: no agent on this Mac, or one that is idle or on another branch.",
   review: "Unresolved review threads across these PRs.",
   landed: "When the most recent deploy finished.",
 };

@@ -100,7 +100,7 @@ export function DetailPanel({ row, snap, now, onClose, onOpenRun }: Props) {
                 <span className="path-dot hollow" style={{ borderColor: STAGE_INK[f.kind] }} />
                 <span className="path-main">
                   <span className="path-line">
-                    <span className="path-label muted">{f.kind === "verify" ? "Master build" : f.kind === "deploy" ? "Live" : f.kind === "queue" ? "Merges" : "Checks finish"}</span>
+                    <span className="path-label muted">{f.kind === "verify" ? "Build" : f.kind === "deploy" ? "Live" : f.kind === "queue" ? "Merges" : "Checks finish"}</span>
                     <span className="path-time num">{formatEta(f.end, now)}</span>
                   </span>
                 </span>
