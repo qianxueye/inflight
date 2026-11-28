@@ -149,8 +149,7 @@ export async function collectRegistry(masterShas: string[], cache: RegistryCache
   const live: LiveImage[] = [];
   await Promise.all(
     IMAGES.map(async (img) => {
-      const token = await tokenFor(img.repo);
-      const health = await healthOf(img.kind);
+      const [token, health] = await Promise.all([tokenFor(img.repo), healthOf(img.kind)]);
       const latest = await digestOf(token, img.repo, "latest");
       const liveIdentity = new Set((await identityOf(token, img.repo, latest)).identity);
       const cachedTags = cache.tags.get(img.repo);
