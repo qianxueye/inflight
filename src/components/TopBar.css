@@ -47,7 +47,7 @@
   overflow: hidden;
   /* On a narrow display the last item fades out instead of being cut mid-word. */
   mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
-  color: var(--prod);
+  color: var(--ship);
 }
 .tb-next .tb-label {
   color: var(--text);
@@ -62,7 +62,7 @@
   font-weight: 500;
 }
 .tb-landed .tb-n {
-  color: var(--prod);
+  color: var(--ship);
 }
 .tb-controls {
   display: flex;

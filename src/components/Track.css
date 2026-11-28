@@ -90,7 +90,7 @@
 
 /* Sitting in the merge queue with nothing building it: the queue's colour, faint, so the wait itself is visible. */
 .seg-wait {
-  background: color-mix(in srgb, var(--queue) 10%, transparent);
+  background: color-mix(in srgb, var(--queue) 10%, var(--surface-2));
   color: color-mix(in srgb, var(--queue) 80%, var(--text-3));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--queue) 22%, transparent);
 }
@@ -196,7 +196,7 @@
   background: var(--pr-merged);
 }
 .marker-deployed {
-  background: var(--prod);
+  background: var(--ship);
   border-radius: 50%;
   transform: none;
 }

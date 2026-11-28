@@ -26,7 +26,7 @@
   font-weight: 560;
 }
 .image-state.s-live {
-  color: var(--prod);
+  color: var(--ship);
 }
 .image-state.s-waiting {
   color: var(--attention);

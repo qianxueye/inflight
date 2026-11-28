@@ -159,7 +159,7 @@ export function ForecastTip({ forecast, pr, snap, now }: { forecast: Forecast; p
     <Tip
       mark={{ kind: "projection", stage: first.kind, overdue: first.overdue }}
       title={forecast.landsAt ? `Live ${formatEta(forecast.landsAt, now)}` : `Checks done ${formatEta(first.end, now)}`}
-      tone={first.overdue ? "var(--attention)" : forecast.landsAt ? "var(--prod)" : undefined}
+      tone={first.overdue ? "var(--attention)" : forecast.landsAt ? "var(--ship)" : undefined}
       state={first.overdue ? "slower than usual" : "estimate"}
       lead={lead}
       facts={[
@@ -295,7 +295,7 @@ export function DeployTip({ deploy }: { deploy: Deploy }) {
       wide
       mark={{ kind: "deploy" }}
       title="Deployed to production"
-      tone="var(--prod)"
+      tone="var(--ship)"
       state={formatClock(deploy.at)}
       facts={[["Deploy took", formatDuration(deploy.at - deploy.start)], ["Commit", deploy.sha.slice(0, 7)], ...targets]}
       sections={[

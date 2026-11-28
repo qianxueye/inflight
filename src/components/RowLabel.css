@@ -44,29 +44,28 @@
 .agent.live {
   color: var(--text-2);
 }
-.agent-working {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--pr-open);
-  font-weight: 560;
+/* Light sweeping across the title while the agent works; still and bright for anyone who turns motion off. */
+.shimmer {
+  background: linear-gradient(90deg, var(--text-3) 0%, var(--text-3) 35%, var(--text) 50%, var(--text-3) 65%, var(--text-3) 100%);
+  background-size: 250% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: shimmer 2.4s linear infinite;
 }
-.live-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  animation: live-pulse 1.6s ease-in-out infinite;
-}
-@keyframes live-pulse {
-  50% {
-    opacity: 0.35;
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -150% 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .live-dot {
+  .shimmer {
     animation: none;
+    background: none;
+    color: var(--text);
   }
 }
 .agent.none {
@@ -132,38 +131,30 @@
 }
 
 /* Stacked PRs are joined by one continuous line, like a branch in a git graph. */
+/* A stack as a git graph: the PR icons are its nodes, joined by one thin line in the stack's colour that stops just
+   short of each icon. The line sits on the icon column's centre (30px padding + half the 18px column). */
 .stack-line {
   position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 30px;
+  inset: 0 auto 0 38px;
+  width: 2px;
   pointer-events: none;
 }
 .stack-up,
 .stack-down {
   position: absolute;
-  left: 14px;
+  left: 0;
   width: 2px;
+  border-radius: 1px;
   background: var(--stack);
+  opacity: 0.75;
 }
 .stack-up {
   top: 0;
-  height: 50%;
+  bottom: calc(50% + 13px);
 }
 .stack-down {
-  top: 50%;
+  top: calc(50% + 13px);
   bottom: 0;
-}
-.stack-node {
-  position: absolute;
-  left: 11px;
-  top: calc(50% - 4px);
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--stack);
-  box-shadow: 0 0 0 3px var(--surface);
 }
 
 .row-label.history {

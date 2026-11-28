@@ -110,7 +110,6 @@ function StackLine({ above, below }: { above: boolean; below: boolean }) {
     <span className="stack-line" aria-hidden="true">
       {above && <span className="stack-up" />}
       {below && <span className="stack-down" />}
-      <span className="stack-node" />
     </span>
   );
 }
@@ -153,15 +152,9 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
             (lead ? (
               <Hint content={<AgentTip session={lead} pr={pr} now={ms(snap.generatedAt)} />} className={`agent${agentHere ? " live" : ""}`}>
                 <ToolIcon tool={lead.tool} size={16} />
-                <span className="truncate">{lead.title}</span>
+                {/* An agent on the branch now has its title shimmer, so it reads apart from one that worked here before. */}
+                <span className={`truncate${agentHere ? " shimmer" : ""}`}>{lead.title}</span>
                 {row.sessions.length > 1 && <span className="more num">+{row.sessions.length - 1}</span>}
-                {/* Said in words, not only a shade: an agent on the branch now reads apart from one that was here before. */}
-                {agentHere && (
-                  <span className="agent-working">
-                    <span className="live-dot" aria-hidden />
-                    working
-                  </span>
-                )}
               </Hint>
             ) : (
               <Hint content={<NoAgentTip row={row} />} className="agent none">

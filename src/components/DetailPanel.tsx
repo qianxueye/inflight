@@ -48,8 +48,8 @@ export function DetailPanel({ row, snap, now, onClose, onOpenRun }: Props) {
   const hookTime = local.filter((m) => m.kind === "commit").reduce((a, m) => a + (m.durationMs ?? 0), 0);
   return (
     <aside className="panel" aria-label={`PR ${pr.number}`}>
+      {/* The header is the panel's own child, so it sticks for the whole scroll, not just while its box is in view. */}
       <header className="panel-head">
-        <div className="panel-sticky">
         <div className="panel-meta">
           <PrStateIcon pr={pr} />
           <PrLink n={pr.number} className="panel-number" />
@@ -68,7 +68,6 @@ export function DetailPanel({ row, snap, now, onClose, onOpenRun }: Props) {
             </span>
             {status.next && !status.fact?.includes(status.next) && <span className="callout-next">Next: {status.next}</span>}
           </span>
-        </div>
         </div>
         <div className="panel-links">
           <a href={pr.url} target="_blank" rel="noreferrer">

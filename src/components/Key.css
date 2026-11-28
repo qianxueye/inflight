@@ -57,7 +57,7 @@
   background: var(--pr-merged);
 }
 .ksw-marker.marker-deployed {
-  background: var(--prod);
+  background: var(--ship);
   border-radius: 50%;
   transform: none;
 }
@@ -94,6 +94,6 @@
   width: 20px;
   height: 20px;
   border-radius: 7px;
-  background: color-mix(in srgb, var(--prod) 18%, transparent);
-  color: var(--prod);
+  background: color-mix(in srgb, var(--ship) 18%, transparent);
+  color: var(--ship);
 }

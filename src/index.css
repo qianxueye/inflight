@@ -29,9 +29,8 @@
 
   --attention: #f0b24a;
   --danger: #ef5b60;
-  /* Green means passed or working; production has its own navy-leaning blue, apart from the sky-blue deploy. */
+  /* Green means passed or working; production (deploying and live) is the ship blue. */
   --live: #52cf91;
-  --prod: #5b8bff;
   --queue: #9aa1ff;
   --ship: #00bbff;
   /* Master's build: turquoise, so it reads apart from the blue deploy that follows it. */
@@ -43,11 +42,13 @@
   /* Local checks: a warm grey, so they never read as the agent's activity line. */
   --stage-local: #3d342b;
   --stage-checks: #30323a;
-  --stage-ready: rgba(95, 200, 143, 0.11);
-  --stage-queue: rgba(154, 161, 255, 0.22);
-  --stage-verify: rgba(45, 212, 191, 0.22);
-  --stage-deploy: rgba(0, 187, 255, 0.24);
-  --stage-failure: rgba(239, 91, 96, 0.22);
+  /* Solid fills, each stage's colour mixed into the bar's own surface: a see-through fill let the bar's outline show
+     around every stage as if each had a border of its own. */
+  --stage-ready: color-mix(in srgb, var(--pr-open) 11%, var(--surface-2));
+  --stage-queue: color-mix(in srgb, var(--queue) 22%, var(--surface-2));
+  --stage-verify: color-mix(in srgb, var(--build) 22%, var(--surface-2));
+  --stage-deploy: color-mix(in srgb, var(--ship) 24%, var(--surface-2));
+  --stage-failure: color-mix(in srgb, var(--danger) 22%, var(--surface-2));
 
   --radius: 16px;
   --radius-sm: 8px;
@@ -123,9 +124,6 @@ a {
 }
 .tone-danger {
   color: var(--danger);
-}
-.tone-prod {
-  color: var(--prod);
 }
 .tone-live {
   color: var(--live);
