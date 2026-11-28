@@ -7,7 +7,24 @@ import type { LocalEvent } from "./sessions.ts";
 
 export const REPO = "theexperiencecompany/gaia";
 const QUEUE_BRANCH = /^gh-readonly-queue\/master\/pr-(\d+)-([0-9a-f]{40})$/;
-export const DEPLOY_JOB = /trigger-deploy \/ deploy$|^deploy-web/;
+const DEPLOY_JOB = /trigger-deploy \/ deploy$|^deploy-web/;
+
+/**
+ * A master run's deploy as one stretch: from the first deploy job's start to the last one's end, across web on
+ * Cloudflare and the backend on Swarm. Skipped jobs never deployed anything and are left out; null when none ran.
+ */
+export function deployWindow(jobs: GhJob[]): { start: string; end: string | null; outcome: Outcome; jobs: GhJob[] } | null {
+  const ran = jobs.filter((j) => DEPLOY_JOB.test(j.name) && j.started_at && j.conclusion !== "skipped");
+  if (!ran.length) return null;
+  const outcomes = ran.map((j) => outcome(j.status, j.conclusion));
+  const done = ran.every((j) => j.completed_at);
+  return {
+    start: ran.map((j) => j.started_at!).sort()[0],
+    end: done ? ran.map((j) => j.completed_at!).sort().at(-1)! : null,
+    outcome: outcomes.includes("failure") ? "failure" : outcomes.includes("running") || outcomes.includes("queued") ? "running" : outcomes.includes("cancelled") ? "cancelled" : "success",
+    jobs: ran,
+  };
+}
 const RELEASE_BRANCH_PREFIX = "release-please--";
 
 /** Everything GitHub contributes to a snapshot, collected on the server. */
@@ -160,8 +177,8 @@ function buildPr(
       });
     if (master) {
       const mj = jobs(master);
-      const deploy = mj.find((j) => DEPLOY_JOB.test(j.name) && j.started_at && j.conclusion !== "skipped");
-      const verifyEnd = deploy?.started_at ?? runEnd(master, mj);
+      const deploy = deployWindow(mj);
+      const verifyEnd = deploy?.start ?? runEnd(master, mj);
       spans.push({
         kind: "verify",
         start: master.run_started_at,
@@ -172,18 +189,16 @@ function buildPr(
         lanes: lanes(mj.filter((j) => !DEPLOY_JOB.test(j.name))),
       });
       if (deploy) {
-        const o = outcome(deploy.status, deploy.conclusion);
         spans.push({
           kind: "deploy",
-          start: deploy.started_at!,
-          end: deploy.completed_at,
-          outcome: o,
+          start: deploy.start,
+          end: deploy.end,
+          outcome: deploy.outcome,
           label: "Deploy",
           url: master.html_url,
-          lanes: lanes(mj.filter((j) => DEPLOY_JOB.test(j.name))),
+          lanes: lanes(deploy.jobs),
         });
-        if (deploy.completed_at && o === "success")
-          markers.push({ kind: "deployed", at: deploy.completed_at, label: "live in production", ok: true });
+        if (deploy.end && deploy.outcome === "success") markers.push({ kind: "deployed", at: deploy.end, label: "live in production", ok: true });
       }
     }
   }

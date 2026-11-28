@@ -117,8 +117,9 @@
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
 }
+/* Slow is a heads-up, not a failure: amber, and red stays for runs that broke. */
 .proj-part.overdue {
-  color: var(--danger) !important;
+  color: var(--attention) !important;
 }
 .proj-label {
   padding: 0 8px;
@@ -146,7 +147,7 @@
 }
 /* Running past its usual length: the live segment itself says so. */
 .seg.running-long {
-  box-shadow: inset -3px 0 0 var(--danger);
+  box-shadow: inset -3px 0 0 var(--attention);
 }
 
 /* What happens next, said where the rail ends: the one instruction a glance should carry away. */

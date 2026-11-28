@@ -34,3 +34,10 @@
 .image-state.s-replaced {
   color: var(--text-3);
 }
+.image-state.s-down {
+  max-width: 220px;
+  overflow: hidden;
+  color: var(--danger);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

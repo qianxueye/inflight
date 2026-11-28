@@ -220,16 +220,25 @@ export interface ImageBuild {
   createdAt: string | null;
   sizeBytes: number | null;
   platforms: string[];
-  /** The same image production runs now (the registry's :latest moves only after a deploy). */
+  /** Production runs this image now, by its health endpoint's commit where it has one, else the registry's :latest. */
   live: boolean;
 }
 
-/** What production runs for one image: its :latest, and the tag it was built as when that is in the window. */
+/**
+ * What production runs for one image. "health" is the service itself reporting the commit it runs; "registry" is the
+ * image :latest names, which the deploy moves only once it succeeds, so it lags a deploy in progress.
+ */
 export interface LiveImage {
   repo: string;
   kind: ImageKind;
   label: string;
-  digest: string;
+  source: "health" | "registry";
+  /** The commit it runs, as the health endpoint reports it; null where it has none. */
+  commit: string | null;
+  /** The health endpoint's own word ("online", "ok"), or why it could not be read. */
+  status: string | null;
+  healthy: boolean | null;
+  /** The release tag it was built as, when that build is in the window. */
   tag: string | null;
 }
 

@@ -38,7 +38,7 @@ export function meaning(mark: KeyMark): string {
   }
   if (mark.kind === "projection")
     return mark.overdue
-      ? "Red dashes: expected next, but this stage is already slower than 9 in 10 recent runs"
+      ? "Amber dashes: expected next, but this stage is already slower than 9 in 10 recent runs"
       : "Dashes: what is expected next, each stage in its own colour, ending where the PR should be live";
   if (mark.kind === "marker") return mark.ok ? MARKER_MEANING[mark.marker] : `${MARKER_MEANING[mark.marker]}, which failed`;
   if (mark.kind === "activity") return "The line under the bar: an agent working on this branch; bright while it works";

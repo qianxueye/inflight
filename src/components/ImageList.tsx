@@ -60,7 +60,10 @@ export function BuiltImages({ builds, registry }: { builds: ImageBuild[]; regist
   );
 }
 
-/** What production runs right now, image by image. */
+/** Where the board learned what an image runs: the service saying so, or the registry's last deployed tag. */
+const SOURCE_NOTE: Record<LiveImage["source"], string> = { health: "reported by the service", registry: "per the registry" };
+
+/** What production runs right now, image by image, and how the board knows. */
 export function LiveImages({ live }: { live: LiveImage[] }) {
   return (
     <div className="image-list">
@@ -68,9 +71,15 @@ export function LiveImages({ live }: { live: LiveImage[] }) {
         <div key={l.repo} className="image-row">
           <ImageIcon kind={l.kind} />
           <span className="image-name">{l.label}</span>
-          <span className="image-tag num">{l.tag ? shortTag(l.tag) : "built before the window"}</span>
-          <span className="image-meta" />
-          <span className="image-state s-live">live</span>
+          <span className="image-tag num">{l.tag ? shortTag(l.tag) : l.commit ? l.commit.slice(0, 7) : "built before the window"}</span>
+          <span className="image-meta">{SOURCE_NOTE[l.source]}</span>
+          {l.healthy === false ? (
+            <span className="image-state s-down">
+              {l.status}
+            </span>
+          ) : (
+            <span className="image-state s-live">{l.source === "health" ? (l.status ?? "running") : "deployed"}</span>
+          )}
         </div>
       ))}
     </div>

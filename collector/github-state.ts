@@ -1,5 +1,5 @@
 import type { StageMedians } from "../src/model.ts";
-import { DEPLOY_JOB, type GithubData, quantile, REPO } from "./assemble.ts";
+import { deployWindow, type GithubData, quantile, REPO } from "./assemble.ts";
 import { fetchPrs, type GhJob, type GhRun, listCiRuns, listJobs, listPrNumbers, pool } from "./github.ts";
 import type { Progress } from "./refresh-progress.ts";
 import { collectRegistry, emptyRegistryCache, type RegistryCache } from "./registry.ts";
@@ -30,11 +30,12 @@ async function stageStats(jobsOf: (r: GhRun) => Promise<GhJob[]>): Promise<{ med
   const master = runs.filter((r) => r.event === "push" && r.head_branch === "master").slice(0, 25);
   const split = await pool(master, 6, async (r) => {
     const jobs = await jobsOf(r);
-    const deploy = jobs.find((j) => DEPLOY_JOB.test(j.name) && j.started_at && j.completed_at);
-    if (!deploy) return null;
+    // Timed the same way the board draws a deploy; a skipped job's one-second stamps once made "usually 0s".
+    const deploy = deployWindow(jobs);
+    if (!deploy?.end || deploy.outcome !== "success") return null;
     return {
-      verify: (Date.parse(deploy.started_at!) - Date.parse(r.run_started_at)) / 1000,
-      deploy: (Date.parse(deploy.completed_at!) - Date.parse(deploy.started_at!)) / 1000,
+      verify: (Date.parse(deploy.start) - Date.parse(r.run_started_at)) / 1000,
+      deploy: (Date.parse(deploy.end) - Date.parse(deploy.start)) / 1000,
     };
   });
   const s = split.filter((x): x is { verify: number; deploy: number } => x !== null);

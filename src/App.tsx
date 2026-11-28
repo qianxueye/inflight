@@ -12,7 +12,6 @@ import { loadViewPrefs, saveViewPrefs } from "./lib/view-prefs.ts";
 import { HOUR, makeScale, MINUTE, ms } from "./lib/time.ts";
 import type { RefreshState, Snapshot } from "./model.ts";
 
-const FUTURE = 3 * HOUR;
 /** On load the board shows this much history, so a second display needs no scrolling. */
 const MIN_PX_PER_MIN = 0.3;
 const MAX_PX_PER_MIN = 24;
@@ -65,7 +64,9 @@ function Board({ snap, stream, refresh, loadError, onRefresh }: { snap: Snapshot
     anchor.current = { t: fit.from, offset: 0 };
   }, [pxPerMin, fit]);
 
-  const scale = useMemo(() => makeScale(start, now + FUTURE, pxPerMin ?? 1), [start, now, pxPerMin]);
+  // The timeline ends where the last expected live time and its label end; there is nothing to scroll to past that.
+  const end = fit.to + (END_LABEL_PX / (pxPerMin ?? 1)) * MINUTE;
+  const scale = useMemo(() => makeScale(start, end, pxPerMin ?? 1), [start, end, pxPerMin]);
 
   useLayoutEffect(() => {
     if (!anchor.current || !scrollRef.current || pxPerMin === null) return;

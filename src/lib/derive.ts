@@ -257,7 +257,7 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
       text: pos ? `${ordinal(pos)} in queue` : "In queue",
       fact,
       next: eta,
-      tone: f.overdueBy ? "danger" : "queue",
+      tone: f.overdueBy ? "attention" : "queue",
     };
   }
   if (live?.kind === "checks") {
@@ -267,7 +267,7 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
       text: "Checks running",
       fact: f.overdueBy ? `${formatDuration(f.overdueBy)} over usual` : end ? `done ${formatIn(end, now)}` : since(live.start),
       next: end ? `done ${formatIn(end, now)}` : null,
-      tone: f.overdueBy ? "danger" : "neutral",
+      tone: f.overdueBy ? "attention" : "neutral",
     };
   }
   const lastCi = lastSpanOf(pr, ["checks", "queue"]);

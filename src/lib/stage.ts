@@ -5,7 +5,7 @@ export const STAGE_LABEL: Record<StageKind, string> = {
   checks: "Checks",
   ready: "Not queued",
   queue: "Queue",
-  verify: "Master",
+  verify: "Build",
   deploy: "Deploy",
 };
 
@@ -23,7 +23,7 @@ export const STAGE_INK: Record<StageKind, string> = {
   checks: "var(--text-2)",
   ready: "var(--pr-open)",
   queue: "var(--queue)",
-  verify: "var(--ship)",
+  verify: "var(--build)",
   deploy: "var(--ship)",
 };
 

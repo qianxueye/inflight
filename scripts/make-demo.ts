@@ -360,7 +360,18 @@ for (const [minAgo, repos] of Object.entries(REBUILT)) {
 }
 const live = IMAGE_SET.map(([repo, kind, label]) => {
   const b = Object.values(builds).flat().find((x) => x.repo === repo && x.live);
-  return { repo, kind, label, digest: b?.digest ?? `sha256:${"0".repeat(64)}`, tag: b?.tag ?? null };
+  const reports = kind !== "voice" && kind !== "grafana";
+  const commit = Object.entries(builds).find(([, list]) => list.includes(b!))?.[0].slice(0, 8) ?? null;
+  return {
+    repo,
+    kind,
+    label,
+    source: reports ? ("health" as const) : ("registry" as const),
+    commit: reports ? commit : null,
+    status: reports ? (kind === "api" ? "online" : "ok") : null,
+    healthy: reports ? true : null,
+    tag: b?.tag ?? null,
+  };
 });
 
 const demo: Snapshot = {

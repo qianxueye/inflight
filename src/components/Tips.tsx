@@ -121,7 +121,7 @@ function RunningJobs({ span, snap, now }: { span: Span; snap: Snapshot; now: num
       const slow = usual !== undefined && took > usual * 1000;
       return (
         <div key={l.name} className="tip-job">
-          <span className={`tip-job-name${slow ? " tone-danger" : ""}`}>{l.name}</span>
+          <span className={`tip-job-name${slow ? " tone-attention" : ""}`}>{l.name}</span>
           <span className="num tip-job-time">
             {formatDuration(took)}
             {usual !== undefined && <span className="tip-dim">, usually {formatDuration(usual * 1000)}</span>}
@@ -143,7 +143,7 @@ export function ForecastTip({ forecast, pr, snap, now }: { forecast: Forecast; p
     const usual = formatDuration(snap.medians[key] * 1000);
     const slow = formatDuration(snap.p90[key] * 1000);
     lead = first.overdue ? (
-      <span className="tone-danger">
+      <span className="tone-attention">
         Running slow. {STAGE_PHRASE[live.kind]} has taken {took}; 9 in 10 finish within {slow}, and it usually takes {usual}.
       </span>
     ) : (
@@ -155,7 +155,7 @@ export function ForecastTip({ forecast, pr, snap, now }: { forecast: Forecast; p
     <Tip
       mark={{ kind: "projection", stage: first.kind, overdue: first.overdue }}
       title={forecast.landsAt ? `Live ${formatEta(forecast.landsAt, now)}` : `Checks done ${formatEta(first.end, now)}`}
-      tone={first.overdue ? "var(--danger)" : forecast.landsAt ? "var(--live)" : undefined}
+      tone={first.overdue ? "var(--attention)" : forecast.landsAt ? "var(--live)" : undefined}
       state={first.overdue ? "slower than usual" : "estimate"}
       lead={lead}
       facts={[

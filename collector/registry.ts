@@ -1,6 +1,18 @@
 import type { ImageBuild, ImageKind, LiveImage, Registry } from "../src/model.ts";
 
 const REGISTRY = "https://ghcr.io";
+/** Production answers health checks with the commit it runs; deploy.sh verify-commit reads the same endpoints. */
+const PROD_ORIGIN = "https://api.heygaia.io";
+const HEALTH_PATH: Partial<Record<ImageKind, string>> = {
+  api: "/health",
+  discord: "/bots/discord/health",
+  slack: "/bots/slack/health",
+  telegram: "/bots/telegram/health",
+  whatsapp: "/bots/whatsapp/health",
+  imessage: "/bots/imessage/health",
+};
+/** Commits are compared on the short form both a release tag and a health endpoint carry. */
+const SHORT_SHA = 7;
 const NAMESPACE = "theexperiencecompany";
 /** The images production runs, the way scripts/ci/lib/image-repos.sh lists them. */
 export const IMAGES: Array<{ repo: string; kind: ImageKind; label: string }> = [
@@ -106,6 +118,27 @@ async function detailsOf(token: string, repo: string, digest: string): Promise<D
   return { createdAt: config?.created ?? null, sizeBytes, platforms, identity };
 }
 
+interface Health {
+  commit: string | null;
+  status: string;
+  healthy: boolean;
+}
+
+/** What a service reports about itself. A health check that fails is reported as such, never as "not live". */
+async function healthOf(kind: ImageKind): Promise<Health | null> {
+  const path = HEALTH_PATH[kind];
+  if (!path) return null;
+  try {
+    const res = await fetch(`${PROD_ORIGIN}${path}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    if (!res.ok) return { commit: null, status: `health check answered ${res.status}`, healthy: false };
+    const body = (await res.json()) as { status?: string; commit?: string };
+    return { commit: body.commit ?? null, status: body.status ?? "answered", healthy: body.status === "online" || body.status === "ok" };
+  } catch (e) {
+    // Production being unreachable is a fact to show on the board, not a reason to fail the whole refresh.
+    return { commit: null, status: `health check failed: ${e instanceof Error ? e.message : String(e)}`, healthy: false };
+  }
+}
+
 /** A commit's tag in a repo: the release tag "YYMM.DD.<sha7>", or the full sha where the image is tagged by commit. */
 const tagForCommit = (tags: string[], sha: string): string | undefined =>
   tags.find((t) => t.endsWith(`.${sha.slice(0, 7)}`) && /^\d{4}\.\d+\./.test(t)) ?? tags.find((t) => t === sha);
@@ -117,6 +150,7 @@ export async function collectRegistry(masterShas: string[], cache: RegistryCache
   await Promise.all(
     IMAGES.map(async (img) => {
       const token = await tokenFor(img.repo);
+      const health = await healthOf(img.kind);
       const latest = await digestOf(token, img.repo, "latest");
       const liveIdentity = new Set((await identityOf(token, img.repo, latest)).identity);
       const cachedTags = cache.tags.get(img.repo);
@@ -131,12 +165,20 @@ export async function collectRegistry(masterShas: string[], cache: RegistryCache
           cache.digests.set(key, digest);
           const details = cache.details.get(digest) ?? (await detailsOf(token, img.repo, digest));
           cache.details.set(digest, details);
-          const isLive = details.identity.some((d) => liveIdentity.has(d));
+          // A service that reports its commit is the truth; :latest only moves once a deploy has finished.
+          const isLive = health?.commit ? sha.startsWith(health.commit.slice(0, SHORT_SHA)) : details.identity.some((d) => liveIdentity.has(d));
           return { sha, build: { ...img, tag, digest, createdAt: details.createdAt, sizeBytes: details.sizeBytes, platforms: details.platforms, live: isLive } };
         }),
       );
       for (const f of found) if (f) (builds[f.sha] ??= []).push(f.build);
-      live.push({ ...img, digest: latest, tag: found.find((f) => f?.build.live)?.build.tag ?? null });
+      live.push({
+        ...img,
+        source: health ? "health" : "registry",
+        commit: health?.commit ?? null,
+        status: health?.status ?? null,
+        healthy: health?.healthy ?? null,
+        tag: found.find((f) => f?.build.live)?.build.tag ?? null,
+      });
     }),
   );
   for (const list of Object.values(builds)) list.sort((a, b) => IMAGES.findIndex((i) => i.repo === a.repo) - IMAGES.findIndex((i) => i.repo === b.repo));

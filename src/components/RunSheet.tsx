@@ -94,11 +94,11 @@ const Node = memo(function Node({ n, now, x, y, upstreamFailed, dim, onFocus }: 
       <div className="node-top">
         <NodeIcon status={n.status} />
         <Truncate text={n.label} className="node-name" />
-        {took !== null && <span className={`node-time num${slow ? " tone-danger" : ""}`}>{formatDuration(took)}</span>}
+        {took !== null && <span className={`node-time num${slow ? " tone-attention" : ""}`}>{formatDuration(took)}</span>}
       </div>
       <div className="node-sub">
         <Truncate text={sub} className={n.failed.length ? "tone-danger" : ""} />
-        {slow && usual && <span className="num tone-danger">{(took! / usual).toFixed(1)}×</span>}
+        {slow && usual && <span className="num tone-attention">{(took! / usual).toFixed(1)}×</span>}
       </div>
       {took !== null && (
         <span className="node-bar">

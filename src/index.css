@@ -32,15 +32,17 @@
   --live: #52cf91;
   --queue: #9aa1ff;
   --ship: #00bbff;
+  /* Master's build: turquoise, so it reads apart from the blue deploy that follows it. */
+  --build: #2dd4bf;
   --pr-open: #5fc88f;
   --pr-merged: #b58cff;
   --now: #ededf0;
 
   --stage-local: #2a2a31;
   --stage-checks: #30323a;
-  --stage-ready: rgba(95, 200, 143, 0.14);
+  --stage-ready: rgba(95, 200, 143, 0.11);
   --stage-queue: rgba(154, 161, 255, 0.22);
-  --stage-verify: rgba(0, 187, 255, 0.14);
+  --stage-verify: rgba(45, 212, 191, 0.22);
   --stage-deploy: rgba(0, 187, 255, 0.24);
   --stage-failure: rgba(239, 91, 96, 0.22);
 
