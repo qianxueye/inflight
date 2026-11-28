@@ -1,9 +1,9 @@
-import type { Pr, Session, Snapshot, Span, StageKind } from "../model.ts";
+import type { Lane, Pr, Session, Snapshot, Span, StageKind } from "../model.ts";
 import { SECTION_MEANING, SUMMARY_MEANING } from "./explain.ts";
 import { buildFlow, estimateEnd, type Progress, progressOf } from "./flow.ts";
 import { GATE_JOB, MEDIAN_OF } from "./stage.ts";
 import { formatClock, formatDuration, formatEta, formatIn, ms } from "./time.ts";
-import { leadSession, TOOL_NAME, workingOn } from "./tools.ts";
+import { agentOnBranch, leadSession, TOOL_NAME } from "./tools.ts";
 
 export type Tone = "neutral" | "attention" | "ready" | "danger" | "live" | "queue" | "ship" | "muted";
 
@@ -210,7 +210,7 @@ function applyQueueOrder(rows: Row[], now: number, snap: Snapshot): void {
 const ordinal = (n: number): string => (n === 1 ? "1st" : n === 2 ? "2nd" : n === 3 ? "3rd" : `${n}th`);
 
 function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent: Pr | undefined, ahead: number | null): Omit<Status, "brief"> {
-  const agentOn = sessions.some((s) => workingOn(s, pr.branch));
+  const agentOn = agentOnBranch(sessions, pr.branch, pr.local);
   const live = runningSpan(pr);
   const since = (iso: string) => formatDuration(now - ms(iso));
   const eta = f.landsAt ? `live ${formatIn(f.landsAt, now)}` : null;
@@ -562,6 +562,12 @@ export interface Summary {
   lastDeploy: number | null;
 }
 
+/** When a landed PR went live, or merged for one that never deployed. */
+const liveAt = (r: Row): number => {
+  const d = lastSpanOf(r.pr, ["deploy"]);
+  return d?.end && d.outcome === "success" ? ms(d.end) : ms(r.pr.mergedAt ?? r.pr.createdAt);
+};
+
 export function summarize(rows: Row[]): Summary {
   const inSection = (k: SectionKey) => rows.filter((r) => sectionOf(r) === k);
   const deploys = rows.flatMap((r) => {
@@ -588,7 +594,9 @@ export function summarize(rows: Row[]): Summary {
       )
       .sort((a, b) => a.at - b.at || a.position - b.position),
     landed: landed.length,
-    landedPrs: landed.map((r) => item(r, r.status.kind === "live" ? `live at ${r.status.fact}` : r.status.fact)),
+    landedPrs: landed
+      .toSorted((a, b) => liveAt(b) - liveAt(a))
+      .map((r) => item(r, r.status.kind === "live" ? `live at ${r.status.fact}` : r.status.fact)),
     lastDeploy: deploys.length ? Math.max(...deploys.map((d) => ms(d.end!))) : null,
   };
 }
@@ -597,6 +605,10 @@ export interface Deploy {
   at: number;
   start: number;
   url: string;
+  /** The master commit it deployed, which names the images it shipped. */
+  sha: string;
+  /** The deploy jobs: web on Cloudflare, backend on the Swarm host. */
+  jobs: Lane[];
   prs: Array<{ number: number; title: string }>;
 }
 
@@ -606,7 +618,7 @@ export function deploys(rows: Row[]): Deploy[] {
   for (const r of rows) {
     const d = lastSpanOf(r.pr, ["deploy"]);
     if (!r.pr.shippedBy || d?.outcome !== "success" || !d.end) continue;
-    const entry = byRun.get(r.pr.shippedBy.runId) ?? { at: ms(d.end), start: ms(d.start), url: r.pr.shippedBy.url, prs: [] };
+    const entry = byRun.get(r.pr.shippedBy.runId) ?? { at: ms(d.end), start: ms(d.start), url: r.pr.shippedBy.url, sha: r.pr.shippedBy.sha, jobs: d.lanes ?? [], prs: [] };
     entry.prs.push({ number: r.pr.number, title: r.pr.title });
     byRun.set(r.pr.shippedBy.runId, entry);
   }

@@ -1,6 +1,7 @@
 import { calibration, errorBand, samples } from "../src/lib/backtest.ts";
+import { agentOnBranch } from "../src/lib/tools.ts";
 import { type EstimateLog, track } from "./accuracy.ts";
-import type { Lane, LocalBranch, Marker, NeedsYou, Outcome, Pr, Session, Snapshot, Span, StageMedians, WorkflowJob } from "../src/model.ts";
+import type { Lane, LocalBranch, Marker, NeedsYou, Outcome, Pr, Registry, Session, Snapshot, Span, StageMedians, WorkflowJob } from "../src/model.ts";
 import type { GhJob, GhRun, GqlPr } from "./github.ts";
 import type { LocalEvent } from "./sessions.ts";
 
@@ -19,6 +20,8 @@ export interface GithubData {
   workflow: WorkflowJob[];
   /** When this was last confirmed against GitHub: a full read or a webhook patch. */
   fetchedAt: string;
+  /** The production images each master commit built, and which of them are live, read from GHCR. */
+  registry: Registry;
 }
 
 /** Everything this Mac contributes: agent sessions, what they ran, and each worktree's branch state. Plain JSON, so it can be posted. */
@@ -206,7 +209,11 @@ function buildPr(
   const needsYou: NeedsYou[] = [];
   const open = g.state === "OPEN" && !g.isDraft;
   const onPr = new Set(sessionIds);
-  const agentLive = sessions.sessions.some((s) => onPr.has(s.id) && s.state === "running" && s.branch === g.headRefName);
+  const agentLive = agentOnBranch(
+    sessions.sessions.filter((s) => onPr.has(s.id)),
+    g.headRefName,
+    sessions.branches[g.headRefName] ?? null,
+  );
   if (waitingToQueue) needsYou.push("ready-to-merge");
   if (open && lastCi?.outcome === "failure" && !agentLive) needsYou.push("failed-unattended");
   if (open && unresolved > 0) needsYou.push("review-threads");
@@ -250,7 +257,7 @@ function linkShipping(built: Built[]): void {
     const ship = shipper.get(b.pr.number);
     if (!ship) continue;
     const withPrs = [...shipper].flatMap(([n, r]) => (r.id === ship.id && n !== b.pr.number ? [n] : []));
-    b.pr.shippedBy = { runId: ship.id, url: ship.html_url, withPrs, outcome: outcome(ship.status, ship.conclusion) };
+    b.pr.shippedBy = { runId: ship.id, sha: ship.head_sha, url: ship.html_url, withPrs, outcome: outcome(ship.status, ship.conclusion) };
   }
 }
 
@@ -326,6 +333,7 @@ export function assemble(gh: GithubData, local: LocalData, githubError: string |
     etaBand: errorBand(replay, etaFactor),
     sources: { githubAt: gh.fetchedAt, localAt: local.collectedAt, githubError },
     accuracy: { live: null, checks: null },
+    registry: gh.registry,
   };
   if (log) snap.accuracy = track(log, snap, now);
   return snap;

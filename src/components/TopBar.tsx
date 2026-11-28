@@ -5,7 +5,8 @@ import { GROUP_LABEL, type GroupBy, ORDER_LABEL, type OrderBy, type Summary } fr
 import type { Freshness } from "../lib/freshness.ts";
 import type { TimeSplit } from "../lib/time-split.ts";
 import { formatClock, formatEta, formatIn } from "../lib/time.ts";
-import type { Accuracy, RefreshState } from "../model.ts";
+import type { Accuracy, RefreshState, Registry } from "../model.ts";
+import { LiveImages } from "./ImageList.tsx";
 import { RefreshButton } from "./RefreshButton.tsx";
 import { Hint } from "./Text.tsx";
 import { Tip } from "./Tips.tsx";
@@ -20,6 +21,7 @@ interface Props {
   /** This browser's clock, for timing a refresh that is still running. */
   wall: number;
   refresh: RefreshState | null;
+  registry: Registry;
   split: TimeSplit;
   accuracy: Accuracy;
   fresh: Freshness;
@@ -61,7 +63,7 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
   );
 }
 
-export function TopBar({ summary, now, wall, refresh, split, accuracy, fresh, group, order, onGroup, onOrder, onZoom, onNow, onJump, onRefresh }: Props) {
+export function TopBar({ summary, now, wall, refresh, registry, split, accuracy, fresh, group, order, onGroup, onOrder, onZoom, onNow, onJump, onRefresh }: Props) {
   const { ready, failing, review } = summary.needYou;
   const needs = ready + failing + review;
   const parts = [ready && `${ready} to queue`, failing && `${failing} failing, no agent`, review && `${review} in review`].filter(Boolean);
@@ -103,7 +105,14 @@ export function TopBar({ summary, now, wall, refresh, split, accuracy, fresh, gr
 
       <Hint
         className="tb-block tb-landed"
-        content={<Tip title={`${summary.landed} landed`} lead="PRs merged and live in production, newest first." list={[<PrList key="prs" prs={summary.landedPrs} />]} />}
+        content={
+          <Tip
+            title={`${summary.landed} landed`}
+            lead="PRs merged and live in production, newest first."
+            list={[<PrList key="prs" prs={summary.landedPrs} />]}
+            sections={registry.live.length ? [{ title: "Production runs now", body: <LiveImages live={registry.live} /> }] : undefined}
+          />
+        }
       >
         <span className="tb-n num">{summary.landed}</span>
         <span className="tb-label">landed</span>

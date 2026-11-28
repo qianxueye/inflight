@@ -2,6 +2,7 @@ import type { StageMedians } from "../src/model.ts";
 import { DEPLOY_JOB, type GithubData, quantile, REPO } from "./assemble.ts";
 import { fetchPrs, type GhJob, type GhRun, listCiRuns, listJobs, listPrNumbers, pool } from "./github.ts";
 import type { Progress } from "./refresh-progress.ts";
+import { collectRegistry, emptyRegistryCache, type RegistryCache } from "./registry.ts";
 import { fetchWorkflow } from "./workflow.ts";
 
 const MEDIAN_DAYS = 7;
@@ -15,9 +16,10 @@ export interface GithubCache {
   jobs: Map<number, GhJob[]>;
   stats: { at: number; value: { medians: StageMedians; p90: StageMedians } } | null;
   workflow: { at: number; value: GithubData["workflow"] } | null;
+  registry: RegistryCache;
 }
 
-export const emptyCache = (): GithubCache => ({ jobs: new Map(), stats: null, workflow: null });
+export const emptyCache = (): GithubCache => ({ jobs: new Map(), stats: null, workflow: null, registry: emptyRegistryCache() });
 
 async function stageStats(jobsOf: (r: GhRun) => Promise<GhJob[]>): Promise<{ medians: StageMedians; p90: StageMedians }> {
   const since = new Date(Date.now() - MEDIAN_DAYS * 86400_000).toISOString().slice(0, 10);
@@ -82,7 +84,8 @@ export async function collectGithub(sinceMs: number, cache: GithubCache, progres
     slow("Usual stage times (last 7 days)", cache.stats, () => stageStats(jobsOf), (value) => (cache.stats = { at: Date.now(), value })),
     slow("ci.yml job graph", cache.workflow, () => fetchWorkflow(REPO, WORKFLOW_PATH), (value) => (cache.workflow = { at: Date.now(), value })),
   ]);
-  const [gql, jobsList] = await Promise.all([
+  const masterShas = [...new Set(runs.flatMap((r) => (r.event === "push" && r.head_branch === "master" ? [r.head_sha] : [])))];
+  const [gql, jobsList, registry] = await Promise.all([
     progress.step("PR details, queue and reviews", async (note) => {
       note(`${numbers.length} PRs`);
       return fetchPrs(REPO, numbers);
@@ -99,6 +102,20 @@ export async function collectGithub(sinceMs: number, cache: GithubCache, progres
         return jobs;
       });
     }),
+    progress.step("Production images (GHCR)", async (note) => {
+      const read = await collectRegistry(masterShas, cache.registry);
+      note(`${Object.values(read.builds).flat().length} builds of ${read.live.length} images`);
+      return read;
+    }),
   ]);
-  return { sinceMs, gql, runs, jobsByRun: Object.fromEntries(runs.map((r, i) => [r.id, jobsList[i]])), stats, workflow, fetchedAt: new Date().toISOString() };
+  return {
+    sinceMs,
+    gql,
+    runs,
+    jobsByRun: Object.fromEntries(runs.map((r, i) => [r.id, jobsList[i]])),
+    stats,
+    workflow,
+    registry,
+    fetchedAt: new Date().toISOString(),
+  };
 }

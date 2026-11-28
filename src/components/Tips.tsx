@@ -1,19 +1,21 @@
 import type { ReactNode } from "react";
 import { type Deploy, type Forecast, runningSpan } from "../lib/derive.ts";
 import { type FlowNode, typicalOf } from "../lib/flow.ts";
+import { useSnapshot } from "../lib/context.ts";
 import { STAGE_PHRASE } from "../lib/explain.ts";
 import { MEDIAN_OF, OUTCOME_LABEL, STAGE_INK, STAGE_LABEL } from "../lib/stage.ts";
 import { formatClock, formatDuration, formatEta, ms } from "../lib/time.ts";
 import { TOOL_NAME } from "../lib/tools.ts";
 import type { Lane, Marker, Outcome, Pr, Session, Snapshot, Span } from "../model.ts";
 import type { KeyMark } from "../lib/key.ts";
+import { BuiltImages } from "./ImageList.tsx";
 import { KeyRow } from "./Key.tsx";
 import "./Tips.css";
 
 const MAX_LIST = 8;
 
 /** Every tooltip has the same skeleton: a title with its state, label/value facts, one list, and what a click does. */
-export function Tip({ title, state, tone, lead, facts, list, listTitle, hint, mark }: {
+export function Tip({ title, state, tone, lead, facts, list, listTitle, sections, hint, mark }: {
   mark?: KeyMark;
   title: ReactNode;
   /** One plain sentence on what this means, before any numbers. */
@@ -23,6 +25,8 @@ export function Tip({ title, state, tone, lead, facts, list, listTitle, hint, ma
   facts?: Array<[string, ReactNode]>;
   list?: ReactNode[];
   listTitle?: string;
+  /** Further titled blocks after the list, for a tip that has more than one kind of thing to list. */
+  sections?: Array<{ title: string; body: ReactNode }>;
   hint?: string;
 }) {
   return (
@@ -51,6 +55,12 @@ export function Tip({ title, state, tone, lead, facts, list, listTitle, hint, ma
           <div className="tip-list">{list}</div>
         </div>
       )}
+      {sections?.map((s) => (
+        <div key={s.title} className="tip-section">
+          <div className="tip-section-title">{s.title}</div>
+          {s.body}
+        </div>
+      ))}
       {hint && <div className="tip-hint">{hint}</div>}
     </div>
   );
@@ -189,18 +199,37 @@ export function ActivityTip({ session, burst }: { session: Session; burst: [stri
   );
 }
 
+/** Which half of production a deploy job puts live. */
+const DEPLOY_TARGET: Array<[RegExp, string]> = [
+  [/^deploy-web/, "Web app on Cloudflare"],
+  [/trigger-deploy/, "Backend on the Swarm host"],
+];
+
 export function DeployTip({ deploy }: { deploy: Deploy }) {
+  const snap = useSnapshot();
+  const builds = snap.registry.builds[deploy.sha] ?? [];
+  const targets = deploy.jobs.flatMap((j): Array<[string, ReactNode]> => {
+    const target = DEPLOY_TARGET.find(([re]) => re.test(j.name))?.[1];
+    return target && j.end ? [[target, `${OUTCOME_LABEL[j.outcome]} in ${formatDuration(ms(j.end) - ms(j.start))}`]] : [];
+  });
   return (
     <Tip
       mark={{ kind: "deploy" }}
       title="Deployed to production"
       tone="var(--live)"
       state={formatClock(deploy.at)}
-      facts={[
-        ["Deploy took", formatDuration(deploy.at - deploy.start)],
-        ["Shipped", `${deploy.prs.length} ${deploy.prs.length === 1 ? "PR" : "PRs"}`],
+      facts={[["Deploy took", formatDuration(deploy.at - deploy.start)], ["Commit", deploy.sha.slice(0, 7)], ...targets]}
+      sections={[
+        {
+          title: builds.length ? "Images it built" : "Images",
+          body: builds.length ? (
+            <BuiltImages builds={builds} registry={snap.registry} />
+          ) : (
+            <div className="tip-dim">No backend image was rebuilt for this commit; production kept the ones it was running.</div>
+          ),
+        },
       ]}
-      listTitle="In this deploy"
+      listTitle={`${deploy.prs.length} ${deploy.prs.length === 1 ? "PR" : "PRs"} in this deploy`}
       list={deploy.prs.map((p) => (
         <div key={p.number} className="tip-pr">
           <span className="num tip-dim">#{p.number}</span>

@@ -1,0 +1,36 @@
+.image-list {
+  display: grid;
+  grid-template-columns: 18px max-content max-content 1fr auto;
+  gap: 6px 10px;
+  align-items: center;
+}
+.image-row {
+  display: contents;
+}
+.image-icon {
+  display: grid;
+  place-items: center;
+  color: var(--text-2);
+}
+.image-name {
+  color: var(--text);
+}
+.image-tag {
+  color: var(--text-2);
+}
+.image-meta {
+  color: var(--text-3);
+}
+.image-state {
+  justify-self: end;
+  font-weight: 560;
+}
+.image-state.s-live {
+  color: var(--live);
+}
+.image-state.s-waiting {
+  color: var(--attention);
+}
+.image-state.s-replaced {
+  color: var(--text-3);
+}

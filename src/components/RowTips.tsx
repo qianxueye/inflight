@@ -1,13 +1,26 @@
+import { Loading03Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import type { ReactNode } from "react";
+import { useSnapshot } from "../lib/context.ts";
 import type { Row } from "../lib/derive.ts";
 import { agentAbsence, statusMeaning, waitingOn } from "../lib/explain.ts";
 import { formatClock, formatDuration, ms } from "../lib/time.ts";
-import { TOOL_NAME, workingOn } from "../lib/tools.ts";
-import type { Pr, Session } from "../model.ts";
+import { agentOnBranch, TOOL_NAME, workingOn } from "../lib/tools.ts";
+import type { AgentCommand, Pr, Session } from "../model.ts";
 import { ToolIcon } from "./icons.tsx";
 import { Tip } from "./Tips.tsx";
 
 const LAST_WORDS_CHARS = 160;
+
+/** A command an agent left running in the branch's worktree, and for how long. */
+function CommandLine({ command, now }: { command: AgentCommand; now: number }) {
+  return (
+    <div className="tip-agent">
+      <Loading03Icon size={14} className="spin" />
+      <span className="truncate">{command.command}</span>
+      <span className="tip-dim num">running {formatDuration(now - ms(command.startedAt))}</span>
+    </div>
+  );
+}
 
 /** One agent session in a list: its tool, its tab title, and where it is now. */
 function AgentLine({ session, pr }: { session: Session; pr: Pr }) {
@@ -27,7 +40,8 @@ function AgentLine({ session, pr }: { session: Session; pr: Pr }) {
  */
 export function StatusTip({ row, withTitle = false }: { row: Row; withTitle?: boolean }) {
   const { status, pr } = row;
-  const agentOn = row.sessions.some((s) => workingOn(s, pr.branch));
+  const agentOn = agentOnBranch(row.sessions, pr.branch, pr.local);
+  const now = ms(useSnapshot().generatedAt);
   const facts: Array<[string, ReactNode]> = [];
   if (status.fact) facts.push([status.kind === "live" ? "Live since" : "Now", status.fact]);
   if (status.next && status.next !== status.fact) facts.push(["Next", status.next]);
@@ -39,10 +53,11 @@ export function StatusTip({ row, withTitle = false }: { row: Row; withTitle?: bo
       state={withTitle ? status.text : undefined}
       lead={statusMeaning(status, pr)}
       facts={facts}
-      listTitle={row.sessions.length ? "Agents on it" : undefined}
-      list={row.sessions.map((s) => (
-        <AgentLine key={s.id} session={s} pr={pr} />
-      ))}
+      listTitle={row.sessions.length || pr.local?.agentCommands.length ? "Agents on it" : undefined}
+      list={[
+        ...row.sessions.map((s) => <AgentLine key={s.id} session={s} pr={pr} />),
+        ...(pr.local?.agentCommands ?? []).map((c) => <CommandLine key={c.startedAt + c.command} command={c} now={now} />),
+      ]}
       hint="Click the row for its full path to production and the conversation"
     />
   );

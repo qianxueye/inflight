@@ -170,6 +170,7 @@ function Board({ snap, stream, refresh, loadError, onRefresh }: { snap: Snapshot
         now={now}
         wall={clock}
         refresh={refresh}
+        registry={snap.registry}
         split={split}
         accuracy={snap.accuracy}
         fresh={fresh}

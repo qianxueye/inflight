@@ -1,4 +1,4 @@
-import type { Session, Tool } from "../model.ts";
+import type { LocalBranch, Session, Tool } from "../model.ts";
 
 export const TOOL_NAME: Record<Tool, string> = {
   conductor: "Conductor",
@@ -16,3 +16,7 @@ export function leadSession(sessions: Session[], branch: string): Session | unde
 
 /** A session counts as on a PR right now only while it is running on that PR's branch. */
 export const workingOn = (s: Session, branch: string): boolean => s.state === "running" && s.branch === branch;
+
+/** Someone is on the branch right now: a session running on it, or a command an agent started still running in its worktree. */
+export const agentOnBranch = (sessions: Session[], branch: string, local: LocalBranch | null): boolean =>
+  sessions.some((s) => workingOn(s, branch)) || (local?.agentCommands.length ?? 0) > 0;

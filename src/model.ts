@@ -73,8 +73,19 @@ export interface Session {
 }
 
 /** The PR's branch on this machine, against what CI and master have seen. */
+/** A command an agent started that is still running, such as a test stack booting. */
+export interface AgentCommand {
+  command: string;
+  startedAt: string;
+}
+
 export interface LocalBranch {
   worktree: string;
+  /**
+   * Agent commands running in this worktree now. A background agent's transcript goes quiet while a long command runs
+   * and its parent session reads idle, so a live process is the one sign that it is still working.
+   */
+  agentCommands: AgentCommand[];
   /** Commits on this machine CI has not seen; null when the branch was never pushed. */
   unpushed: number | null;
   uncommitted: number;
@@ -111,7 +122,7 @@ export interface Pr {
   /** Present when an agent worktree on this machine has the branch checked out. */
   local: LocalBranch | null;
   /** The master run that shipped this PR, and the other PRs it shipped with. */
-  shippedBy: { runId: number; url: string; withPrs: number[]; outcome: Outcome } | null;
+  shippedBy: { runId: number; sha: string; url: string; withPrs: number[]; outcome: Outcome } | null;
 }
 
 export interface StageMedians {
@@ -154,6 +165,7 @@ export interface Snapshot {
   sources: { githubAt: string; localAt: string; githubError: string | null };
   /** The board's own estimates from the last day, scored against what happened. */
   accuracy: Accuracy;
+  registry: Registry;
 }
 
 /** How far the estimates the board showed were from what happened; positive bias means things landed later than shown. */
@@ -193,4 +205,37 @@ export interface RefreshState {
   endedAt: string | null;
   error: string | null;
   steps: RefreshStep[];
+}
+
+/** The production images, named the way the board shows them. */
+export type ImageKind = "api" | "voice" | "discord" | "slack" | "telegram" | "whatsapp" | "imessage" | "grafana";
+
+/** One image a master commit built, as the registry holds it. */
+export interface ImageBuild {
+  repo: string;
+  kind: ImageKind;
+  label: string;
+  tag: string;
+  digest: string;
+  createdAt: string | null;
+  sizeBytes: number | null;
+  platforms: string[];
+  /** The same image production runs now (the registry's :latest moves only after a deploy). */
+  live: boolean;
+}
+
+/** What production runs for one image: its :latest, and the tag it was built as when that is in the window. */
+export interface LiveImage {
+  repo: string;
+  kind: ImageKind;
+  label: string;
+  digest: string;
+  tag: string | null;
+}
+
+export interface Registry {
+  /** Images each master commit built, keyed by the commit's full sha. */
+  builds: Record<string, ImageBuild[]>;
+  live: LiveImage[];
+  readAt: string;
 }

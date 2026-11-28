@@ -6,7 +6,7 @@ import { useSnapshot } from "../lib/context.ts";
 import { agentAbsence, prStateLabel } from "../lib/explain.ts";
 import { stackColor } from "../lib/stage.ts";
 import { ms } from "../lib/time.ts";
-import { workingOn } from "../lib/tools.ts";
+import { agentOnBranch } from "../lib/tools.ts";
 import { PrStateIcon, StatusIcon, ToolIcon } from "./icons.tsx";
 import { AgentFixingTip, AgentTip, EjectedTip, NoAgentTip, StackTip, StatusTip, ThreadsTip } from "./RowTips.tsx";
 import { Hint, Linked, PrLink, Truncate } from "./Text.tsx";
@@ -138,7 +138,7 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
       </div>
     );
 
-  const agentHere = lead && workingOn(lead, pr.branch);
+  const agentHere = lead !== undefined && agentOnBranch(row.sessions, pr.branch, pr.local);
   return (
     <div className="row-label" style={style}>
       {stackLine}

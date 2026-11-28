@@ -1,8 +1,9 @@
 // Builds public/demo-snapshot.json: every section of the board filled with a realistic state, using real merged PR
 // titles and a real snapshot's workflow, job timings and run templates so ETAs, progress and run graphs all work.
 // Usage: node scripts/make-demo.ts <real-snapshot.json>
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import type { Lane, Marker, NeedsYou, Outcome, Pr, Session, Snapshot, Span, StageKind } from "../src/model.ts";
+import type { ImageBuild, ImageKind, Lane, Marker, NeedsYou, Outcome, Pr, Session, Snapshot, Span, StageKind } from "../src/model.ts";
 
 const source = process.argv[2];
 if (!source) throw new Error("usage: pnpm demo <snapshot.json>  (a real snapshot from pnpm collect)");
@@ -216,6 +217,23 @@ pr({ openedMinAgo: 120, needsYou: ["review-threads"], threads: 3, spans: [run("c
 pr({ openedMinAgo: 20, sessions: ["s-claude-1"], spans: [] });
 pr({ openedMinAgo: 130, draft: true, spans: [run("checks", 120, { took: 14 })] });
 
+/** A stable made-up commit per deploy, so its images line up with the PRs it shipped. */
+const demoSha = (minAgo: number) => createHash("sha1").update(`demo-${minAgo}`).digest("hex");
+const tagOf = (sha: string, minAgo: number) => {
+  const d = new Date(NOW - minAgo * MIN);
+  return `${String(d.getUTCFullYear()).slice(2)}${String(d.getUTCMonth() + 1).padStart(2, "0")}.${d.getUTCDate()}.${sha.slice(0, 7)}`;
+};
+const IMAGE_SET: Array<[ImageBuild["repo"], ImageKind, string, number]> = [
+  ["gaia", "api", "API", 1_930e6],
+  ["gaia-voice-agent", "voice", "Voice agent", 742e6],
+  ["gaia-bot-discord", "discord", "Discord bot", 310e6],
+  ["gaia-bot-slack", "slack", "Slack bot", 305e6],
+  ["gaia-bot-telegram", "telegram", "Telegram bot", 298e6],
+  ["gaia-grafana", "grafana", "Grafana", 133e6],
+];
+/** Which images each demo deploy rebuilt: the newest rebuilt the API, an older one the bots too. */
+const REBUILT: Record<number, string[]> = { 20: ["gaia", "gaia-voice-agent", "gaia-grafana"], 40: ["gaia-bot-discord", "gaia-bot-slack", "gaia-bot-telegram"], 75: ["gaia", "gaia-voice-agent"] };
+
 // Shipped: five merges, two of them in one deploy.
 for (const [i, minAgo] of [20, 40, 40, 60, 75].entries()) {
   const p = pr({
@@ -225,7 +243,7 @@ for (const [i, minAgo] of [20, 40, 40, 60, 75].entries()) {
     spans: [run("checks", minAgo + 75, { took: 15 }), ready(minAgo + 60, minAgo + 35), run("queue", minAgo + 35, { took: 21 }), run("verify", minAgo + 14, { took: 9 }), run("deploy", minAgo + 5, { took: 5 })],
     markers: [mark("enqueued", minAgo + 35, "added to merge queue"), mark("merged", minAgo + 14, "merged"), mark("deployed", minAgo, "live in production")],
   });
-  p.shippedBy = { runId: 9000 + (minAgo === 40 ? 95 : i), url: real.prs[0].url, withPrs: [], outcome: "success" };
+  p.shippedBy = { runId: 9000 + (minAgo === 40 ? 95 : i), sha: demoSha(minAgo), url: real.prs[0].url, withPrs: [], outcome: "success" };
 }
 const pairs = prs.filter((p) => p.shippedBy?.runId === 9095);
 for (const p of pairs) p.shippedBy!.withPrs = pairs.filter((q) => q !== p).map((q) => q.number);
@@ -325,12 +343,33 @@ const sessions: Session[] = [
   }),
 ];
 
+const builds: Record<string, ImageBuild[]> = {};
+for (const [minAgo, repos] of Object.entries(REBUILT)) {
+  const sha = demoSha(Number(minAgo));
+  builds[sha] = IMAGE_SET.filter(([repo]) => repos.includes(repo)).map(([repo, kind, label, size]) => ({
+    repo,
+    kind,
+    label,
+    tag: repo === "gaia-grafana" ? sha : tagOf(sha, Number(minAgo)),
+    digest: `sha256:${createHash("sha256").update(repo + sha).digest("hex")}`,
+    createdAt: at(Number(minAgo) + 8),
+    sizeBytes: size,
+    platforms: ["linux/amd64"],
+    live: Object.entries(REBUILT).find(([, rs]) => rs.includes(repo))?.[0] === minAgo,
+  }));
+}
+const live = IMAGE_SET.map(([repo, kind, label]) => {
+  const b = Object.values(builds).flat().find((x) => x.repo === repo && x.live);
+  return { repo, kind, label, digest: b?.digest ?? `sha256:${"0".repeat(64)}`, tag: b?.tag ?? null };
+});
+
 const demo: Snapshot = {
   ...real,
   windowStart: at(30 * 60),
   prs,
   sessions,
   sources: { githubAt: at(0), localAt: at(0), githubError: null },
+  registry: { builds, live, readAt: at(0) },
   accuracy: {
     live: { estimates: 38, prs: 7, medianAbsSec: 150, p90AbsSec: 420, biasSec: 60 },
     checks: { estimates: 61, prs: 12, medianAbsSec: 70, p90AbsSec: 210, biasSec: -20 },

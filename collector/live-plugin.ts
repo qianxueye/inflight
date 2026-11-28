@@ -108,9 +108,13 @@ export function livePlugin(): Plugin {
   let github: GithubData | null = saved.github;
   // State saved before fetchedAt existed: its age is unknown, so it reads as behind until the first refresh lands.
   if (github) github.fetchedAt ??= new Date(0).toISOString();
+  // Saved before images were read: none known until the first refresh reads the registry.
+  if (github) github.registry ??= { builds: {}, live: [], readAt: new Date(0).toISOString() };
   // Finished runs' jobs never change: seed the cache from the saved state so a restart re-fetches only live runs.
   for (const r of saved.github?.runs ?? []) if (r.status === "completed" && saved.github!.jobsByRun[r.id]) cache.jobs.set(r.id, saved.github!.jobsByRun[r.id]);
   let local: LocalData = saved.local ?? EMPTY_LOCAL;
+  // State saved before agent commands were reported: none known until the Mac's next upload.
+  for (const b of Object.values(local.branches)) b.agentCommands ??= [];
   const estimates: EstimateLog = saved.estimates ?? emptyLog();
   let githubError: string | null = null;
   let broadcast: NodeJS.Timeout | undefined;
