@@ -80,6 +80,9 @@ function queueWait(pr: Pr, now: number): { start: number; labels: string[] } | n
   return { start, labels };
 }
 
+/** The width a label takes, the same measure fit() uses. */
+const labelRoom = (label: string | null): number => (label ? label.length * LABEL_CHAR_PX + LABEL_PAD_PX : 0);
+
 /** The longest label that fits the segment, or none. */
 function fit(candidates: string[], width: number): string | null {
   return candidates.find((c) => c.length * LABEL_CHAR_PX + LABEL_PAD_PX <= width) ?? null;
@@ -163,7 +166,8 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
       {stages.map((s) => {
         const style = spanStyle(s, scale, now);
         const pill = !s.end && liveContinues;
-        const label = fit(labels(s, now), style.width);
+        // In a pill the elapsed label may use the whole pill, less the room its remaining-time label takes at the end.
+        const label = fit(labels(s, now), pill ? style.width + restWidth - labelRoom(restLabel) : style.width);
         const openable = Boolean(s.lanes?.length);
         return (
           <Hint
@@ -196,7 +200,7 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
           }
         >
           {waitContinues ? (
-            <ProgressPill doneWidth={Math.max(3, waitDone)} doneLabel={fit(wait.labels, waitDone)} restLabel={restLabel} />
+            <ProgressPill doneWidth={Math.max(3, waitDone)} doneLabel={fit(wait.labels, Math.max(3, waitDone) + restWidth - labelRoom(restLabel))} restLabel={restLabel} />
           ) : (
             fit(wait.labels, waitDone) && <span className="seg-label num">{fit(wait.labels, waitDone)}</span>
           )}

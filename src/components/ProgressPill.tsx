@@ -20,16 +20,8 @@ export function ProgressPill({ doneWidth, doneLabel, restLabel }: { doneWidth: n
       </span>
       {/* The dither's outline, open on the left where it joins the solid, so the part still to come reads as a shape. */}
       <span className="pill-outline" style={{ left: doneWidth }} />
-      {doneLabel && (
-        <span className="pill-label seg-label num" style={{ left: 0, width: doneWidth }}>
-          {doneLabel}
-        </span>
-      )}
-      {restLabel && (
-        <span className="pill-label pill-rest-label num" style={{ left: doneWidth }}>
-          {restLabel}
-        </span>
-      )}
+      {doneLabel && <span className="pill-label seg-label num">{doneLabel}</span>}
+      {restLabel && <span className="pill-label pill-rest-label num">{restLabel}</span>}
     </>
   );
 }

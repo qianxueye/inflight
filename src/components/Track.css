@@ -17,8 +17,7 @@
   top: var(--rail-top);
   height: var(--rail-h);
   border-radius: 8px;
-  background: var(--surface-2);
-  box-shadow: inset 0 0 0 1px var(--hairline);
+  background: var(--rail);
 }
 .bar-merged,
 .bar-closed {

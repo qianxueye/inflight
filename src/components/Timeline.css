@@ -1,10 +1,11 @@
+/* The board is the page's darkest tone; the axis and every section are bands on it, with a gap between, so sections
+   read as separate surfaces instead of one sheet with lines across it. */
 .board {
   flex: 1;
   min-height: 0;
   margin: 0 12px 12px;
   border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--hairline);
+  background: var(--bg);
   overflow: hidden;
 }
 .scroller {
@@ -93,28 +94,31 @@
   left: var(--gutter);
   pointer-events: none;
 }
+/* Hours as faint solid lines (dashes read as noise at this density), midnight a step stronger, deploys in the
+   production blue, now in white; the time still to come is a shade lighter. */
 .gridline {
   position: absolute;
   top: 0;
   bottom: 0;
-  border-left: 1px dashed var(--hairline);
+  width: 1px;
+  background: rgba(255, 255, 255, 0.035);
 }
 .gridline.midnight {
-  border-left: 1px solid var(--hairline-strong);
+  background: rgba(255, 255, 255, 0.09);
 }
 .deploy-line {
   position: absolute;
   top: 0;
   bottom: 0;
   width: 1px;
-  background: rgba(82, 207, 145, 0.16);
+  background: color-mix(in srgb, var(--ship) 22%, transparent);
 }
 .future {
   position: absolute;
   top: 0;
   bottom: 0;
   right: 0;
-  background: rgba(255, 255, 255, 0.018);
+  background: rgba(255, 255, 255, 0.015);
 }
 .now-line {
   position: absolute;
@@ -122,12 +126,15 @@
   bottom: 0;
   width: 1px;
   background: var(--now);
-  opacity: 0.5;
+  opacity: 0.45;
 }
 
-/* Sections stack with no gaps: the opaque heading carries the spacing, so no gridline shows through the left column. */
-.section + .section .section-heading {
-  border-top: 1px solid var(--hairline);
+.section {
+  margin-top: 8px;
+  background: var(--surface);
+}
+.section-body {
+  position: relative;
 }
 /* The heading sits above the grid so no gridline, deploy line or now line runs through a section title. */
 .section-heading {
@@ -216,11 +223,11 @@
 }
 .row:hover,
 .row:hover .gutter {
-  background: var(--surface-2);
+  background: var(--row-hover);
 }
 .row.selected,
 .row.selected .gutter {
-  background: var(--surface-3);
+  background: var(--row-selected);
 }
 .row:hover .stack-node,
 .row.selected .stack-node {

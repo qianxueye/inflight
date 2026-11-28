@@ -21,6 +21,10 @@
   --surface: #101013;
   --surface-2: #16161a;
   --surface-3: #1d1d22;
+  /* The PR's rail, the row under the pointer and the open row: three tones apart, so a bar never melts into a hover. */
+  --rail: #1c1d23;
+  --row-hover: #141418;
+  --row-selected: #18181e;
   --hairline: rgba(255, 255, 255, 0.06);
   --hairline-strong: rgba(255, 255, 255, 0.1);
 
@@ -46,12 +50,12 @@
   --stage-checks: #30323a;
   /* Solid fills, each stage's colour mixed into the bar's own surface: a see-through fill let the bar's outline show
      around every stage as if each had a border of its own. */
-  --stage-ready: color-mix(in srgb, var(--pr-open) 11%, var(--surface-2));
-  --stage-queue: color-mix(in srgb, var(--queue) 22%, var(--surface-2));
-  --stage-verify: color-mix(in srgb, var(--build) 22%, var(--surface-2));
-  --stage-deploy: color-mix(in srgb, var(--ship) 24%, var(--surface-2));
-  --stage-failure: color-mix(in srgb, var(--danger) 22%, var(--surface-2));
-  --stage-wait: color-mix(in srgb, var(--queue) 10%, var(--surface-2));
+  --stage-ready: color-mix(in srgb, var(--pr-open) 13%, var(--rail));
+  --stage-queue: color-mix(in srgb, var(--queue) 22%, var(--rail));
+  --stage-verify: color-mix(in srgb, var(--build) 22%, var(--rail));
+  --stage-deploy: color-mix(in srgb, var(--ship) 24%, var(--rail));
+  --stage-failure: color-mix(in srgb, var(--danger) 22%, var(--rail));
+  --stage-wait: color-mix(in srgb, var(--queue) 10%, var(--rail));
 
   --radius: 16px;
   --radius-sm: 8px;
