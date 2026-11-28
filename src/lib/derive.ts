@@ -631,7 +631,7 @@ const FIT_MIN_PAST = 60 * 60_000;
 const FIT_MIN_FUTURE = 20 * 60_000;
 /** A PR stuck open for days should not squeeze everything else into a sliver. */
 const FIT_MAX_PAST = 12 * 60 * 60_000;
-const FIT_MARGIN = 0.04;
+const FIT_MARGIN = 0.02;
 
 /** The time range the board opens on: from the oldest work still in progress to the last expected live time. */
 export function fitWindow(rows: Row[], now: number): { from: number; to: number } {

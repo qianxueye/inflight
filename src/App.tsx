@@ -18,7 +18,7 @@ const MAX_PX_PER_MIN = 24;
 /** Trackpad pinch arrives as ctrl+wheel with small deltas; this turns them into a smooth scale factor. */
 const PINCH_SENSITIVITY = 0.012;
 /** Room kept right of the last expected time for the row's end label ("live in 17m", "lint-python needs a fix"). */
-const END_LABEL_PX = 210;
+const END_LABEL_PX = 150;
 /** Scrolling fires dozens of events a second; the layout is saved once it settles. */
 const SAVE_VIEW_AFTER_MS = 300;
 /** Demo mode always opens fitted, so screenshots come out the same. */

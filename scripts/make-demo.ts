@@ -127,7 +127,8 @@ function pr(spec: PrSpec): Pr {
   return p;
 }
 
-// Shipping: one deploying, one on master's build.
+// Sized to one MacBook screen (1512 by 982): six sections and eight rows, every section the board has a story for.
+// Shipping: one deploying.
 pr({
   openedMinAgo: 120,
   state: "merged",
@@ -136,18 +137,9 @@ pr({
   spans: [run("checks", 110, { took: 16 }), ready(94, 40), run("queue", 40, { took: 26 }), run("verify", 14, { took: 9 }), run("deploy", 3)],
   markers: [mark("enqueued", 40, "added to merge queue"), mark("merged", 14, "merged")],
 });
-pr({
-  openedMinAgo: 160,
-  state: "merged",
-  mergedMinAgo: 19,
-  sessions: ["s-claude-1"],
-  // Master is slower than 9 in 10 builds here, so the board shows its red "running slow" projection.
-  spans: [run("checks", 150, { took: 18 }), ready(132, 45), run("queue", 45, { took: 25 }), run("verify", 18)],
-  markers: [mark("enqueued", 45, "added to merge queue"), mark("merged", 19, "merged")],
-});
 
-// Merge queue: building, built green, waiting for a slot after an ejection.
-const q1 = pr({
+// Merge queue: building, and waiting for a slot after an ejection.
+pr({
   openedMinAgo: 95,
   queue: { position: 1, state: "AWAITING_CHECKS", etaSeconds: null },
   sessions: ["s-conductor-1"],
@@ -155,15 +147,8 @@ const q1 = pr({
   markers: [mark("enqueued", 12, "added to merge queue")],
 });
 pr({
-  openedMinAgo: 80,
-  queue: { position: 2, state: "MERGEABLE", etaSeconds: null },
-  sessions: ["s-claude-1"],
-  spans: [run("checks", 70, { took: 15 }), ready(55, 30), run("queue", 29, { took: 22, behindPr: q1.number })],
-  markers: [mark("enqueued", 30, "added to merge queue")],
-});
-pr({
   openedMinAgo: 150,
-  queue: { position: 3, state: "QUEUED", etaSeconds: null },
+  queue: { position: 2, state: "QUEUED", etaSeconds: null },
   sessions: ["s-conductor-2"],
   spans: [
     run("checks", 140, { took: 16 }),
@@ -175,7 +160,7 @@ pr({
   markers: [mark("enqueued", 95, "added to merge queue"), mark("ejected", 74, "ejected: failed checks", false), mark("enqueued", 8, "added to merge queue")],
 });
 
-// Ready, not queued: a two-PR stack and one on its own.
+// Ready, not queued: a two-PR stack.
 const base = pr({
   openedMinAgo: 150,
   needsYou: ["ready-to-merge"],
@@ -193,11 +178,9 @@ const child = pr({
 });
 base.stackChildren.push(child.number);
 child.base = base.branch;
-pr({ openedMinAgo: 70, needsYou: ["ready-to-merge"], sessions: ["s-opencode-1"], spans: [run("checks", 60, { took: 14 }), ready(46, null)] });
 
-// Checks running: one on a PR, one on a draft.
+// Checks running.
 pr({ openedMinAgo: 40, sessions: ["s-claude-1"], spans: [run("checks", 9)] });
-pr({ openedMinAgo: 25, draft: true, sessions: ["s-opencode-1"], spans: [run("checks", 4)] });
 
 // Failing: nobody on it, and an ejection an agent is already fixing.
 pr({
@@ -212,10 +195,6 @@ pr({
   markers: [mark("enqueued", 60, "added to merge queue"), mark("ejected", 36, "ejected: failed checks", false)],
 });
 
-// In review, an agent mid-change, and a draft left alone.
-pr({ openedMinAgo: 120, needsYou: ["review-threads"], threads: 3, spans: [run("checks", 110, { took: 15, outcome: "failure", failLane: "ts-build-test" })] });
-pr({ openedMinAgo: 20, sessions: ["s-claude-1"], spans: [] });
-pr({ openedMinAgo: 130, draft: true, spans: [run("checks", 120, { took: 14 })] });
 
 /** A stable made-up commit per deploy, so its images line up with the PRs it shipped. */
 const demoSha = (minAgo: number) => createHash("sha1").update(`demo-${minAgo}`).digest("hex");
@@ -248,8 +227,6 @@ for (const [i, minAgo] of [20, 40, 40, 60, 75].entries()) {
 const pairs = prs.filter((p) => p.shippedBy?.runId === 9095);
 for (const p of pairs) p.shippedBy!.withPrs = pairs.filter((q) => q !== p).map((q) => q.number);
 
-// Quiet: open and idle.
-pr({ openedMinAgo: 900, spans: [run("checks", 880, { took: 15 })] });
 
 const burst = (fromMinAgo: number, toMinAgo: number): [string, string] => [at(fromMinAgo), at(toMinAgo)];
 const prsOf = (id: string) => prs.filter((p) => p.sessionIds.includes(id));
