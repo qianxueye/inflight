@@ -42,7 +42,8 @@
    frame around it. */
 .seg.openable {
   cursor: pointer;
-  transition: filter 120ms var(--ease), box-shadow 120ms var(--ease);
+  /* Only the brightness eases; a ring that grows in reads as the block changing shape. */
+  transition: filter 120ms var(--ease);
 }
 .seg.openable:hover {
   filter: brightness(1.35);

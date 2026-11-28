@@ -105,13 +105,10 @@ function StageDetail({ row, showState }: { row: Row; showState: boolean }) {
   return null;
 }
 
+/** The row's piece of its stack's bracket: the curve out of the top PR, the run past a middle one, the curve into the last. */
 function StackLine({ above, below }: { above: boolean; below: boolean }) {
-  return (
-    <span className="stack-line" aria-hidden="true">
-      {above && <span className="stack-up" />}
-      {below && <span className="stack-down" />}
-    </span>
-  );
+  const piece = above && below ? "stack-through" : below ? "stack-start" : "stack-end";
+  return <span className={`stack-line ${piece}`} aria-hidden="true" />;
 }
 
 export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Props) {

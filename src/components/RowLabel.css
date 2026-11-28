@@ -131,30 +131,47 @@
 }
 
 /* Stacked PRs are joined by one continuous line, like a branch in a git graph. */
-/* A stack as a git graph: the PR icons are its nodes, joined by one thin line in the stack's colour that stops just
-   short of each icon. The line sits on the icon column's centre (30px padding + half the 18px column). */
+/* A stack is one rounded bracket on the left of its PRs' icons: it leaves the top PR's icon, runs down, and turns into
+   the last one's, with a tick into each PR between. Each row draws its own piece; together they read as one line. */
 .stack-line {
+  --bracket-x: 16px;
+  --bracket-to: 28px;
+  --bracket-w: 1.5px;
   position: absolute;
-  inset: 0 auto 0 38px;
-  width: 2px;
+  left: var(--bracket-x);
+  width: calc(var(--bracket-to) - var(--bracket-x));
+  border-color: color-mix(in srgb, var(--stack) 80%, transparent);
+  border-style: solid;
+  border-width: 0;
   pointer-events: none;
 }
-.stack-up,
-.stack-down {
-  position: absolute;
-  left: 0;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--stack);
-  opacity: 0.75;
-}
-.stack-up {
-  top: 0;
-  bottom: calc(50% + 13px);
-}
-.stack-down {
-  top: calc(50% + 13px);
+.stack-start {
+  top: 50%;
   bottom: 0;
+  border-top-width: var(--bracket-w);
+  border-left-width: var(--bracket-w);
+  border-top-left-radius: 9px;
+}
+.stack-end {
+  top: 0;
+  height: calc(50% + var(--bracket-w) / 2);
+  border-bottom-width: var(--bracket-w);
+  border-left-width: var(--bracket-w);
+  border-bottom-left-radius: 9px;
+}
+.stack-through {
+  top: 0;
+  bottom: 0;
+  border-left-width: var(--bracket-w);
+}
+.stack-through::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - var(--bracket-w) / 2);
+  left: 0;
+  right: 0;
+  height: var(--bracket-w);
+  background: color-mix(in srgb, var(--stack) 80%, transparent);
 }
 
 .row-label.history {
