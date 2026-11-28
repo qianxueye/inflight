@@ -126,7 +126,7 @@ function spanStyle(span: Span, scale: Scale, now: number): CSSProperties & { wid
   return {
     left,
     width: Math.max(3, right - left),
-    background: failed ? "var(--stage-failure)" : STAGE_FILL[span.kind],
+    backgroundColor: failed ? "var(--stage-failure)" : STAGE_FILL[span.kind],
     color: failed ? "var(--danger)" : STAGE_INK[span.kind],
   };
 }
@@ -142,6 +142,9 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
   const shipped = pr.state === "merged" && !forecast.segments.length ? shippedNote(row) : null;
   const tailEnd = projEnd ?? (pr.state === "open" ? now : null);
   const wait = queueWait(pr, now);
+  // The running stage and its own time still to go are one pill: solid up to now, dithered after it.
+  const live = stages.find((s) => !s.end);
+  const continues = live !== undefined && forecast.segments[0]?.kind === live.kind && forecast.segments[0].end > now;
   const waitWidth = wait ? scale.x(now) - scale.x(wait.start) : 0;
   const waitLabel = wait ? fit(wait.labels, waitWidth) : null;
 
@@ -156,7 +159,7 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
           <Hint
             key={`${s.kind}-${s.start}`}
             content={<SpanTip span={s} snap={snap} now={now} />}
-            className={`seg seg-${s.outcome}${s.end ? "" : " seg-live"}${openable ? " openable" : ""}${!s.end && forecast.overdueBy ? " running-long" : ""}`}
+            className={`seg seg-${s.outcome}${s.end ? "" : " seg-live"}${!s.end && continues ? " seg-continued" : ""}${openable ? " openable" : ""}${!s.end && forecast.overdueBy ? " running-long" : ""}`}
             style={style}
             onClick={
               openable
@@ -192,7 +195,7 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
               return (
                 <span
                   key={f.kind}
-                  className={`proj-part${f.overdue ? " overdue" : ""}`}
+                  className={`proj-part${f.overdue ? " overdue" : ""}${i === 0 && continues ? " proj-rest" : ""}`}
                   style={{ left: scale.x(f.start) - scale.x(now), width, color: STAGE_INK[f.kind] }}
                 >
                   {label && <span className="proj-label">{label}</span>}

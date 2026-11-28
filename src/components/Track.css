@@ -58,6 +58,11 @@
   box-shadow: inset 0 0 0 1px var(--hairline-strong);
   color: var(--text-4) !important;
 }
+/* A running stage fills toward now: its own colour at the start, brightening to the leading edge, so the bar reads
+   as progress so far, with the dashes after it as what is left. */
+.seg-live {
+  background-image: linear-gradient(90deg, transparent 0%, color-mix(in srgb, currentColor 30%, transparent) 100%);
+}
 .seg-live::after {
   content: "";
   position: absolute;
@@ -113,6 +118,34 @@
   border: 1.5px dashed color-mix(in srgb, currentColor 65%, transparent);
   border-radius: 6px;
   background: color-mix(in srgb, currentColor 8%, transparent);
+}
+/* The rest of the running stage: the same pill carried on past now, dithered instead of solid, thinning toward its
+   expected end. The steps after it keep their dashes. */
+.seg-continued {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.proj-part.proj-rest {
+  border: 0;
+  border-radius: 0 8px 8px 0;
+  background-color: color-mix(in srgb, currentColor 10%, var(--surface-2));
+  background-image: radial-gradient(color-mix(in srgb, currentColor 55%, transparent) 0.8px, transparent 1.1px);
+  background-size: 4px 4px;
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, rgba(0, 0, 0, 0.55) 100%);
+  mask-image: linear-gradient(90deg, #000 0%, rgba(0, 0, 0, 0.55) 100%);
+}
+/* Text over dots needs a quiet backing to stay readable. */
+.proj-rest .proj-label {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface-2);
+}
+.proj-part.proj-rest + .proj-part {
+  border-left-width: 1.5px;
+  border-top-left-radius: 6px;
+  border-bottom-left-radius: 6px;
+  margin-left: 2px;
 }
 .proj-part + .proj-part {
   border-left-width: 0;
