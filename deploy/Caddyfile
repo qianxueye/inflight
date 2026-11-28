@@ -15,11 +15,11 @@ inflight.aryanranderiya.com:5443 {
 	# Compress everything but the event stream, which must reach the browser the moment it is written.
 	@compressible not path /api/stream
 	encode @compressible zstd gzip
-	# The build's files are named by their content, so a browser can keep them for good; the font and brand marks rarely
+	# ">" replaces the header vite preview sends (no-cache) instead of adding a second one. The build's files are named by their content, so a browser can keep them for good; the font and brand marks rarely
 	# change, a week is plenty. The page and the snapshot are never cached.
-	header /assets/* Cache-Control "public, max-age=31536000, immutable"
-	header /fonts/* Cache-Control "public, max-age=604800"
-	header /brand/* Cache-Control "public, max-age=604800"
+	header /assets/* >Cache-Control "public, max-age=31536000, immutable"
+	header /fonts/* >Cache-Control "public, max-age=604800"
+	header /brand/* >Cache-Control "public, max-age=604800"
 	reverse_proxy 127.0.0.1:5199 {
 		flush_interval -1
 	}
