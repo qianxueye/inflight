@@ -88,6 +88,13 @@
   font-size: 12px;
 }
 
+/* Sitting in the merge queue with nothing building it: the queue's colour, faint, so the wait itself is visible. */
+.seg-wait {
+  background: color-mix(in srgb, var(--queue) 10%, transparent);
+  color: color-mix(in srgb, var(--queue) 80%, var(--text-3));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--queue) 22%, transparent);
+}
+
 /* The projection: from now to when the PR should be live, each stage dashed in its own colour (queue purple, shipping blue). */
 .projection {
   position: absolute;

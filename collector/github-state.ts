@@ -1,6 +1,7 @@
 import type { StageMedians } from "../src/model.ts";
 import { DEPLOY_JOB, type GithubData, quantile, REPO } from "./assemble.ts";
 import { fetchPrs, type GhJob, type GhRun, listCiRuns, listJobs, listPrNumbers, pool } from "./github.ts";
+import type { Progress } from "./refresh-progress.ts";
 import { fetchWorkflow } from "./workflow.ts";
 
 const MEDIAN_DAYS = 7;
@@ -45,7 +46,7 @@ async function stageStats(jobsOf: (r: GhRun) => Promise<GhJob[]>): Promise<{ med
 }
 
 
-export async function collectGithub(sinceMs: number, cache: GithubCache): Promise<GithubData> {
+export async function collectGithub(sinceMs: number, cache: GithubCache, progress: Progress): Promise<GithubData> {
   const since = new Date(sinceMs).toISOString();
   const jobsOf = async (r: GhRun): Promise<GhJob[]> => {
     const hit = cache.jobs.get(r.id);
@@ -55,12 +56,49 @@ export async function collectGithub(sinceMs: number, cache: GithubCache): Promis
     return jobs;
   };
   const fresh = <T,>(entry: { at: number; value: T } | null) => (entry && Date.now() - entry.at < SLOW_DATA_TTL_MS ? entry.value : null);
+  const slow = <T,>(name: string, entry: { at: number; value: T } | null, read: () => Promise<T>, store: (value: T) => void): Promise<T> => {
+    const hit = fresh(entry);
+    if (hit) {
+      progress.cached(name, `read ${Math.round((Date.now() - entry!.at) / 60_000)}m ago, kept for an hour`);
+      return Promise.resolve(hit);
+    }
+    return progress.step(name, async () => {
+      const value = await read();
+      store(value);
+      return value;
+    });
+  };
   const [numbers, runs, stats, workflow] = await Promise.all([
-    listPrNumbers(REPO, since.slice(0, 10)),
-    listCiRuns(REPO, since.slice(0, 19)),
-    fresh(cache.stats) ?? stageStats(jobsOf).then((value) => ((cache.stats = { at: Date.now(), value }), value)),
-    fresh(cache.workflow) ?? fetchWorkflow(REPO, WORKFLOW_PATH).then((value) => ((cache.workflow = { at: Date.now(), value }), value)),
+    progress.step("PRs touched in the window", async (note) => {
+      const n = await listPrNumbers(REPO, since.slice(0, 10));
+      note(`${n.length} PRs`);
+      return n;
+    }),
+    progress.step("CI runs", async (note) => {
+      const r = await listCiRuns(REPO, since.slice(0, 19));
+      note(`${r.length} runs`);
+      return r;
+    }),
+    slow("Usual stage times (last 7 days)", cache.stats, () => stageStats(jobsOf), (value) => (cache.stats = { at: Date.now(), value })),
+    slow("ci.yml job graph", cache.workflow, () => fetchWorkflow(REPO, WORKFLOW_PATH), (value) => (cache.workflow = { at: Date.now(), value })),
   ]);
-  const [gql, jobsList] = await Promise.all([fetchPrs(REPO, numbers), pool(runs, 8, jobsOf)]);
+  const [gql, jobsList] = await Promise.all([
+    progress.step("PR details, queue and reviews", async (note) => {
+      note(`${numbers.length} PRs`);
+      return fetchPrs(REPO, numbers);
+    }),
+    progress.step("Jobs of each run", async (note) => {
+      const known = runs.filter((r) => cache.jobs.has(r.id)).length;
+      let done = 0;
+      const tell = () => note(`${done} of ${runs.length} runs, ${known} from cache`);
+      tell();
+      return pool(runs, 8, async (r) => {
+        const jobs = await jobsOf(r);
+        done += 1;
+        tell();
+        return jobs;
+      });
+    }),
+  ]);
   return { sinceMs, gql, runs, jobsByRun: Object.fromEntries(runs.map((r, i) => [r.id, jobsList[i]])), stats, workflow, fetchedAt: new Date().toISOString() };
 }

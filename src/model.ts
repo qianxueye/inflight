@@ -171,3 +171,26 @@ export interface Accuracy {
   /** When a PR's checks would finish, scored when they passed. */
   checks: AccuracyScore | null;
 }
+
+/** One step of a GitHub refresh, as the server reports it while it runs. */
+export interface RefreshStep {
+  name: string;
+  /** A count or note: "42 PRs", "31 of 40 runs". */
+  detail: string | null;
+  start: string;
+  end: string | null;
+  /** Answered from the server's cache, without asking GitHub. */
+  cached: boolean;
+  failed: boolean;
+}
+
+export type RefreshTrigger = "startup" | "poll" | "webhook" | "button";
+
+/** The latest GitHub refresh, running or finished. */
+export interface RefreshState {
+  trigger: RefreshTrigger;
+  startedAt: string;
+  endedAt: string | null;
+  error: string | null;
+  steps: RefreshStep[];
+}

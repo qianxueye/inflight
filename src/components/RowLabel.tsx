@@ -96,8 +96,12 @@ function StageDetail({ row, showState }: { row: Row; showState: boolean }) {
         agent fixing
       </Hint>
     );
-  if (status.kind === "queued" && status.fact) return <span className="detail-line num"><Linked text={status.fact} /></span>;
-  if (showState && status.fact) return <span className="detail-line num"><Linked text={status.fact} /></span>;
+  if ((status.kind === "queued" || showState) && status.fact)
+    return (
+      <Hint content={<StatusTip row={row} />} className="detail-line num truncate">
+        <Linked text={status.fact} />
+      </Hint>
+    );
   return null;
 }
 

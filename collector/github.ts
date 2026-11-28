@@ -10,9 +10,13 @@ function token(): string {
   return cachedToken;
 }
 
+/** A GitHub call that has not answered in this long has hung; without a limit it stalls the whole refresh for minutes. */
+const REQUEST_TIMEOUT_MS = 30_000;
+
 async function request(url: string, init: { method?: string; body?: string } = {}): Promise<Response> {
   const res = await fetch(url.startsWith("http") ? url : `${API}/${url}`, {
     ...init,
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     headers: { authorization: `Bearer ${token()}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
   });
   if (!res.ok) throw new Error(`GitHub ${res.status} for ${url}: ${(await res.text()).slice(0, 300)}`);

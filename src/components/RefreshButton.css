@@ -1,0 +1,37 @@
+.refresh-tip {
+  min-width: 420px;
+}
+.refresh-steps {
+  display: grid;
+  grid-template-columns: 16px max-content 1fr auto;
+  gap: 6px 10px;
+  align-items: center;
+}
+.refresh-step {
+  display: contents;
+}
+.refresh-icon {
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+}
+.s-done .refresh-icon {
+  color: var(--pr-open);
+}
+.s-failed .refresh-icon,
+.s-failed .refresh-name {
+  color: var(--danger);
+}
+.s-running .refresh-name {
+  color: var(--text);
+}
+.refresh-name {
+  color: var(--text-2);
+}
+.refresh-detail {
+  color: var(--text-3);
+}
+.refresh-time {
+  color: var(--text-2);
+  text-align: right;
+}

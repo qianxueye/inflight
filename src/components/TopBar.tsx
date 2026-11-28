@@ -1,11 +1,12 @@
-import { Button, Dropdown, Label, Popover } from "@heroui/react";
-import { AlertCircleIcon, MinusSignIcon, PlusSignIcon, RefreshIcon, Globe02Icon, SlidersHorizontalIcon } from "@theexperiencecompany/gaia-icons/solid-rounded";
-import { type Key, useState } from "react";
+import { Button, Dropdown, Label, Popover, Tooltip } from "@heroui/react";
+import { AlertCircleIcon, MinusSignIcon, PlusSignIcon, Globe02Icon, SlidersHorizontalIcon } from "@theexperiencecompany/gaia-icons/solid-rounded";
+import type { Key } from "react";
 import { GROUP_LABEL, type GroupBy, ORDER_LABEL, type OrderBy, type Summary } from "../lib/derive.ts";
 import type { Freshness } from "../lib/freshness.ts";
 import type { TimeSplit } from "../lib/time-split.ts";
 import { formatClock, formatEta, formatIn } from "../lib/time.ts";
-import type { Accuracy } from "../model.ts";
+import type { Accuracy, RefreshState } from "../model.ts";
+import { RefreshButton } from "./RefreshButton.tsx";
 import { Hint } from "./Text.tsx";
 import { Tip } from "./Tips.tsx";
 import { AccuracyChip, FreshnessStamp, PrList, TimeSplitChip } from "./TopBarStats.tsx";
@@ -16,6 +17,9 @@ const NEXT_SHOWN = 3;
 interface Props {
   summary: Summary;
   now: number;
+  /** This browser's clock, for timing a refresh that is still running. */
+  wall: number;
+  refresh: RefreshState | null;
   split: TimeSplit;
   accuracy: Accuracy;
   fresh: Freshness;
@@ -57,16 +61,7 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
   );
 }
 
-export function TopBar({ summary, now, split, accuracy, fresh, group, order, onGroup, onOrder, onZoom, onNow, onJump, onRefresh }: Props) {
-  const [refreshing, setRefreshing] = useState(false);
-  const [refreshError, setRefreshError] = useState<string | null>(null);
-  const refresh = () => {
-    setRefreshing(true);
-    setRefreshError(null);
-    onRefresh()
-      .catch((e: unknown) => setRefreshError(String(e)))
-      .finally(() => setRefreshing(false));
-  };
+export function TopBar({ summary, now, wall, refresh, split, accuracy, fresh, group, order, onGroup, onOrder, onZoom, onNow, onJump, onRefresh }: Props) {
   const { ready, failing, review } = summary.needYou;
   const needs = ready + failing + review;
   const parts = [ready && `${ready} to queue`, failing && `${failing} failing, no agent`, review && `${review} in review`].filter(Boolean);
@@ -94,12 +89,15 @@ export function TopBar({ summary, now, split, accuracy, fresh, group, order, onG
         <AccuracyChip accuracy={accuracy} />
           {summary.next.length === 0 && <span className="tb-sub">nothing on its way</span>}
         {summary.next.slice(0, NEXT_SHOWN).map((n) => (
-          <Hint key={n.pr} content={<Tip title={n.title} state={n.stage} facts={[["Live", formatEta(n.at, now)]]} hint="Click to jump to the row" />}>
+          <Tooltip key={n.pr} delay={200} closeDelay={0}>
             <Button size="sm" variant="ghost" className="tb-next-item" onPress={() => onJump(n.pr)}>
               <span className="num">#{n.pr}</span>
               <span className="num tb-at">{formatIn(n.at, now)}</span>
             </Button>
-          </Hint>
+            <Tooltip.Content placement="bottom" className="max-w-xl break-normal text-sm">
+              <Tip title={n.title} state={n.stage} facts={[["Live", formatEta(n.at, now)]]} hint="Click to jump to the row" />
+            </Tooltip.Content>
+          </Tooltip>
         ))}
       </div>
 
@@ -136,17 +134,8 @@ export function TopBar({ summary, now, split, accuracy, fresh, group, order, onG
         <Button size="sm" variant="tertiary" onPress={onNow}>
           Now
         </Button>
-        <Button size="sm" variant="tertiary" isPending={refreshing} onPress={refresh}>
-          {!refreshing && <RefreshIcon size={15} />}
-          {refreshing ? "Refreshing" : "Refresh"}
-        </Button>
-        {refreshError ? (
-          <span className="tb-stamp num tone-danger" title={refreshError}>
-            refresh failed
-          </span>
-        ) : (
-          <FreshnessStamp fresh={fresh} now={now} />
-        )}
+        <RefreshButton refresh={refresh} wall={wall} onRefresh={onRefresh} />
+        <FreshnessStamp fresh={fresh} now={now} />
       </div>
     </header>
   );

@@ -73,9 +73,12 @@
   white-space: nowrap;
 }
 .detail-line {
+  max-width: 100%;
+  overflow: hidden;
   color: var(--text-3);
   font-size: 12.5px;
   white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .detail-line.danger {
   color: #e48a8d;

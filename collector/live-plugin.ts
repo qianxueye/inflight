@@ -4,18 +4,21 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Plugin } from "vite";
-import type { Snapshot } from "../src/model.ts";
+import type { RefreshState, RefreshTrigger, Snapshot } from "../src/model.ts";
 import { GITHUB_POLL_MS, HEARTBEAT_MS } from "../src/lib/freshness.ts";
 import { emptyLog, type EstimateLog } from "./accuracy.ts";
 import { assemble, type GithubData, type LocalData } from "./assemble.ts";
 import type { GhJob, GhRun } from "./github.ts";
 import { collectGithub, emptyCache } from "./github-state.ts";
+import { trackProgress } from "./refresh-progress.ts";
 
 const WINDOW_HOURS = 30;
 /** PR, queue and review events need a re-read; one per burst keeps API use to a handful of calls. */
 const WEBHOOK_DEBOUNCE_MS = 1_500;
 /** A webhook burst patches the board many times a second; clients hear about it at most this often. */
 const BROADCAST_EVERY_MS = 1_000;
+/** Refresh progress moves once per run's jobs; a few updates a second is enough to watch it. */
+const PROGRESS_EVERY_MS = 250;
 /** Only ci.yml's runs are on the board. */
 const CI_WORKFLOW_PATH = ".github/workflows/ci.yml";
 const MAX_BODY_BYTES = 25 * 1024 * 1024;
@@ -113,6 +116,16 @@ export function livePlugin(): Plugin {
   let broadcast: NodeJS.Timeout | undefined;
   let snapshot: Snapshot | null = null;
   let refreshing: Promise<void> | null = null;
+  let refresh: RefreshState | null = null;
+  let progressTimer: NodeJS.Timeout | undefined;
+  const refreshEvent = () => `event: refresh\ndata: ${JSON.stringify(refresh)}\n\n`;
+  const sendProgress = () => {
+    progressTimer ??= setTimeout(() => {
+      progressTimer = undefined;
+      const msg = refreshEvent();
+      for (const c of clients) c.write(msg);
+    }, PROGRESS_EVERY_MS);
+  };
   let debounce: NodeJS.Timeout | undefined;
   const clients = new Set<ServerResponse>();
   let lastSave = 0;
@@ -130,23 +143,40 @@ export function livePlugin(): Plugin {
       for (const c of clients) c.write(msg);
     }, BROADCAST_EVERY_MS);
   };
-  const refreshGithub = () =>
-    (refreshing ??= collectGithub(Date.now() - WINDOW_HOURS * 3600_000, cache)
+  const refreshGithub = (trigger: RefreshTrigger) => {
+    if (refreshing) return refreshing;
+    const run: RefreshState = { trigger, startedAt: new Date().toISOString(), endedAt: null, error: null, steps: [] };
+    refresh = run;
+    sendProgress();
+    const progress = trackProgress((steps) => {
+      run.steps = steps;
+      sendProgress();
+    });
+    const end = (error: string | null) => {
+      run.endedAt = new Date().toISOString();
+      run.error = error;
+      sendProgress();
+    };
+    refreshing = collectGithub(Date.now() - WINDOW_HOURS * 3600_000, cache, progress)
       .then((g) => {
         github = g;
         githubError = null;
+        end(null);
         publish();
       })
       .catch((e: unknown) => {
         console.error("[inflight] GitHub refresh failed:", e);
         githubError = e instanceof Error ? e.message : String(e);
+        end(githubError);
         publish();
       })
-      .finally(() => (refreshing = null)));
+      .finally(() => (refreshing = null));
+    return refreshing;
+  };
 
   const scheduleRefresh = () => {
     clearTimeout(debounce);
-    debounce = setTimeout(() => void refreshGithub(), WEBHOOK_DEBOUNCE_MS);
+    debounce = setTimeout(() => void refreshGithub("webhook"), WEBHOOK_DEBOUNCE_MS);
   };
 
   /**
@@ -195,29 +225,30 @@ export function livePlugin(): Plugin {
     name: "inflight-live",
     configureServer(server) {
       publish();
-      void refreshGithub();
+      void refreshGithub("startup");
       webhookListener((req, res) => {
         if (req.method === "POST" && req.url?.split("?")[0] === "/api/github")
           onWebhook(req, res).catch((e: unknown) => json(res, 500, { error: String(e) }));
         else json(res, 404, { error: "not found" });
       });
-      const poll = setInterval(() => void refreshGithub(), GITHUB_POLL_MS);
+      const poll = setInterval(() => void refreshGithub("poll"), GITHUB_POLL_MS);
       server.httpServer?.on("close", () => clearInterval(poll));
 
       server.middlewares.use(async (req, res, next) => {
         const url = req.url?.split("?")[0];
         try {
           if (url === "/snapshot.json" && req.method === "GET") {
-            if (!snapshot) await refreshGithub();
+            if (!snapshot) await refreshGithub("startup");
             return snapshot ? json(res, 200, snapshot) : json(res, 503, { error: "first GitHub refresh failed; see the server log" });
           }
           if (url === "/api/refresh" && req.method === "POST") {
-            await refreshGithub();
+            await refreshGithub("button");
             return json(res, 200, { ok: true });
           }
           if (url === "/api/stream" && req.method === "GET") {
             res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" });
             res.write(": connected\n\n");
+            if (refresh) res.write(refreshEvent());
             clients.add(res);
             // A named event rather than a comment, so the board can tell a quiet stream from a dead one.
             const beat = setInterval(() => res.write("event: ping\ndata: {}\n\n"), HEARTBEAT_MS);

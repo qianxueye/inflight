@@ -8,8 +8,9 @@ import { SnapshotContext } from "./lib/context.ts";
 import { freshness, type StreamHealth } from "./lib/freshness.ts";
 import { DEMO, refreshNow, useLive, useWallClock } from "./lib/live.ts";
 import { timeSplit } from "./lib/time-split.ts";
+import { loadViewPrefs, saveViewPrefs } from "./lib/view-prefs.ts";
 import { HOUR, makeScale, MINUTE, ms } from "./lib/time.ts";
-import type { Snapshot } from "./model.ts";
+import type { RefreshState, Snapshot } from "./model.ts";
 
 const FUTURE = 3 * HOUR;
 /** On load the board shows this much history, so a second display needs no scrolling. */
@@ -19,6 +20,10 @@ const MAX_PX_PER_MIN = 24;
 const PINCH_SENSITIVITY = 0.012;
 /** Room kept right of the last expected time for the row's end label ("live in 17m", "lint-python needs a fix"). */
 const END_LABEL_PX = 210;
+/** Scrolling fires dozens of events a second; the layout is saved once it settles. */
+const SAVE_VIEW_AFTER_MS = 300;
+/** Demo mode always opens fitted, so screenshots come out the same. */
+const SAVED_VIEW = DEMO ? null : loadViewPrefs();
 
 const gutterWidth = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--gutter"));
 const clampZoom = (z: number) => Math.min(MAX_PX_PER_MIN, Math.max(MIN_PX_PER_MIN, z));
@@ -28,19 +33,20 @@ interface OpenRun {
   spanStart: string;
 }
 
-function Board({ snap, stream, loadError, onRefresh }: { snap: Snapshot; stream: StreamHealth | null; loadError: string | null; onRefresh: () => Promise<void> }) {
+function Board({ snap, stream, refresh, loadError, onRefresh }: { snap: Snapshot; stream: StreamHealth | null; refresh: RefreshState | null; loadError: string | null; onRefresh: () => Promise<void> }) {
   const now = ms(snap.generatedAt);
   const clock = useWallClock();
   // A demo snapshot is frozen at the moment it was made; judge its freshness by that moment, not today.
   const fresh = freshness(snap, stream, DEMO ? now : clock, loadError);
   const split = useMemo(() => timeSplit(snap.prs, now), [snap, now]);
-  const [pxPerMin, setPxPerMin] = useState<number | null>(null);
-  const [group, setGroup] = useState<GroupBy>("stage");
-  const [order, setOrder] = useState<OrderBy>("merge");
+  const [pxPerMin, setPxPerMin] = useState<number | null>(SAVED_VIEW ? clampZoom(SAVED_VIEW.pxPerMin) : null);
+  const [group, setGroup] = useState<GroupBy>(SAVED_VIEW?.group ?? "stage");
+  const [order, setOrder] = useState<OrderBy>(SAVED_VIEW?.order ?? "merge");
   const [selected, setSelected] = useState<number | null>(null);
   const [run, setRun] = useState<OpenRun | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const anchor = useRef<{ t: number; offset: number } | null>(null);
+  // A saved view reopens at the same distance before now; otherwise the first fit below places it.
+  const anchor = useRef<{ t: number; offset: number } | null>(SAVED_VIEW ? { t: now - SAVED_VIEW.leftBeforeNowMs, offset: 0 } : null);
 
   const rows = useMemo(() => buildRows(snap, now), [snap, now]);
   const groups = useMemo(() => groupRows(rows, now, group, order), [rows, now, group, order]);
@@ -66,6 +72,33 @@ function Board({ snap, stream, loadError, onRefresh }: { snap: Snapshot; stream:
     scrollRef.current.scrollLeft = scale.x(anchor.current.t) - anchor.current.offset;
     anchor.current = null;
   }, [scale, pxPerMin]);
+
+  useLayoutEffect(() => {
+    if (SAVED_VIEW && scrollRef.current) scrollRef.current.scrollTop = SAVED_VIEW.scrollTop;
+  }, []);
+
+  const saveView = useEffectEvent(() => {
+    const el = scrollRef.current;
+    if (!el || pxPerMin === null || DEMO) return;
+    const left = scale.start + (el.scrollLeft / pxPerMin) * MINUTE;
+    saveViewPrefs({ pxPerMin, leftBeforeNowMs: now - left, scrollTop: el.scrollTop, group, order });
+  });
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onScroll = () => {
+      clearTimeout(timer);
+      timer = setTimeout(saveView, SAVE_VIEW_AFTER_MS);
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      clearTimeout(timer);
+      el.removeEventListener("scroll", onScroll);
+    };
+  }, []);
+  // Grouping and ordering change no scroll position, so they save on their own.
+  useEffect(() => saveView(), [group, order]);
 
   const zoomAt = useCallback(
     (factor: number, clientX?: number) => {
@@ -135,6 +168,8 @@ function Board({ snap, stream, loadError, onRefresh }: { snap: Snapshot; stream:
       <TopBar
         summary={summary}
         now={now}
+        wall={clock}
+        refresh={refresh}
         split={split}
         accuracy={snap.accuracy}
         fresh={fresh}
@@ -166,8 +201,8 @@ function Board({ snap, stream, loadError, onRefresh }: { snap: Snapshot; stream:
 }
 
 export default function App() {
-  const { snap, error, stream } = useLive();
+  const { snap, error, stream, refresh } = useLive();
   if (error && !snap) return <div className="boot tone-danger">{error}</div>;
   if (!snap) return <div className="boot">Loading</div>;
-  return <Board snap={snap} stream={stream} loadError={error} onRefresh={refreshNow} />;
+  return <Board snap={snap} stream={stream} refresh={refresh} loadError={error} onRefresh={refreshNow} />;
 }

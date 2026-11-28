@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { Snapshot } from "../model.ts";
+import type { RefreshState, Snapshot } from "../model.ts";
 import type { StreamHealth } from "./freshness.ts";
 
 /** `?demo` shows the bundled demo snapshot (every section filled, for screenshots) with no live updates. */
@@ -9,13 +9,13 @@ const STREAM_URL = "/api/stream";
 const REFRESH_URL = "/api/refresh";
 
 /** `stream` is null in demo mode, which has no server to hear from. */
-export type LiveState = { snap: Snapshot | null; error: string | null; stream: StreamHealth | null };
+export type LiveState = { snap: Snapshot | null; error: string | null; stream: StreamHealth | null; refresh: RefreshState | null };
 
 /**
  * The board's one source of data: the latest snapshot, refetched whenever the server announces a new one over SSE.
  * It lives outside React so components read it with useSyncExternalStore instead of fetching in effects.
  */
-let state: LiveState = { snap: null, error: null, stream: DEMO ? null : { connected: false, lastHeardAt: null } };
+let state: LiveState = { snap: null, error: null, stream: DEMO ? null : { connected: false, lastHeardAt: null }, refresh: null };
 const listeners = new Set<() => void>();
 let stream: EventSource | null = null;
 
@@ -43,6 +43,11 @@ function subscribe(listener: () => void): () => void {
     const heard = () => set({ stream: { connected: true, lastHeardAt: Date.now() } });
     stream.onopen = heard;
     stream.addEventListener("ping", heard);
+    // The server's GitHub refresh, step by step, for the Refresh button's progress.
+    stream.addEventListener("refresh", (e) => {
+      heard();
+      set({ refresh: JSON.parse((e as MessageEvent<string>).data) as RefreshState });
+    });
     stream.onmessage = () => {
       heard();
       void load();

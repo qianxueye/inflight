@@ -5,7 +5,7 @@ import { useSnapshot } from "../lib/context.ts";
 import { STAGE_FILL, STAGE_INK, STAGE_LABEL } from "../lib/stage.ts";
 import { formatDuration, ms, type Scale } from "../lib/time.ts";
 import { workingOn } from "../lib/tools.ts";
-import type { Marker, Span } from "../model.ts";
+import type { Marker, Pr, Span } from "../model.ts";
 import { Hint } from "./Text.tsx";
 import { ShippedNoteTip, StatusTip } from "./RowTips.tsx";
 import { ActivityTip, ForecastTip, MarkerTip, SpanTip } from "./Tips.tsx";
@@ -50,7 +50,34 @@ function projectionParts(segments: ForecastSegment[]): ForecastSegment[] {
   return out;
 }
 
-const PROJECTION_NAME: Partial<Record<ForecastSegment["kind"], string>> = { deploy: "Ships in" };
+/** What the end of each dashed part is: the first part counts from now, the later ones from where the previous ends. */
+const PART_GOAL: Partial<Record<ForecastSegment["kind"], { now: string; then: string }>> = {
+  checks: { now: "done", then: "checks done" },
+  queue: { now: "merges", then: "merged" },
+  deploy: { now: "live", then: "live" },
+};
+
+function partLabels(f: ForecastSegment, first: boolean): string[] {
+  const dur = formatDuration(f.end - f.start);
+  const goal = PART_GOAL[f.kind];
+  if (!goal) return [dur];
+  return first ? [`${goal.now} in ${dur}`, dur] : [`${goal.then} ${dur} later`, `+${dur}`];
+}
+
+/** An entry in the merge queue with no run building it: from when it joined, or its last green queue run, to now. */
+function queueWait(pr: Pr, now: number): { start: number; labels: string[] } | null {
+  if (!pr.queue || pr.spans.some((s) => s.kind === "queue" && s.end === null)) return null;
+  const joined = pr.markers.findLast((m) => m.kind === "enqueued");
+  const lastRun = pr.spans.findLast((s) => s.kind === "queue" && s.end !== null);
+  const start = Math.max(joined ? ms(joined.at) : 0, lastRun?.outcome === "success" && lastRun.end ? ms(lastRun.end) : 0);
+  if (!start || start >= now) return null;
+  const dur = formatDuration(now - start);
+  const labels =
+    pr.queue.state === "QUEUED"
+      ? [`waiting for a build slot · ${dur}`, `waiting · ${dur}`, dur]
+      : [`built green, waiting to merge · ${dur}`, `waiting · ${dur}`, dur];
+  return { start, labels };
+}
 
 /** The longest label that fits the segment, or none. */
 function fit(candidates: string[], width: number): string | null {
@@ -112,6 +139,9 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
   const projEnd = forecast.segments.at(-1)?.end ?? null;
   const shipped = pr.state === "merged" && !forecast.segments.length ? shippedNote(row) : null;
   const tailEnd = projEnd ?? (pr.state === "open" ? now : null);
+  const wait = queueWait(pr, now);
+  const waitWidth = wait ? scale.x(now) - scale.x(wait.start) : 0;
+  const waitLabel = wait ? fit(wait.labels, waitWidth) : null;
 
   return (
     <div className={`track${history ? " history" : ""}`} style={{ width: scale.width }}>
@@ -140,6 +170,12 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
         );
       })}
 
+      {wait && (
+        <Hint content={<StatusTip row={row} />} className="seg seg-wait" style={{ left: scale.x(wait.start), width: Math.max(3, waitWidth) }}>
+          {waitLabel && <span className="seg-label num">{waitLabel}</span>}
+        </Hint>
+      )}
+
       {forecast.segments.length > 0 && projEnd !== null && (
         <>
           <Hint
@@ -147,11 +183,10 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
             className="projection"
             style={{ left: scale.x(now), width: Math.max(6, scale.x(projEnd) - scale.x(now)) }}
           >
-            {projectionParts(forecast.segments).map((f, _, parts) => {
+            {projectionParts(forecast.segments).map((f, i, parts) => {
               const width = Math.max(3, scale.x(f.end) - scale.x(f.start));
-              const name = PROJECTION_NAME[f.kind] ?? STAGE_LABEL[f.kind];
               // A lone part's length is the "live in" figure right after it; only a split needs its parts named.
-              const label = parts.length > 1 ? fit([`${name} ${formatDuration(f.end - f.start)}`, formatDuration(f.end - f.start)], width) : null;
+              const label = parts.length > 1 ? fit(partLabels(f, i === 0), width) : null;
               return (
                 <span
                   key={f.kind}
