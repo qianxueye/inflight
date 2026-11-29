@@ -202,7 +202,7 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
             <Hint
               content={<Tip title={label} lead={why} facts={[[t("tip.took"), formatSpan(end - start)]]} />}
               className={`seg seg-gap${kind ? ` seg-gap-${kind}` : ""}`}
-              style={{ left, width, zIndex: 0, transition: "none" }}
+              style={{ left, width, zIndex: 0, transition: "none", "--branch-hue": branchHue(pr.branchKey) } as CSSProperties}
               tabIndex={0}
               aria-label={label}
             >

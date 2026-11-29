@@ -5,7 +5,7 @@ import { formatSpan, ms } from "./time.ts";
 
 const GAP_MERGE_DISTANCE_MS = 90_000;
 
-type GapState = { start: number; end: number; label: string; why: string; kind?: "committed" };
+type GapState = { start: number; end: number; label: string; why: string; kind?: "committed" | "checks" | "queue" };
 type Neighbor = Pick<Span, "kind" | "outcome" | "handed"> | { kind: "wait" };
 type Gap = { start: number; end: number; prev?: Neighbor; next?: Neighbor };
 
@@ -52,8 +52,9 @@ export function railEnd(pr: Pr, now: number): number {
   return Math.max(ms(pr.mergedAt ?? pr.createdAt), ...pr.spans.map((span) => span.end ? ms(span.end) : now));
 }
 
-function describeGap({ prev }: Gap, unresolvedThreads: number): Pick<GapState, "label" | "why"> {
-  if (!prev) return { label: t("gap.waitChecks"), why: t("gap.why.opened") };
+/** A gap with a kind waits on automation (checks starting, the train taking it back); one without waits on a person or agent. */
+function describeGap({ prev }: Gap, unresolvedThreads: number): Pick<GapState, "label" | "why" | "kind"> {
+  if (!prev) return { label: t("gap.waitChecks"), why: t("gap.why.opened"), kind: "checks" };
   if (prev.kind === "checks" && prev.outcome === "failure") {
     return { label: t("gap.waitFix"), why: t("gap.why.checksFailed") };
   }
@@ -63,7 +64,7 @@ function describeGap({ prev }: Gap, unresolvedThreads: number): Pick<GapState, "
       : { label: t("gap.waitMerge"), why: t("gap.why.checksPassed") };
   }
   if (prev.kind === "queue" || ("handed" in prev && prev.handed)) {
-    return { label: t("gap.waitRequeue"), why: t(prev.handed ? "gap.why.queueCancelled" : "gap.why.queueEnded") };
+    return { label: t("gap.waitRequeue"), why: t(prev.handed ? "gap.why.queueCancelled" : "gap.why.queueEnded"), kind: "queue" };
   }
   return { label: t("gap.waitNext"), why: t("gap.why.activityEnded") };
 }
@@ -128,10 +129,10 @@ export function gapStates(pr: Pr, now: number, status?: Pick<Status, "kind" | "t
 
   return gaps.map((gap) => {
     const live = pr.state === "open" && gap.end === now;
-    const { label, why } = describeGap(gap, live ? pr.unresolvedThreads : 0);
+    const { label, why, kind } = describeGap(gap, live ? pr.unresolvedThreads : 0);
     if (live && status && (status.kind === "held" || status.kind === "threads" || status.kind === "failed" || status.kind === "ejected")) {
       return { start: gap.start, end: gap.end, label: status.text, why: status.fact ?? why };
     }
-    return { start: gap.start, end: gap.end, label, why };
+    return kind ? { start: gap.start, end: gap.end, label, why, kind } : { start: gap.start, end: gap.end, label, why };
   });
 }

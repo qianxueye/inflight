@@ -293,7 +293,7 @@ try {
   });
   await check("the PR opens before checks start", () => {
     deepStrictEqual(gapStates({ ...gapPr, spans: [span("checks", 720_000, null, "running")] }, 960_000), [
-      { start: 600_000, end: 720_000, label: "等待检查启动", why: "PR 已创建" },
+      { start: 600_000, end: 720_000, label: "等待检查启动", why: "PR 已创建", kind: "checks" },
     ]);
   });
   await check("failed checks leave a repair gap", () => {
@@ -313,17 +313,17 @@ try {
   });
   await check("a Codex round does not break the PR's gap state", () => {
     deepStrictEqual(gapStates({ ...withCodex, spans: [span("checks", 840_000, null, "running")] }, 960_000), [
-      { start: 600_000, end: 840_000, label: "等待检查启动", why: "PR 已创建" },
+      { start: 600_000, end: 840_000, label: "等待检查启动", why: "PR 已创建", kind: "checks" },
     ]);
   });
   await check("queue runs and train-cancelled checks leave a requeue gap", () => {
     deepStrictEqual(gapStates({ ...gapPr, spans: [span("queue", 600_000, 720_000)] }, 960_000), [
-      { start: 720_000, end: 960_000, label: "等待重新入队", why: "上一段合并队列活动已结束" },
+      { start: 720_000, end: 960_000, label: "等待重新入队", why: "上一段合并队列活动已结束", kind: "queue" },
     ]);
     for (const handed of ["batch active", "held"] as const) {
       const cancelled = { ...span("checks", 600_000, 720_000, "cancelled"), handed };
       deepStrictEqual(gapStates({ ...gapPr, spans: [cancelled] }, 960_000), [
-        { start: 720_000, end: 960_000, label: "等待重新入队", why: "合并队列取消了上一轮运行" },
+        { start: 720_000, end: 960_000, label: "等待重新入队", why: "合并队列取消了上一轮运行", kind: "queue" },
       ]);
     }
   });
@@ -361,7 +361,7 @@ try {
     ] as const;
     for (const status of statuses) {
       deepStrictEqual(gapStates(pr, 960_000, status), [
-        { start: 600_000, end: 720_000, label: "等待检查启动", why: "PR 已创建" },
+        { start: 600_000, end: 720_000, label: "等待检查启动", why: "PR 已创建", kind: "checks" },
         { start: 840_000, end: 960_000, label: status.text, why: status.fact },
       ]);
     }

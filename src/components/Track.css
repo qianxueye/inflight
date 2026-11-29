@@ -39,12 +39,13 @@
 }
 /* A Codex round: the branch's own hue with diagonal stripes, so one branch keeps one colour from card to PR. */
 .codex-span {
-  --branch: oklch(0.74 0.12 var(--branch-hue, 150));
+  /* Same lightness, strength and fill as the stage tones and the branch's automation waits. */
+  --branch: oklch(0.76 0.15 var(--branch-hue, 150));
   --stripes: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--branch) 40%, transparent) 4px 6px);
-  --pill-fill: color-mix(in srgb, var(--branch) 24%, var(--rail)) !important;
+  --pill-fill: color-mix(in srgb, var(--branch) 22%, var(--rail)) !important;
   background-color: var(--pill-fill) !important;
   background-image: var(--stripes);
-  color: var(--text) !important;
+  color: var(--branch) !important;
 }
 .codex-span.seg-pill {
   background-color: transparent !important;
@@ -114,6 +115,14 @@
 .seg-gap-committed {
   background: color-mix(in srgb, var(--committed) 16%, var(--rail));
   color: var(--committed);
+}
+/* Waiting on automation: the branch's own colour, the same hue its Codex rounds wear, solid where theirs is hatched. */
+.seg-gap-checks,
+.seg-gap-queue {
+  /* The stage tones' own lightness and strength (queue, build, ship): a 22% fill with the tone itself as ink. */
+  --gap-tone: oklch(0.76 0.15 var(--branch-hue, 150));
+  background: color-mix(in srgb, var(--gap-tone) 22%, var(--rail));
+  color: var(--gap-tone);
 }
 .seg-wait {
   background: var(--stage-wait);
