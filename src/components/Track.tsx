@@ -1,4 +1,4 @@
-import { memo, type CSSProperties, type MouseEvent } from "react";
+import { Fragment, memo, type CSSProperties, type MouseEvent } from "react";
 import type { ForecastSegment, Row } from "../lib/derive.ts";
 import { failedLanes } from "../lib/derive.ts";
 import { gapStates, railEnd, railWait } from "../lib/gap-states.ts";
@@ -16,7 +16,7 @@ import { ShippedNoteTip, StatusTip } from "./RowTips.tsx";
 import { ActivityTip, ForecastTip, MarkerTip, SpanTip, Tip } from "./Tips.tsx";
 import { CheckmarkCircle02Icon, GitMergeIcon, Globe02Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import { pipelineOf, prRef } from "../lib/pipeline.ts";
-import { ToolIcon } from "./icons.tsx";
+import { RowStatusIcon, ToolIcon, rowTone, toolTone } from "./icons.tsx";
 import "./Track.css";
 
 const LABEL_CHAR_PX = 6.8;
@@ -193,19 +193,27 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
           style={{ left: barLeft, width: Math.max(4, scale.x(end) - barLeft) }}
         />
       )}
-      {gaps.map(({ start, end, label, why, left, width }) => {
-        const fitted = fit([label], width);
+      {gaps.map(({ start, end, label, why, kind, left, width }) => {
+        // The open gap is the state the PR is in now: it says how long it has lasted and ends in the status icon, like a forecast does.
+        const live = pr.state === "open" && end >= now && projEnd === null;
+        const fitted = fit(live ? [t("track.soFarNamed", { name: label, d: formatSpan(end - start) }), label] : [label], width);
         return (
-          <Hint
-            key={start}
-            content={<Tip title={label} lead={why} facts={[[t("tip.took"), formatSpan(end - start)]]} />}
-            className="seg seg-gap"
-                        style={{ left, width, zIndex: 0, transition: "none" }}
-            tabIndex={0}
-            aria-label={label}
-          >
-            {fitted && <span className="seg-label" style={{ fontWeight: 500 }}>{fitted}</span>}
-          </Hint>
+          <Fragment key={start}>
+            <Hint
+              content={<Tip title={label} lead={why} facts={[[t("tip.took"), formatSpan(end - start)]]} />}
+              className={`seg seg-gap${kind ? ` seg-gap-${kind}` : ""}`}
+              style={{ left, width, zIndex: 0, transition: "none" }}
+              tabIndex={0}
+              aria-label={label}
+            >
+              {fitted && <span className="seg-label" style={{ fontWeight: 500 }}>{fitted}</span>}
+            </Hint>
+            {live && (
+              <Hint content={<StatusTip row={row} />} className="proj-end live" style={{ left: left + width, "--end-tone": rowTone(row) } as CSSProperties}>
+                <RowStatusIcon row={row} size={12} />
+              </Hint>
+            )}
+          </Fragment>
         );
       })}
       {codexBars.flatMap((bar) => {
@@ -214,7 +222,7 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
         return limit - bar.left >= 3 ? [{ ...bar, width: limit - bar.left, doneWidth: Math.min(bar.doneWidth, limit - bar.left) }] : [];
       }).map(({ run, start, duration, running, latest, eta, left, width, doneWidth }) => {
         const dur = formatSpan(duration);
-        const label = fit([`Codex ${dur}`, dur], width);
+        const label = fit(running ? [t("track.workedNamed", { name: "Codex", d: dur }), `Codex ${dur}`, dur] : [`Codex ${dur}`, dur], width - (running ? 12 : 0));
         const model = [run.model, run.effort].filter(Boolean).join(" · ");
         const facts: [string, string][] = [
           [t("track.started"), `${formatDay(start)} ${formatClock(start)}`],
@@ -223,8 +231,8 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
         if (model) facts.unshift([t("tip.model"), model]);
         if (eta !== null) facts.push([t("track.expectedEnd"), formatClock(eta)]);
         return (
+          <Fragment key={`codex-${run.start}-${run.task}-${left}`}>
           <Hint
-            key={`codex-${run.start}-${run.task}-${left}`}
             data-stage-fill={pr.branchOnly && latest && stage !== null ? stageIndex : undefined}
             content={<Tip title={run.task} state={runLabel(run.state)} facts={facts} />}
             className={`seg codex-span${running ? " seg-pill" : ""}${run.state === "failed" || run.state === "ended" ? " codex-span-dim" : ""}`}
@@ -234,6 +242,12 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
           >
             {running ? <ProgressPill doneWidth={Math.min(doneWidth, width)} doneLabel={label} restLabel={null} hasRest={eta !== null} /> : label && <span className="seg-label num">{label}</span>}
           </Hint>
+          {running && (
+            <Hint content={<Tip title={run.task} state={runLabel(run.state)} facts={facts} />} className="proj-end live" style={{ left: left + width, "--end-tone": toolTone("codex") } as CSSProperties}>
+              <ToolIcon tool="codex" size={12} />
+            </Hint>
+          )}
+          </Fragment>
         );
       })}
       {stageBars.map(({ span: s, style, local, pill, eta, doneWidth }) => {
@@ -242,11 +256,12 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
         if (local?.elapsed != null) facts.push([t("tip.took"), formatDuration(local.elapsed)]);
         if (eta !== null) facts.push([t("track.expectedEnd"), formatClock(eta)]);
         // In a pill the elapsed label may use the whole pill, less the room its remaining-time label takes at the end.
-        const label = fit(local && !pill ? [s.label] : labels(s, pr, now), style.width - (pill ? labelRoom(remaining) : 0));
+        const localLive = local !== null && pill;
+        const label = fit(local && !pill ? [s.label] : localLive ? [t("track.soFarNamed", { name: s.label, d: formatSpan(now - ms(s.start)) }), ...labels(s, pr, now)] : labels(s, pr, now), style.width - (pill ? labelRoom(remaining) : 0) - (localLive ? 12 : 0));
         const openable = Boolean(s.lanes?.length);
         return (
+          <Fragment key={local ? "local-work" : `${s.kind}-${s.start}`}>
           <Hint
-            key={local ? "local-work" : `${s.kind}-${s.start}`}
             data-stage-fill={(local && stage !== null) || s === activeStage ? stageIndex : undefined}
             content={local ? <Tip title={pr.local?.run?.task || pr.title} state={s.label} facts={facts} /> :
               pill ? <ForecastTip forecast={forecast} pr={pr} snap={snap} now={now} /> : <SpanTip span={s} pr={pr} snap={snap} now={now} />}
@@ -263,6 +278,12 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
           >
             {pill ? <ProgressPill doneWidth={doneWidth} doneLabel={label} restLabel={remaining} hasRest={!local || eta !== null} /> : label && <span className="seg-label num">{label}</span>}
           </Hint>
+          {localLive && (
+            <Hint content={<StatusTip row={row} />} className="proj-end live" style={{ left: style.left + style.width, "--end-tone": rowTone(row) } as CSSProperties}>
+              <RowStatusIcon row={row} size={12} />
+            </Hint>
+          )}
+          </Fragment>
         );
       })}
 
@@ -324,6 +345,7 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
           className={`rail-next tone-${status.tone}`}
           style={{ left: scale.x(tailEnd) + NEXT_GAP_PX + (projEnd !== null ? 10 : 0) }}
         >
+          <RowStatusIcon row={row} size={14} />
           {status.next}
         </Hint>
       )}

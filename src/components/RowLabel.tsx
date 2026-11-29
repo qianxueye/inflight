@@ -12,7 +12,7 @@ import { formatClock, ms } from "../lib/time.ts";
 import { agentOnBranch } from "../lib/tools.ts";
 import { agentColor, agentFamily } from "../lib/agents.ts";
 import { branchHue, localChip } from "../lib/local-work.ts";
-import { PrStateIcon, StatusIcon, ToolIcon } from "./icons.tsx";
+import { PrStateIcon, RowStatusIcon, ToolIcon } from "./icons.tsx";
 import { AgentFixingTip, AgentTip, EjectedTip, NoAgentTip, StackTip, StatusTip, ThreadsTip } from "./RowTips.tsx";
 import { Hint, Linked, PrLink, Truncate } from "./Text.tsx";
 import { runProgressSections } from "./run-progress.tsx";
@@ -189,7 +189,7 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
       {!pr.branchOnly && <div className="side">
         {showState ? (
           <Hint content={<StatusTip row={row} />} className={`state tone-${status.tone}`}>
-            <StatusIcon kind={status.kind} size={15} />
+            <RowStatusIcon row={row} size={15} />
             {status.text}
           </Hint>
         ) : (

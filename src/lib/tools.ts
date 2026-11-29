@@ -26,3 +26,10 @@ export const workingOn = (s: Session, branch: string): boolean => s.state === "r
 /** Someone is on the branch right now: a session running on it, or a command an agent started still running in its worktree. */
 export const agentOnBranch = (sessions: Session[], branch: string, local: LocalBranch | null): boolean =>
   sessions.some((s) => workingOn(s, branch)) || (local?.agentCommands.length ?? 0) > 0;
+
+/** The agent tool doing the work on a branch right now: a running session's, else a Codex run still going. */
+export function workingTool(sessions: Session[], branch: string, local: LocalBranch | null): Tool | null {
+  const running = sessions.find((s) => workingOn(s, branch));
+  if (running) return running.tool;
+  return local?.run?.state === "running" ? "codex" : null;
+}

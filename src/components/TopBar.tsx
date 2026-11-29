@@ -192,6 +192,7 @@ export function TopBar({ summary, now, wall, refresh, registry, owner, wheelhous
             <Popover.Dialog>
               <Choice label={t("topbar.grouping")} value={group} options={groupLabels()} onChange={onGroup} />
               <Choice label={t("topbar.ordering")} value={order} options={orderLabels()} onChange={onOrder} />
+              <Choice label={t("topbar.language")} value={getLocale()} options={LANGUAGE_NAME} onChange={setLocale} />
             </Popover.Dialog>
           </Popover.Content>
         </Popover>
@@ -206,7 +207,6 @@ export function TopBar({ summary, now, wall, refresh, registry, owner, wheelhous
         </Button>
         <RefreshButton refresh={refresh} wall={wall} onRefresh={onRefresh} />
         <FreshnessStamp fresh={fresh} now={now} />
-        <Choice label={t("topbar.language")} value={getLocale()} options={LANGUAGE_NAME} onChange={setLocale} bare />
       </div>
     </header>
   );

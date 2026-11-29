@@ -8,7 +8,7 @@ import { landsWith, MEDIAN_OF, merged, usualKey } from "./stage.ts";
 import { formatClock, formatDuration, formatEta, formatIn, ms } from "./time.ts";
 import { agentOnBranch, leadSession, TOOL_NAME } from "./tools.ts";
 
-export type Tone = "neutral" | "attention" | "ready" | "danger" | "live" | "queue" | "ship" | "muted";
+export type Tone = "neutral" | "attention" | "ready" | "danger" | "live" | "queue" | "ship" | "committed" | "muted";
 
 export type StatusKind =
   | "live"
@@ -25,6 +25,7 @@ export type StatusKind =
   | "working"
   | "held"
   | "open"
+  | "committed"
   | "closed";
 
 export interface Status {
@@ -331,7 +332,9 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
   if (pr.branchOnly)
     return agentOn
       ? { kind: "working", text: t("status.agentWorking"), fact: t("status.noOpenPr"), next: null, tone: "neutral" }
-      : { kind: "open", text: t("status.noOpenPr"), fact: t("status.idleFor", { d: formatDuration(now - lastOn(pr, sessions)) }), next: null, tone: "muted" };
+      : pr.local?.runs?.at(-1)?.state === "committed"
+        ? { kind: "committed", text: t("status.committed"), fact: t("status.noOpenPr"), next: null, tone: "committed" }
+        : { kind: "open", text: t("status.noOpenPr"), fact: t("status.idleFor", { d: formatDuration(now - lastOn(pr, sessions)) }), next: null, tone: "muted" };
   if (pr.state === "merged" && pr.release) {
     // A v* release holds the merge; the Demo host runs a release, or the read says why it cannot tell.
     const r = pr.release;
@@ -591,6 +594,7 @@ const SECTION_OF: Record<StatusKind, SectionKey> = {
   live: "landed",
   merged: "landed",
   open: "quiet",
+  committed: "quiet",
   closed: "quiet",
 };
 

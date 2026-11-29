@@ -4,6 +4,7 @@ import {
   CheckmarkCircle02Icon,
   Clock01Icon,
   Comment01Icon,
+  AiBrain01Icon,
   ComputerTerminal01Icon,
   GitBranchIcon,
   GitMergeIcon,
@@ -14,12 +15,14 @@ import {
   Queue01Icon,
   CloudUploadIcon,
   Globe02Icon,
+  PackageIcon,
 } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import type { ComponentType } from "react";
 import claudeCodeSvg from "simple-icons/icons/claudecode.svg?raw";
 import type { StatusKind } from "../lib/derive.ts";
 import { prStateLabel } from "../lib/explain.ts";
-import { TOOL_NAME } from "../lib/tools.ts";
+import { TOOL_NAME, workingTool } from "../lib/tools.ts";
+import type { Row, Tone } from "../lib/derive.ts";
 import type { Pr, Tool } from "../model.ts";
 import "./icons.css";
 
@@ -40,9 +43,10 @@ const STATUS_ICON: Record<StatusKind, ComponentType<IconProps>> = {
   green: CheckmarkCircle02Icon,
   threads: Comment01Icon,
   draft: GitPullRequestDraftIcon,
-  working: ComputerTerminal01Icon,
+  working: AiBrain01Icon,
   held: AlertCircleIcon,
   open: Clock01Icon,
+  committed: PackageIcon,
   closed: CancelCircleIcon,
 };
 
@@ -100,4 +104,33 @@ export function ToolIcon({ tool, size = 16 }: { tool: Tool; size?: number }) {
       {icon}
     </span>
   );
+}
+
+const TONE_VAR: Record<Tone, string> = {
+  neutral: "var(--text-2)",
+  attention: "var(--attention)",
+  ready: "var(--pr-open)",
+  danger: "var(--danger)",
+  live: "var(--live)",
+  queue: "var(--queue)",
+  ship: "var(--ship)",
+  committed: "var(--committed)",
+  muted: "var(--text-3)",
+};
+
+/** The colour of an agent tool's model family. */
+export function toolTone(tool: Tool): string {
+  return tool === "claude-code" ? "var(--agent-claude)" : tool === "codex" ? "var(--agent-codex)" : "var(--agent-other)";
+}
+
+/** The colour a row's end mark takes: the working agent's, else the status tone's. */
+export function rowTone(row: Row): string {
+  const tool = row.status.kind === "working" ? workingTool(row.sessions, row.pr.branchKey, row.pr.local) : null;
+  return tool ? toolTone(tool) : TONE_VAR[row.status.tone];
+}
+
+/** A row's status icon; when an agent is working it is that agent's own mark. */
+export function RowStatusIcon({ row, size = 16 }: { row: Row; size?: number }) {
+  const tool = row.status.kind === "working" ? workingTool(row.sessions, row.pr.branchKey, row.pr.local) : null;
+  return tool ? <ToolIcon tool={tool} size={size} /> : <StatusIcon kind={row.status.kind} size={size} />;
 }

@@ -117,6 +117,8 @@ export function statusMeaning(status: Status, pr: Pr): string {
       return t("explain.status.closed");
     case "open":
       return t("explain.status.open");
+    case "committed":
+      return t("gap.local.committedWhy");
   }
 }
 

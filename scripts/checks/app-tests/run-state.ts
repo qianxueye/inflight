@@ -284,8 +284,12 @@ try {
   await check("a branch without a PR fills the time after its last round with the branch state", () => {
     const done = { ...codex, state: "committed" } as const;
     deepStrictEqual(gapStates({ ...gapPr, branchOnly: true, local: { ...committed, runs: [done] } }, 960_000), [
-      { start: 720_000, end: 960_000, label: "已提交，等待推送或开 PR", why: "Codex 已提交，分支还没有 PR" },
+      { start: 720_000, end: 960_000, label: "已提交，等待推送或开 PR", why: "Codex 已提交，分支还没有 PR", kind: "committed" },
     ]);
+  });
+  await check("a branch whose last Codex round committed reads as committed locally", () => {
+    const result = snapshot({ ...committed, runs: [{ ...codex, state: "committed" }] });
+    strictEqual(buildRows(result, now)[0].status.kind, "committed");
   });
   await check("the PR opens before checks start", () => {
     deepStrictEqual(gapStates({ ...gapPr, spans: [span("checks", 720_000, null, "running")] }, 960_000), [

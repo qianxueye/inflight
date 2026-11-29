@@ -49,6 +49,8 @@
   --agent-deepseek: #4d6bfe;
   --agent-other: #8b8b95;
   --pr-merged: #d27bff;
+  /* Committed on this machine, not yet pushed: lime, away from the reds of a failure and the greens of passed checks. */
+  --committed: #c2d95b;
   --now: #ededf0;
 
   /* Local checks: a warm grey, so they never read as the agent's activity line. */
@@ -149,6 +151,9 @@ a {
 }
 .tone-queue {
   color: var(--queue);
+}
+.tone-committed {
+  color: var(--committed);
 }
 .tone-muted {
   color: var(--text-3);

@@ -71,6 +71,9 @@
   margin-left: 6px;
 }
 .tb-stamp {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 0 6px;
   color: var(--text-3);
   font-size: 13px;
@@ -151,4 +154,25 @@
   display: contents;
   color: inherit;
   text-decoration: none;
+}
+
+/* A narrower window tightens the blocks first; whatever still does not fit scrolls sideways instead of being squeezed. */
+.topbar {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tb-block {
+  flex: none;
+}
+.tb-next {
+  flex: 1 0 auto;
+}
+@media (max-width: 1800px) {
+  .tb-block {
+    gap: 6px;
+    padding: 0 10px;
+  }
+  .tb-controls {
+    margin-left: 2px;
+  }
 }

@@ -5,7 +5,7 @@ import { formatSpan, ms } from "./time.ts";
 
 const GAP_MERGE_DISTANCE_MS = 90_000;
 
-type GapState = { start: number; end: number; label: string; why: string };
+type GapState = { start: number; end: number; label: string; why: string; kind?: "committed" };
 type Neighbor = Pick<Span, "kind" | "outcome" | "handed"> | { kind: "wait" };
 type Gap = { start: number; end: number; prev?: Neighbor; next?: Neighbor };
 
@@ -69,7 +69,7 @@ function describeGap({ prev }: Gap, unresolvedThreads: number): Pick<GapState, "
 }
 
 const LOCAL_TAIL: Record<string, () => Pick<GapState, "label" | "why">> = {
-  committed: () => ({ label: t("gap.local.committed"), why: t("gap.local.committedWhy") }),
+  committed: () => ({ label: t("gap.local.committed"), why: t("gap.local.committedWhy"), kind: "committed" }),
   none: () => ({ label: t("gap.local.none"), why: t("gap.local.noneWhy") }),
   failed: () => ({ label: t("gap.local.failed"), why: t("gap.local.failedWhy") }),
   ended: () => ({ label: t("gap.local.ended"), why: t("gap.local.endedWhy") }),

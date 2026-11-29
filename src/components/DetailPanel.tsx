@@ -7,7 +7,7 @@ import { STAGE_INK, usualKey } from "../lib/stage.ts";
 import { formatClock, formatDuration, formatEta, ms } from "../lib/time.ts";
 import { pipelineOf, prRef } from "../lib/pipeline.ts";
 import type { Pr, PrKey, Snapshot, Span } from "../model.ts";
-import { PrStateIcon, StatusIcon } from "./icons.tsx";
+import { PrStateIcon, RowStatusIcon } from "./icons.tsx";
 import { AgentCard, LocalCard } from "./PanelCards.tsx";
 import { Hint, PrLink, Truncate } from "./Text.tsx";
 import { TextTip } from "./Tips.tsx";
@@ -72,7 +72,7 @@ export function DetailPanel({ row, snap, now, onClose, onOpenRun }: Props) {
         </div>
         <h2>{pr.title}</h2>
         <div className={`callout tone-${status.tone}`}>
-          <StatusIcon kind={status.kind} />
+          <RowStatusIcon row={row} />
           <span className="callout-text">
             <span className="callout-main">
               {/* "Ready · ready for 46m" says one thing twice: when the fact already starts with the state, it is the line. */}

@@ -111,6 +111,10 @@
   color: var(--text-2);
   justify-content: center;
 }
+.seg-gap-committed {
+  background: color-mix(in srgb, var(--committed) 16%, var(--rail));
+  color: var(--committed);
+}
 .seg-wait {
   background: var(--stage-wait);
   color: color-mix(in srgb, var(--queue) 80%, var(--text-3));
@@ -175,14 +179,14 @@
   z-index: 2;
 }
 .proj-end.live {
-  background: color-mix(in srgb, var(--ship) 20%, var(--surface));
-  color: var(--ship);
+  background: color-mix(in srgb, var(--end-tone, var(--ship)) 20%, var(--surface));
+  color: var(--end-tone, var(--ship));
 }
 .proj-end:hover {
   background: var(--text-4);
 }
 .proj-end.live:hover {
-  background: color-mix(in srgb, var(--ship) 34%, var(--surface));
+  background: color-mix(in srgb, var(--end-tone, var(--ship)) 34%, var(--surface));
 }
 /* Running past its usual length: the live segment itself says so. */
 .seg.running-long {
@@ -197,6 +201,9 @@
   font-size: 13px;
   font-weight: 620;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 .rail-next.tone-neutral {
   color: var(--text-2);
