@@ -39,13 +39,13 @@
 }
 /* A Codex round: the branch's own hue with diagonal stripes, so one branch keeps one colour from card to PR. */
 .codex-span {
-  /* Same lightness, strength and fill as the stage tones and the branch's automation waits. */
+  /* Same lightness, strength and fill as the stage tones; white ink stays legible over the hatch. */
   --branch: oklch(0.76 0.15 var(--branch-hue, 150));
   --stripes: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--branch) 40%, transparent) 4px 6px);
   --pill-fill: color-mix(in srgb, var(--branch) 22%, var(--rail)) !important;
   background-color: var(--pill-fill) !important;
   background-image: var(--stripes);
-  color: var(--branch) !important;
+  color: var(--text) !important;
 }
 .codex-span.seg-pill {
   background-color: transparent !important;
