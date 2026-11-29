@@ -1,26 +1,16 @@
 import type { Pr, Span } from "../model.ts";
+import { t } from "./i18n.ts";
 import { ms } from "./time.ts";
 
 export const SPLIT_WINDOW_MS = 24 * 60 * 60_000;
 
 export type Bucket = "ready" | "checks" | "queue" | "red" | "shipping";
 
-export const BUCKET_LABEL: Record<Bucket, string> = {
-  ready: "ready, not queued",
-  checks: "checks",
-  queue: "merge queue",
-  red: "red, waiting on a fix",
-  shipping: "master build and deploy",
-};
+/** A bucket's name; `train` is false on a board that shows no PR of the train's repository. */
+export const bucketLabel = (bucket: Bucket, train: boolean): string => t(`bucket.${train ? "train" : "plain"}.${bucket}`);
 
 /** The same, short enough for the top bar. */
-export const BUCKET_SHORT: Record<Bucket, string> = {
-  ready: "ready, not queued",
-  checks: "in checks",
-  queue: "in the queue",
-  red: "red",
-  shipping: "shipping",
-};
+export const bucketShort = (bucket: Bucket, train: boolean): string => t(`bucket.short.${train ? "train" : "plain"}.${bucket}`);
 
 export const BUCKET_FILL: Record<Bucket, string> = {
   ready: "var(--pr-open)",

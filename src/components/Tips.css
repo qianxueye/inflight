@@ -102,6 +102,15 @@
   gap: 8px;
   color: var(--text-2);
 }
+.tip-decision {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  color: var(--text-2);
+}
+.tip-decision > :first-child {
+  white-space: nowrap;
+}
 .tip-strong {
   color: var(--text);
   font-weight: 600;

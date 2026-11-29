@@ -1,0 +1,456 @@
+import { deepStrictEqual, strictEqual } from "node:assert";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { assemble, type GithubData, type LocalData } from "../../../collector/assemble.ts";
+import { codexRunViews, codexSessions, etaForRunning, type CodexRun } from "../../../collector/codex.ts";
+import type { GqlPr } from "../../../collector/github.ts";
+import { localBranch, type RepoMap } from "../../../collector/local.ts";
+import { collectClaudeSessions } from "../../../collector/sessions.ts";
+import { buildRows } from "../../../src/lib/derive.ts";
+import { gapStates } from "../../../src/lib/gap-states.ts";
+import { setLocale } from "../../../src/lib/i18n.ts";
+import { branchTag, modelHue } from "../../../src/lib/local-work.ts";
+import { branchKey } from "../../../src/lib/pipeline.ts";
+import { localize } from "../../../src/lib/snapshot-text.ts";
+import { formatDuration } from "../../../src/lib/time.ts";
+import type { LocalBranch, Span } from "../../../src/model.ts";
+
+const temp = mkdtempSync(join(tmpdir(), "inflight-run-state-"));
+const repo = "acme/engine";
+const branch = "task";
+const key = branchKey(repo, branch);
+const started = "2026-11-29T11:30:00.000Z";
+const since = Date.parse("2026-11-28T05:42:00Z");
+const now = Date.parse("2026-11-29T11:43:00Z");
+const wt = { path: join(temp, "task"), repo, branch, defaultBranch: "main" };
+const map: RepoMap = {
+  byBranch: new Map([[key, wt]]),
+  locate: (path) => path === wt.path ? wt : null,
+  named: (name) => name === branch ? [key] : [],
+};
+
+function git(path: string, args: string[], at = "2026-11-29T11:00:00Z"): string {
+  return execFileSync("git", ["--no-optional-locks", "-C", path, ...args], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.invalid",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.invalid",
+      GIT_AUTHOR_DATE: at,
+      GIT_COMMITTER_DATE: at,
+    },
+  }).trim();
+}
+
+let base: string;
+function run(patch: Partial<CodexRun> = {}): CodexRun {
+  return {
+    repo: "inflight", task: "sample-task", state: "done", host: null, pid: null, base, branch,
+    wt: wt.path, started, elapsed_s: 60, changed_files: null, model: "model", effort: "medium", ...patch,
+  };
+}
+
+const views = (...runs: CodexRun[]) => codexRunViews(runs, since, now);
+const scan = (...runs: CodexRun[]) => localBranch(wt, new Map(), views(...runs));
+
+let passed = 0;
+async function check(name: string, fn: () => void | Promise<void>): Promise<void> {
+  await fn();
+  passed++;
+  console.log(`PASS ${name}`);
+}
+
+const stats = { checks: 0, queue: 0, verify: 0, deploy: 0 };
+function snapshot(lb: LocalBranch, ...gql: GqlPr[]) {
+  const at = new Date(now).toISOString();
+  const gh: GithubData = {
+    sinceMs: since, gql, runs: [], jobsByRun: {}, stats: { medians: stats, p90: stats }, workflows: {}, runErrors: {},
+    fetchedAt: at, registry: { builds: {}, live: [], readAt: at }, releases: [], releaseError: null, readErrors: {},
+  };
+  const local: LocalData = {
+    collectedAt: at, sessions: [], branchesBySession: {}, prsBySession: {}, localEvents: [],
+    branches: { [key]: lb }, train: null, owner: null, demo: null, images: null,
+  };
+  return assemble(gh, local, null, null);
+}
+
+function pullRequest(state: GqlPr["state"]): GqlPr {
+  const old = "2026-11-20T11:00:00.000Z";
+  return {
+    number: 1, updatedAt: old, repository: { nameWithOwner: repo, defaultBranchRef: { name: "main" } },
+    title: "Test PR", url: "https://github.com/acme/engine/pull/1", state, isDraft: false,
+    createdAt: state === "OPEN" ? started : old, mergedAt: state === "MERGED" ? old : null,
+    headRefName: branch, baseRefName: "main", additions: 1, deletions: 0, changedFiles: 1,
+    mergeStateStatus: "CLEAN", mergeCommit: null, statusCheckRollup: state === "OPEN" ? { state: "PENDING" } : null,
+    mergeQueueEntry: null, reviewThreads: { nodes: [] }, timelineItems: { nodes: [] },
+  };
+}
+
+try {
+  git(temp, ["init", "-q", "--initial-branch=main"]);
+  git(temp, ["commit", "-q", "--allow-empty", "-m", "base"]);
+  base = git(temp, ["rev-parse", "HEAD"]);
+  git(temp, ["update-ref", "refs/remotes/origin/main", base]);
+  git(temp, ["update-ref", "refs/remotes/origin/task", base]);
+  git(temp, ["switch", "-q", "-c", "integration"]);
+  writeFileSync(join(temp, "merge.txt"), "merge input\n");
+  git(temp, ["add", "merge.txt"]);
+  git(temp, ["commit", "-q", "-m", "merge input"]);
+  git(temp, ["switch", "-q", "main"]);
+  git(temp, ["worktree", "add", "-q", "-b", branch, wt.path]);
+  const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+
+  await check("Codex model prefixes have fixed colours", () => {
+    strictEqual(modelHue("gpt-6.2-sol"), "var(--agent-codex)");
+    strictEqual(modelHue("gpt-6.2-astra-2026-11-29"), "var(--agent-codex)");
+    strictEqual(modelHue("deepseek-v4"), "var(--agent-deepseek)");
+    strictEqual(modelHue("gpt-6-luna"), "var(--agent-codex)");
+    strictEqual(modelHue("claude-opus-5-5"), "var(--agent-claude)");
+    strictEqual(modelHue("unknown-model"), "var(--agent-other)");
+  });
+  await check("branch tags use the final segment without issue prefixes", () => {
+    strictEqual(branchTag("fix/25343-held-crossing-baseline"), "held-cro");
+    strictEqual(branchTag("feat/exit-attempts-report"), "exit-att");
+    strictEqual(branchTag("3899-per-symbol-open-read"), "per-symb");
+    strictEqual(branchTag("demo/1967"), "1967");
+    strictEqual(branchTag("fix/42_UPPERCASE"), "uppercas");
+    strictEqual(branchTag("fix/42-"), "42-");
+  });
+  await check("local live PID is running", async () => {
+    strictEqual((await scan(run({ state: "running", pid: process.pid }))).run?.state, "running");
+  });
+  await check("local dead PID is ended", async () => {
+    strictEqual((await scan(run({ state: "running", pid: dead }))).run?.state, "ended");
+  });
+  await check("fresh node is running with a dead local PID", async () => {
+    strictEqual((await scan(run({ state: "running", host: "node", host_state: "ok", host_fresh: true, pid: dead }))).run?.state, "running");
+  });
+  await check("stale node is unknown with a live local PID", async () => {
+    const r = run({ state: "running", host: "node", host_state: "ok", host_fresh: false, pid: process.pid });
+    const local = await scan(r);
+    strictEqual(local.run?.state, "unknown");
+    strictEqual(codexSessions(views(r), map)[0].state, "unknown");
+    strictEqual(snapshot(local).prs.length, 0);
+  });
+  await check("missing worktree is gone and remains in the agent list", () => {
+    const result = views(run({ wt: join(temp, "missing") }));
+    strictEqual(result[0].state, "gone");
+    strictEqual(codexSessions(result, map)[0].runState, "gone");
+  });
+  await check("the older run of a worktree is superseded", () => {
+    const result = views(run({ task: "old", started: "2026-11-29T11:20:00.000Z", state: "failed" }), run());
+    strictEqual(result[0].run.task, "sample-task");
+    strictEqual(result[1].run.task, "old");
+    strictEqual(result[1].state, "superseded");
+  });
+  await check("two runs stay on the branch and follow it onto the PR", async () => {
+    const local = await scan(
+      run({ task: "current", state: "running", pid: process.pid, model: "gpt-6.2-sol", effort: "medium" }),
+      run({ task: "earlier", started: "2026-11-29T11:20:00Z", state: "failed", elapsed_s: 120, model: "gpt-6.2-astra", effort: "high" }),
+    );
+    const expected = [
+      { task: "earlier", model: "gpt-6.2-astra", effort: "high", start: "2026-11-29T11:20:00.000Z", end: "2026-11-29T11:22:00.000Z", state: "failed" },
+      { task: "current", model: "gpt-6.2-sol", effort: "medium", start: "2026-11-29T11:30:00.000Z", end: null, state: "running" },
+    ];
+    deepStrictEqual(snapshot(local).prs[0].local?.runs, expected);
+    deepStrictEqual(snapshot(local, pullRequest("OPEN")).prs[0].local?.runs, expected);
+  });
+  await check("run history keeps the last twelve rounds and gives retired runs an end", async () => {
+    const local = await scan(...Array.from({ length: 13 }, (_, i) =>
+      run({ task: `round-${i}`, started: new Date(Date.parse(started) - i * 60_000).toISOString(), state: i === 11 ? "running" : "done" })));
+    strictEqual(local.runs?.length, 12);
+    deepStrictEqual(local.runs?.[0], {
+      task: "round-11", model: "model", effort: "medium", start: "2026-11-29T11:19:00.000Z", end: "2026-11-29T11:20:00.000Z", state: "ended",
+    });
+    deepStrictEqual(local.runs?.at(-1), {
+      task: "round-0", model: "model", effort: "medium", start: "2026-11-29T11:30:00.000Z", end: "2026-11-29T11:31:00.000Z", state: "none",
+    });
+  });
+
+  await check("done, clean and no commit gives no local card", async () => {
+    const local = await scan(run());
+    strictEqual(local.run?.state, "none");
+    strictEqual(snapshot(local).prs.length, 0);
+  });
+  await check("node changes absent from this worktree give no local card", async () => {
+    const local = await scan(run({ host: "node", changed_files: 2 }));
+    strictEqual(local.run?.state, "output-not-in-worktree");
+    strictEqual(snapshot(local).prs.length, 0);
+  });
+
+  const file = join(wt.path, "tracked.txt");
+  writeFileSync(file, "new work\n");
+  const awaiting = await scan(run());
+  await check("dirty tree with no commit is awaiting and named by the run", () => {
+    strictEqual(awaiting.run?.state, "awaiting");
+    strictEqual(snapshot(awaiting).prs[0].title, "sample-task");
+  });
+  await check("awaiting gives no Owner action", () => {
+    deepStrictEqual(snapshot(awaiting).prs[0].needsYou, []);
+    deepStrictEqual(snapshot(awaiting, pullRequest("OPEN")).prs[0].needsYou, []);
+  });
+  unlinkSync(file);
+  git(wt.path, ["merge", "-q", "--no-commit", "--no-ff", "integration"]);
+  await check("staged merge with no matching run is named merging main locally, in the reader's language", async () => {
+    const local = await scan();
+    strictEqual(local.run, null);
+    strictEqual(local.uncommitted, 1);
+    setLocale("zh-CN");
+    const snap = snapshot(local);
+    strictEqual(snap.prs[0].title, "Merge main locally");
+    strictEqual(localize(snap).prs[0].title, "本地合并 main");
+    setLocale("en");
+    strictEqual(localize(snap).prs[0].title, "Merge main locally");
+  });
+
+  git(wt.path, ["commit", "-q", "-m", "run output"], started);
+  const committed = await scan(run());
+  await check("commit at run start is committed and has an ISO timestamp", () => {
+    strictEqual(committed.run?.state, "committed");
+    strictEqual(committed.lastCommitAt, "2026-11-29T11:30:00.000Z");
+    strictEqual(committed.unpushed, 2);
+  });
+  await check("simulating a divergent merge leaves the repository object store unchanged", async () => {
+    git(temp, ["switch", "-q", "-c", "upstream", "main"]);
+    writeFileSync(join(temp, "upstream.txt"), "upstream work\n");
+    git(temp, ["add", "upstream.txt"]);
+    git(temp, ["commit", "-q", "-m", "upstream work"]);
+    git(temp, ["update-ref", "refs/remotes/origin/upstream", "HEAD"]);
+    const objects = () => new Set(readdirSync(join(temp, ".git", "objects"), { encoding: "utf8", recursive: true }));
+    const before = objects();
+    const local = await localBranch({ ...wt, defaultBranch: "upstream" }, new Map());
+    strictEqual(local.mergeChecked, true);
+    deepStrictEqual(local.conflicts, []);
+    deepStrictEqual(objects(), before);
+  });
+  await check("base as a branch name limits the range", async () => {
+    strictEqual((await scan(run({ base: "main", started: "2026-11-29T11:29:00.000Z" }))).run?.state, "committed");
+    strictEqual((await scan(run({ base: "task" }))).run?.state, "committed");
+    strictEqual((await scan(run({ base: "task", started: "2026-11-29T11:31:00.000Z" }))).run?.state, "none");
+    strictEqual((await scan(run({ base: "origin/main" }))).run?.state, "committed");
+  });
+  await check("unresolvable base falls back to recent commits", async () => {
+    strictEqual((await scan(run({ base: "missing-base" }))).run?.state, "committed");
+    strictEqual((await scan(run({ base: "missing-base", started: "2026-11-29T11:31:00.000Z" }))).run?.state, "none");
+  });
+  await check("the latest failed run gets a local card", async () => {
+    const local = await scan(run({ state: "failed" }));
+    strictEqual(local.run?.state, "failed");
+    strictEqual(snapshot(local).prs[0].title, "sample-task");
+  });
+
+  await check("merged or closed PR's branch with no unpushed commits drops the local card", () => {
+    const local = { ...committed, unpushed: 0, aheadMain: 5 };
+    strictEqual(snapshot(local, pullRequest("MERGED")).prs.length, 0);
+    strictEqual(snapshot(local, pullRequest("CLOSED")).prs.length, 0);
+  });
+  await check("merged PR's branch with two unpushed commits keeps the local card", () => {
+    const result = snapshot(committed, pullRequest("MERGED"));
+    strictEqual(result.prs.length, 1);
+    strictEqual(result.prs[0].branchOnly, true);
+    strictEqual(result.prs[0].local?.unpushed, 2);
+  });
+  await check("open PR with local work stays in checks", () => {
+    const result = snapshot({ ...awaiting, unpushed: 3 }, pullRequest("OPEN"));
+    strictEqual(buildRows(result, now)[0].status.kind, "checks");
+    strictEqual(result.prs[0].branchOnly, false);
+    strictEqual(result.prs[0].local?.unpushed, 3);
+    strictEqual(result.prs[0].local?.run?.state, "awaiting");
+  });
+  await check("local and PR rows share one stable identity", () => {
+    const before = snapshot(awaiting);
+    const after = snapshot(awaiting, pullRequest("OPEN"));
+    strictEqual(before.prs.length, 1);
+    strictEqual(after.prs.length, 1);
+    strictEqual(before.prs[0].rowKey, "acme/engine:task");
+    strictEqual(after.prs[0].rowKey, "acme/engine:task");
+  });
+
+  const iso = (time: number) => new Date(time).toISOString();
+  const gapPr = { ...snapshot(committed, pullRequest("OPEN")).prs[0], createdAt: iso(600_000), spans: [], local: null };
+  const span = (kind: Span["kind"], start: number, end: number | null, outcome: Span["outcome"] = "success"): Span =>
+    ({ kind, start: iso(start), end: end === null ? null : iso(end), outcome, label: kind });
+  const codex = { task: "round", model: null, effort: null, start: iso(600_000), end: iso(720_000), state: "failed" } as const;
+  const withCodex = { ...gapPr, local: { ...committed, runs: [codex] } };
+  const green = span("checks", 600_000, 720_000);
+
+  setLocale("zh-CN");
+  await check("a branch without a PR fills the time after its last round with the branch state", () => {
+    const done = { ...codex, state: "committed" } as const;
+    deepStrictEqual(gapStates({ ...gapPr, branchOnly: true, local: { ...committed, runs: [done] } }, 960_000), [
+      { start: 720_000, end: 960_000, label: "已提交，等待推送或开 PR", why: "Codex 已提交，分支还没有 PR" },
+    ]);
+  });
+  await check("the PR opens before checks start", () => {
+    deepStrictEqual(gapStates({ ...gapPr, spans: [span("checks", 720_000, null, "running")] }, 960_000), [
+      { start: 600_000, end: 720_000, label: "等待检查启动", why: "PR 已创建" },
+    ]);
+  });
+  await check("failed checks leave a repair gap", () => {
+    deepStrictEqual(gapStates({ ...gapPr, spans: [span("checks", 600_000, 720_000, "failure")] }, 960_000), [
+      { start: 720_000, end: 960_000, label: "等待修复", why: "上一轮检查失败" },
+    ]);
+  });
+  await check("green checks leave a merge gap", () => {
+    deepStrictEqual(gapStates({ ...gapPr, spans: [green] }, 960_000), [
+      { start: 720_000, end: 960_000, label: "等待合并", why: "检查已通过" },
+    ]);
+  });
+  await check("unresolved review threads affect a live gap after ready", () => {
+    deepStrictEqual(gapStates({ ...gapPr, unresolvedThreads: 2, spans: [span("ready", 600_000, 720_000)] }, 960_000), [
+      { start: 720_000, end: 960_000, label: "等待处理评审意见", why: "检查已通过，仍有 2 条评审意见待处理" },
+    ]);
+  });
+  await check("a Codex round does not break the PR's gap state", () => {
+    deepStrictEqual(gapStates({ ...withCodex, spans: [span("checks", 840_000, null, "running")] }, 960_000), [
+      { start: 600_000, end: 840_000, label: "等待检查启动", why: "PR 已创建" },
+    ]);
+  });
+  await check("queue runs and train-cancelled checks leave a requeue gap", () => {
+    deepStrictEqual(gapStates({ ...gapPr, spans: [span("queue", 600_000, 720_000)] }, 960_000), [
+      { start: 720_000, end: 960_000, label: "等待重新入队", why: "上一段合并队列活动已结束" },
+    ]);
+    for (const handed of ["batch active", "held"] as const) {
+      const cancelled = { ...span("checks", 600_000, 720_000, "cancelled"), handed };
+      deepStrictEqual(gapStates({ ...gapPr, spans: [cancelled] }, 960_000), [
+        { start: 720_000, end: 960_000, label: "等待重新入队", why: "合并队列取消了上一轮运行" },
+      ]);
+    }
+  });
+  await check("overlapping spans use the last end and cover verify and deploy on the merged rail", () => {
+    const spans = [span("deploy", 1_080_000, 1_200_000), span("verify", 600_000, 840_000), span("queue", 650_000, 800_000)];
+    deepStrictEqual(gapStates({ ...gapPr, state: "merged", mergedAt: iso(800_000), spans }, 1_500_000), [
+      { start: 840_000, end: 1_080_000, label: "等待下一步", why: "上一段活动已结束" },
+    ]);
+  });
+  await check("queue and held pills cover time through now", () => {
+    const trains = [
+      { state: "queued", since: iso(900_000), paused: false },
+      { state: "dropped", since: iso(900_000), batch: "batch", reason: "dropped" },
+    ] as const;
+    for (const train of trains) {
+      deepStrictEqual(gapStates({ ...gapPr, train, spans: [green], unresolvedThreads: 2 }, 960_000), [
+        { start: 720_000, end: 900_000, label: "等待合并", why: "检查已通过" },
+      ]);
+    }
+  });
+  await check("neighboring gaps merge across less than 90 seconds of coverage", () => {
+    const spans = [green, span("local", 840_000, 929_999), span("local", 1_050_000, 1_140_000)];
+    deepStrictEqual(gapStates({ ...gapPr, spans }, 1_260_000), [
+      { start: 720_000, end: 1_050_000, label: "等待合并", why: "检查已通过" },
+      { start: 1_140_000, end: 1_260_000, label: "等待下一步", why: "上一段活动已结束" },
+    ]);
+  });
+  await check("the live gap uses the row status and historical gaps keep their own labels", () => {
+    const pr = { ...gapPr, spans: [span("checks", 720_000, 840_000, "failure")] };
+    const statuses = [
+      { kind: "held", text: "不进合并队列", fact: "合并冲突" },
+      { kind: "threads", text: "评审中", fact: "2 条未解决讨论" },
+      { kind: "failed", text: "检查失败", fact: "见运行记录" },
+      { kind: "ejected", text: "被移出队列", fact: "见运行记录" },
+    ] as const;
+    for (const status of statuses) {
+      deepStrictEqual(gapStates(pr, 960_000, status), [
+        { start: 600_000, end: 720_000, label: "等待检查启动", why: "PR 已创建" },
+        { start: 840_000, end: 960_000, label: status.text, why: status.fact },
+      ]);
+    }
+  });
+
+  await check("a rerun of a named workflow keeps its attempt in the reader's language", () => {
+    const at = new Date(now).toISOString();
+    const rerun = {
+      id: 7, repo, path: ".github/workflows/ci.yml", name: "CI", event: "pull_request", head_branch: branch, head_sha: "abc1234def",
+      status: "completed", conclusion: "success", created_at: started, run_started_at: started, updated_at: started, html_url: "", run_attempt: 2,
+    };
+    const gh: GithubData = {
+      sinceMs: since, gql: [pullRequest("OPEN")], runs: [rerun], jobsByRun: {}, stats: { medians: stats, p90: stats }, workflows: {}, runErrors: {},
+      fetchedAt: at, registry: { builds: {}, live: [], readAt: at }, releases: [], releaseError: null, readErrors: {},
+    };
+    const local: LocalData = { collectedAt: at, sessions: [], branchesBySession: {}, prsBySession: {}, localEvents: [], branches: {}, train: null, owner: null, demo: null, images: null };
+    const snap = assemble(gh, local, null, null);
+    strictEqual(snap.prs[0].spans[0].label, "CI (attempt 2)");
+    strictEqual(localize(snap).prs[0].spans[0].label, "CI（第 2 次尝试）");
+  });
+
+  setLocale("en");
+  await check("English gaps and durations", () => {
+    deepStrictEqual(gapStates({ ...gapPr, spans: [span("checks", 600_000, 720_000, "failure")] }, 960_000), [
+      { start: 720_000, end: 960_000, label: "Waiting for a fix", why: "the last checks failed" },
+    ]);
+    deepStrictEqual(gapStates({ ...gapPr, unresolvedThreads: 1, spans: [span("ready", 600_000, 720_000)] }, 960_000), [
+      { start: 720_000, end: 960_000, label: "Waiting on review comments", why: "checks passed; 1 review comment still open" },
+    ]);
+    strictEqual(formatDuration(3_900_000), "1h 05m");
+    strictEqual(formatDuration(50 * 3_600_000), "2d 2h");
+  });
+  await check("English status of an open PR whose checks are pending", async () => {
+    const rows = buildRows(snapshot(await scan(run({ state: "running", pid: process.pid })), pullRequest("OPEN")), now);
+    strictEqual(rows[0].status.text, "Checks running");
+  });
+
+  const runs = [12, 2, 7, 9, 4].map((elapsed_s) => run({ elapsed_s }));
+  await check("four matching historical runs give no ETA", () => {
+    strictEqual(etaForRunning([
+      ...runs.slice(0, 4), run({ effort: "high" }), run({ model: "other" }), run({ state: "running" }),
+      run({ started: "2026-11-21T11:00:00.000Z" }),
+    ], "model", "medium", now), null);
+  });
+  await check("five matching historical runs give a median ETA", () => {
+    strictEqual(etaForRunning(runs, "model", "medium", now), 7);
+    strictEqual(etaForRunning([...runs.slice(0, 4), run({ state: "failed", elapsed_s: 4 })], "model", "medium", now), 7);
+  });
+  await check("only a running branch with enough history carries an ETA into the snapshot", async () => {
+    const live = run({ state: "running", pid: process.pid });
+    const history = runs.map((r) => ({ ...r, started: "2026-11-24T11:00:00Z" }));
+    const withEta = await scan(live, ...history);
+    const withoutEta = await scan(live, ...history.slice(1));
+    strictEqual(snapshot(withEta).prs[0].local?.run?.etaSeconds, 7);
+    strictEqual(snapshot(withoutEta).prs[0].local?.run?.etaSeconds, undefined);
+  });
+
+  const projectsDir = join(temp, "projects");
+  const project = join(projectsDir, "workspace");
+  const desktopDir = join(temp, "desktop");
+  const desktop = join(desktopDir, "account", "workspace");
+  mkdirSync(project, { recursive: true });
+  mkdirSync(desktop, { recursive: true });
+  const sources = { workspace: temp, projectsDir, desktopDir, conductorDb: null };
+  const transcript = join(project, "recreated.jsonl");
+  const turn = JSON.stringify({ type: "user", cwd: temp, gitBranch: "HEAD", timestamp: started, message: { content: "Check the board" } });
+  writeFileSync(transcript, turn + "\n");
+  utimesSync(transcript, new Date(since - 1000), new Date(since - 1000));
+  for (const id of ["recreated", "missing-before-read", "tombstoned"]) {
+    writeFileSync(join(desktop, `local_${id}.json`), JSON.stringify({
+      cliSessionId: id, cwd: temp, title: "Board session", createdAt: Date.parse(started), lastActivityAt: Date.parse(started),
+    }));
+  }
+  writeFileSync(join(project, "tombstoned.jsonl"), turn + "\n");
+  writeFileSync(join(desktop, "deleted_tombstoned"), String(Date.parse(started) + 1000));
+  const first = await collectClaudeSessions(since, map, sources);
+  await check("recreated Desktop session with an 11:30Z turn appears", () => {
+    const s = first.sessions.find((session) => session.id === "recreated");
+    strictEqual(s?.title, "Board session");
+    strictEqual(s?.end, "2026-11-29T11:30:00.000Z");
+  });
+  await check("Desktop tombstone ends a retained transcript", () => {
+    strictEqual(first.sessions.find((s) => s.id === "tombstoned")?.state, "ended");
+  });
+  await check("missing transcript before the first reading is ended via Desktop metadata", () => {
+    strictEqual(first.sessions.find((s) => s.id === "missing-before-read")?.state, "ended");
+  });
+  unlinkSync(transcript);
+  await check("deleting a previously read transcript ends its session", async () => {
+    const next = await collectClaudeSessions(since, map, sources);
+    strictEqual(next.sessions.find((s) => s.id === "recreated")?.state, "ended");
+  });
+  console.log(`${passed} checks passed`);
+} finally {
+  rmSync(temp, { recursive: true, force: true });
+}

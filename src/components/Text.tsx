@@ -1,6 +1,6 @@
 import { Tooltip } from "@heroui/react";
 import { type ComponentProps, type PointerEvent, type ReactNode, useState } from "react";
-import { usePrUrl } from "../lib/context.ts";
+import { prRef, prUrl } from "../lib/pipeline.ts";
 import { tokens } from "../lib/text.ts";
 import { TextTip } from "./Tips.tsx";
 
@@ -33,24 +33,23 @@ export function Truncate({ text, className = "" }: { text: string; className?: s
   );
 }
 
-/** Text with every "#1234" turned into a link to that PR. */
-export function Linked({ text }: { text: string }) {
+/** Text with every "#1234" turned into a link to that PR of `repo`, the repository the text is about. */
+export function Linked({ text, repo }: { text: string; repo: string }) {
   return (
     <>
       {tokens(text, /(#\d+)/).map(({ part, at }) => {
         const m = /^#(\d+)$/.exec(part);
-        return m ? <PrLink key={at} n={Number(m[1])} /> : <span key={at}>{part}</span>;
+        return m ? <PrLink key={at} repo={repo} n={Number(m[1])} bare /> : <span key={at}>{part}</span>;
       })}
     </>
   );
 }
 
-/** Every PR number on the board opens that PR on GitHub. */
-export function PrLink({ n, className = "" }: { n: number; className?: string }) {
-  const url = usePrUrl();
+/** Every PR number on the board opens that PR on GitHub; `bare` shows only "#12" where the repository is already said. */
+export function PrLink({ repo, n, className = "", bare = false }: { repo: string; n: number; className?: string; bare?: boolean }) {
   return (
-    <a className={`pr-link num ${className}`} href={url(n)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
-      #{n}
+    <a className={`pr-link num ${className}`} href={prUrl(repo, n)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
+      {bare ? `#${n}` : prRef(repo, n)}
     </a>
   );
 }

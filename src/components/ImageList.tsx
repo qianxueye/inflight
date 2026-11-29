@@ -9,7 +9,8 @@ import {
   WhatsappIcon,
 } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import type { ComponentType } from "react";
-import { formatBytes, IMAGE_STATE_LABEL, imageState } from "../lib/images.ts";
+import { t } from "../lib/i18n.ts";
+import { formatBytes, imageState, imageStateLabel } from "../lib/images.ts";
 import { formatClock, ms } from "../lib/time.ts";
 import type { ImageBuild, ImageKind, LiveImage, Registry } from "../model.ts";
 import "./ImageList.css";
@@ -49,10 +50,10 @@ export function BuiltImages({ builds, registry }: { builds: ImageBuild[]; regist
             <span className="image-name">{b.label}</span>
             <span className="image-tag num">{shortTag(b.tag)}</span>
             <span className="image-meta num">
-              {b.createdAt ? `built ${formatClock(ms(b.createdAt))}` : ""}
+              {b.createdAt ? t("image.built", { at: formatClock(ms(b.createdAt)) }) : ""}
               {b.sizeBytes ? ` · ${formatBytes(b.sizeBytes)}` : ""}
             </span>
-            <span className={`image-state s-${state}`}>{IMAGE_STATE_LABEL[state]}</span>
+            <span className={`image-state s-${state}`}>{imageStateLabel(state)}</span>
           </div>
         );
       })}
@@ -61,7 +62,7 @@ export function BuiltImages({ builds, registry }: { builds: ImageBuild[]; regist
 }
 
 /** Where the board learned what an image runs: the service saying so, or the registry's last deployed tag. */
-const SOURCE_NOTE: Record<LiveImage["source"], string> = { health: "reported by the service", registry: "per the registry" };
+const sourceNote = (source: LiveImage["source"]): string => t(`image.source.${source}`);
 
 /** What production runs right now, image by image, and how the board knows. */
 export function LiveImages({ live }: { live: LiveImage[] }) {
@@ -71,14 +72,14 @@ export function LiveImages({ live }: { live: LiveImage[] }) {
         <div key={l.repo} className="image-row">
           <ImageIcon kind={l.kind} />
           <span className="image-name">{l.label}</span>
-          <span className="image-tag num">{l.tag ? shortTag(l.tag) : l.commit ? l.commit.slice(0, 7) : "built before the window"}</span>
-          <span className="image-meta">{SOURCE_NOTE[l.source]}</span>
+          <span className="image-tag num">{l.tag ? shortTag(l.tag) : l.commit ? l.commit.slice(0, 7) : t("image.beforeWindow")}</span>
+          <span className="image-meta">{sourceNote(l.source)}</span>
           {l.healthy === false ? (
             <span className="image-state s-down">
               {l.status}
             </span>
           ) : (
-            <span className="image-state s-live">{l.source === "health" ? (l.status ?? "running") : "deployed"}</span>
+            <span className="image-state s-live">{l.source === "health" ? (l.status ?? t("outcome.running")) : t("image.deployed")}</span>
           )}
         </div>
       ))}

@@ -1,114 +1,149 @@
 import type { Pr, Session, StageKind } from "../model.ts";
-import type { SectionKey, Status } from "./derive.ts";
+import { BOARD_PIPELINE, branchOfKey, isTrainRepo, pipelineOf } from "./pipeline.ts";
+import { type SectionKey, type Status, trainReason } from "./derive.ts";
+import { t } from "./i18n.ts";
+import { landsWith, merged } from "./stage.ts";
 
 /** What a section holds and why it is on the board, for the hover on its header. */
-export const SECTION_MEANING: Record<SectionKey, string> = {
-  shipping: "Merged into master. Master builds the merge commit, then deploys it to production.",
-  queue: "In GitHub's merge queue: each entry is tested on top of master and the entries ahead, then merged in order.",
-  ready: "Checks passed and nothing blocks them, but nobody has added them to the merge queue yet.",
-  checks: "CI is running on the latest push.",
-  failing: "The latest CI run or merge-queue run failed. Red means no agent on this Mac has the branch open.",
-  review: "Unresolved review threads hold these back.",
-  working: "No CI to show, but an agent is on the branch right now. A PR with CI running sits with its CI; its agent chip says \"working\" there.",
-  drafts: "Drafts: GitHub will not queue them until they are marked ready.",
-  landed: "Live in production, newest first.",
-  quiet: "Open, but nothing has happened on them lately: no CI, no agent.",
+const sectionText = (key: SectionKey): string => {
+  if (key === "shipping") return t(BOARD_PIPELINE.deployAfterMerge ? "explain.section.shipping.deploy" : "explain.section.shipping.release");
+  if (key === "queue") return t(BOARD_PIPELINE.mergeTrain ? "explain.section.queue.train" : "explain.section.queue.github");
+  return t(`explain.section.${key}`);
 };
+
+/** Sections that hold PRs of every repository say the train's and the Demo's part only for the train's own PRs. */
+const SPLIT_MEANING: Partial<Record<SectionKey, true>> = { drafts: true, landed: true };
+
+export function sectionMeaning(key: SectionKey, prs: Pr[]): string {
+  const trainRepoPrs = prs.filter((p) => isTrainRepo(p.repo)).length;
+  if (!SPLIT_MEANING[key] || trainRepoPrs === prs.length) return sectionText(key);
+  const split = key === "drafts" ? "drafts" : "landed";
+  const plain = t(`explain.plain.${split}`);
+  return trainRepoPrs ? `${plain}${t("join.sentences")}${t(`explain.plain.${split}.train`)}` : plain;
+}
 
 /** What a section's one-line summary is counting. */
-export const SUMMARY_MEANING: Partial<Record<SectionKey, string>> = {
-  shipping: "When the last PR in this section should be live in production.",
-  queue: "When the last PR in the queue should be live, merging in queue order.",
-  ready: "The PR that has waited longest since its checks passed.",
-  checks: "When the soonest of these runs should finish.",
-  failing: "How many failing PRs nobody is fixing right now: no agent on this Mac, or one that is idle or on another branch.",
-  review: "Unresolved review threads across these PRs.",
-  landed: "When the most recent deploy finished.",
-};
+export function summaryMeaning(key: SectionKey): string | null {
+  if (key === "queue") return t(BOARD_PIPELINE.mergeTrain ? "explain.summary.queue.train" : "explain.summary.queue.github");
+  if (key === "shipping" || key === "mergeQueue" || key === "ready" || key === "passed" || key === "checks" || key === "failing" || key === "review" || key === "landed")
+    return t(`explain.summary.${key}`);
+  return null;
+}
 
-/** Whose move it is: the thing a glance at a stuck PR needs most. */
-const WAITING_ON: Partial<Record<Status["kind"], string>> = {
-  deploying: "the deploy job",
-  building: "master's build",
-  queued: "the merge queue",
-  checks: "CI",
-  green: "someone to add it to the merge queue",
-  threads: "review replies",
-  draft: "someone to mark it ready",
-  working: "the agent",
-  open: "nobody is on it",
-};
+/** Whose move it is: the thing a glance at a stuck PR needs most; `queued` and `building` here are the train's repository's. */
+function waitingOnTrain(kind: Status["kind"]): string | null {
+  switch (kind) {
+    case "deploying":
+      return t("explain.wait.deploying");
+    case "building":
+      return t(BOARD_PIPELINE.deployAfterMerge ? "explain.wait.building.main" : "explain.wait.building.release");
+    case "queued":
+      return t(BOARD_PIPELINE.mergeTrain ? "explain.wait.queued.train" : "explain.wait.queued.github");
+    case "held":
+      return t("explain.wait.held");
+    case "checks":
+      return t("explain.wait.checks");
+    case "green":
+      return BOARD_PIPELINE.readyNeedsPerson ? t("explain.wait.green") : null;
+    case "threads":
+      return t("explain.wait.threads");
+    case "draft":
+      return t("explain.wait.draft");
+    case "working":
+      return t("explain.wait.working");
+    case "open":
+      return t("explain.wait.open");
+    default:
+      return null;
+  }
+}
 
 /** One plain sentence on what the PR's state means and what happens next. */
 export function statusMeaning(status: Status, pr: Pr): string {
   switch (status.kind) {
     case "live":
-      return "Live in production.";
+      return BOARD_PIPELINE.deployAfterMerge ? t("explain.status.live") : t("explain.status.liveRelease", { tag: pr.release?.state === "in" ? pr.release.tag : t("explain.someRelease") });
     case "deploying":
-      return "Merged and built; the deploy job is putting it live now.";
+      return t("explain.status.deploying");
     case "building":
-      return status.text === "Merged"
-        ? "Merged, but master's build for the merge commit has not started yet."
-        : "Merged. Master is building the merge commit; the deploy follows.";
-    case "merged":
-      return "Merged, but no deploy ran: nothing in it ships to production.";
+      if (pr.release?.state === "in") return t("explain.status.releasing", { tag: pr.release.tag });
+      return status.text === merged() ? t("explain.status.buildNotStarted") : t("explain.status.building");
+    case "merged": {
+      const r = pr.release;
+      if (r?.state === "in")
+        return pr.demo?.state === "behind"
+          ? t("explain.status.inReleaseDemoBehind", { tag: r.tag, demo: pr.demo.tag })
+          : t("explain.status.inReleaseDemoUnknown", { tag: r.tag, why: pr.demo?.state === "unknown" ? pr.demo.why : null });
+      if (r?.state === "none") return t("explain.status.notInRelease");
+      if (r?.state === "unknown") return t("explain.status.releaseUnknown", { why: r.why });
+      return pipelineOf(pr.repo).deployAfterMerge ? t("explain.status.nothingToDeploy") : t("explain.status.mergedInto", { base: pr.base });
+    }
     case "queued":
-      if (pr.queue?.state === "QUEUED") return "In the merge queue, not building yet: GitHub builds a few entries at a time, so it waits for a slot.";
-      if (pr.queue?.state === "MERGEABLE") return "Its merge-queue build passed. It merges as soon as the entries ahead of it merge.";
-      return "Building in the merge queue: tested on top of master and every entry ahead of it.";
+      if (pr.train?.state === "batch") return t("explain.status.inBatch", { n: pr.train.batchPr });
+      if (pr.train?.state === "queued") return pr.train.paused ? t("explain.status.trainPaused") : t("explain.status.trainQueued");
+      if (pr.batchMembers) return t("explain.status.batchPr", { prs: pr.batchMembers.map((n) => `#${n}`).join(t("join.list")) });
+      if (pr.queue?.state === "QUEUED") return t("explain.status.queueWaiting");
+      if (pr.queue?.state === "MERGEABLE") return t("explain.status.queueMergeable");
+      return t("explain.status.queueBuilding");
     case "checks":
-      return "CI is running on the latest push.";
+      return t("explain.status.checks");
     case "failed":
-      return `CI failed on the latest push (${status.fact}).`;
+      if (pr.state === "merged" && pr.release?.state === "in") return t("explain.status.releaseFailed", { tag: pr.release.tag });
+      return status.fact ? t("explain.status.failed", { fact: status.fact }) : t("explain.status.checksFailed");
     case "ejected":
-      return `The merge queue threw it out: ${status.fact} failed when tested on top of master.`;
+      return t("explain.status.ejected", { fact: status.fact ?? "" });
     case "green":
-      return status.next?.startsWith("lands with")
-        ? "Checks passed, but it sits on a PR below it in the stack, which has to land first. Queue the stack together."
-        : "Checks passed and nothing blocks it. It waits for someone to add it to the merge queue.";
+      return status.next?.startsWith(landsWith())
+        ? t("explain.status.greenStacked")
+        : pipelineOf(pr.repo).readyNeedsPerson
+          ? t("explain.status.greenNeedsPerson")
+          : pipelineOf(pr.repo).mergeTrain
+            ? t("explain.status.greenTrain")
+            : t("explain.status.greenPlain");
     case "threads":
-      return "Unresolved review threads hold it back.";
+      return t("explain.status.threads");
     case "draft":
-      return "A draft. GitHub will not queue it until it is marked ready for review.";
+      return pipelineOf(pr.repo).mergeTrain ? t("explain.status.draftTrain") : t("explain.status.draftPlain");
     case "working":
-      return "An agent is working on the branch; there is no CI run to show yet.";
+      return t("explain.status.working");
+    case "held":
+      return pr.train?.state === "dropped"
+        ? t("explain.status.dropped", { batch: pr.train.batch, reason: trainReason(pr.train.reason) })
+        : t("explain.status.notPicked", {
+            fact: status.fact ?? t("explain.unknownReason"),
+            selfPicks: ![t("status.held.notQueued"), t("status.awaitingRelease")].includes(status.text),
+          });
     case "closed":
-      return "Closed without merging.";
+      return t("explain.status.closed");
     case "open":
-      return "Open, with no CI and no agent activity lately.";
+      return t("explain.status.open");
   }
 }
 
-export function waitingOn(status: Status, agentOn: boolean): string | null {
-  if (status.kind === "failed" || status.kind === "ejected") return agentOn ? "the agent on the branch" : "a fix, and no agent is on it";
-  return WAITING_ON[status.kind] ?? null;
+export function waitingOn(status: Status, agentOn: boolean, pr: Pr): string | null {
+  if (status.kind === "failed" || status.kind === "ejected") return agentOn ? t("explain.wait.agentOnBranch") : t("explain.wait.fixNobody");
+  if (!pipelineOf(pr.repo).mergeTrain) {
+    if (status.kind === "queued") return t("explain.wait.queued.github");
+    if (status.kind === "green") return t("explain.wait.greenPlain");
+  }
+  return waitingOnTrain(status.kind);
 }
 
 /** How each running stage reads in a sentence. */
-export const STAGE_PHRASE: Record<StageKind, string> = {
-  checks: "CI",
-  queue: "The merge-queue run",
-  verify: "Master's build",
-  deploy: "The deploy",
-  ready: "The wait",
-  local: "The local check",
-};
+export const stagePhrase = (kind: StageKind): string =>
+  kind === "verify" ? t(BOARD_PIPELINE.deployAfterMerge ? "explain.stage.verify.main" : "explain.stage.verify.release") : t(`explain.stage.${kind}`);
 
-export const prStateLabel = (pr: Pr): string => (pr.state === "open" ? (pr.isDraft ? "Draft PR" : "Open PR") : pr.state === "merged" ? "Merged PR" : "Closed PR");
+export const prStateLabel = (pr: Pr): string =>
+  t(pr.branchOnly ? "explain.pr.branch" : pr.state === "open" ? (pr.isDraft ? "explain.pr.draft" : "explain.pr.open") : pr.state === "merged" ? "explain.pr.merged" : "explain.pr.closed");
 
 /** Why nobody is fixing a failing PR, said so it never contradicts the agent chip beside it. */
 export function agentAbsence(lead: Session | undefined, pr: Pr): { short: string; detail: string } {
-  if (!lead)
+  if (!lead) return { short: t("explain.absent.none"), detail: t("explain.absent.noneDetail") };
+  if (lead.state === "running" && lead.branch !== pr.branchKey)
     return {
-      short: "no agent on it",
-      detail: "No Conductor, Claude Code or OpenCode session on this Mac has worked on this branch lately, so nothing here is fixing or watching it.",
+      short: t("explain.absent.elsewhere"),
+      detail: t("explain.absent.elsewhereDetail", { title: lead.title, branch: lead.branch ? branchOfKey(lead.branch) : null }),
     };
-  if (lead.state === "running" && lead.branch !== pr.branch)
-    return {
-      short: "agent on another branch",
-      detail: `"${lead.title}" worked on this branch earlier, but it is working on ${lead.branch ?? "another branch"} now, so nothing is fixing this one.`,
-    };
-  if (lead.state === "waiting")
-    return { short: "agent waiting for you", detail: `"${lead.title}" worked on this branch and is waiting for a reply before it does anything else.` };
-  return { short: "agent idle", detail: `"${lead.title}" worked on this branch but has finished its turn, so nothing is fixing it until someone asks.` };
+  if (lead.state === "waiting") return { short: t("explain.absent.waiting"), detail: t("explain.absent.waitingDetail", { title: lead.title }) };
+  return { short: t("explain.absent.idle"), detail: t("explain.absent.idleDetail", { title: lead.title }) };
 }

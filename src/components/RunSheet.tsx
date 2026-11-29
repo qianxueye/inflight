@@ -9,7 +9,9 @@ import {
 } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import { Button } from "@heroui/react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { buildFlow, type FlowNode, type NodeStatus } from "../lib/flow.ts";
+import { flowOf, type FlowNode, type NodeStatus } from "../lib/flow.ts";
+import { t } from "../lib/i18n.ts";
+import { outcomeLabel } from "../lib/stage.ts";
 import { formatClock, formatDuration, ms } from "../lib/time.ts";
 import type { Pr, Snapshot, Span } from "../model.ts";
 import { Hint, PrLink, Truncate } from "./Text.tsx";
@@ -66,17 +68,17 @@ const Node = memo(function Node({ n, now, x, y, upstreamFailed, dim, onFocus }: 
   const failedNames = ownFailures.length ? ownFailures : upstreamFailed;
   const sub =
     n.status === "pending"
-      ? "not started"
+      ? t("tip.notStarted")
       : n.failed.length
         ? ownFailures.length || !upstreamFailed.length
           ? failedNames.length
-            ? `failed: ${failedNames.join(", ")}`
-            : "failed here"
-          : `failed because ${upstreamFailed.join(", ")} failed`
+            ? t("sheet.failedJobs", { jobs: failedNames.join(t("join.list")) })
+            : t("sheet.failedHere")
+          : t("tip.blamed", { jobs: upstreamFailed.join(t("join.list")) })
         : n.jobs.length > 1
-          ? `${n.jobs.length} jobs`
+          ? t("sheet.jobs", { n: n.jobs.length })
           : usual
-            ? `usually ${formatDuration(usual)}`
+            ? t("sheet.usually", { d: formatDuration(usual) })
             : "";
   return (
     <Hint
@@ -114,7 +116,7 @@ const Node = memo(function Node({ n, now, x, y, upstreamFailed, dim, onFocus }: 
 const FOCUS_SETTLE_MS = 120;
 
 export function RunSheet({ pr, span, snap, now, onClose }: Props) {
-  const flow = useMemo(() => buildFlow(span, snap.workflow, snap.jobDurations, now), [span, snap, now]);
+  const flow = useMemo(() => flowOf(span, snap, now), [span, snap, now]);
   const [focus, setFocus] = useState<string | null>(null);
   const settle = useRef<number | undefined>(undefined);
   const onFocus = useMemo(
@@ -159,37 +161,37 @@ export function RunSheet({ pr, span, snap, now, onClose }: Props) {
   const wall = (span.end ? ms(span.end) : now) - ms(span.start);
   const hold = flow.holdingUp;
   return (
-    <section className="sheet" aria-label="Run graph">
+    <section className="sheet" aria-label={t("sheet.label")}>
       <header className="sheet-head">
         <div className="sheet-title">
-          <PrLink n={pr.number} className="sheet-pr" />
+          <PrLink repo={pr.repo} n={pr.number} className="sheet-pr" />
           <span className="sheet-name">{span.label}</span>
-          <span className={`sheet-outcome o-${span.end ? span.outcome : "running"}`}>{span.end ? span.outcome : "running"}</span>
+          <span className={`sheet-outcome o-${span.end ? span.outcome : "running"}`}>{outcomeLabel(span.end ? span.outcome : "running")}</span>
         </div>
         <div className="sheet-facts num">
           <span>
-            {formatClock(ms(span.start))}, {formatDuration(wall)} {span.end ? "wall clock" : "so far"}
+            {t(span.end ? "sheet.wallClock" : "sheet.soFar", { at: formatClock(ms(span.start)), d: formatDuration(wall) })}
           </span>
           <span>
-            {flow.ran === flow.total ? `${flow.ran} jobs` : `${flow.ran} of ${flow.total} jobs so far`}
+            {flow.ran === flow.total ? t("sheet.jobs", { n: flow.ran }) : t("sheet.jobsSoFar", { ran: flow.ran, total: flow.total })}
           </span>
           {hold && (
             <span>
-              {span.end ? "slowest" : "waiting on"} <b>{hold.label}</b>
-              {nodeDuration(hold, now) !== null && ` at ${formatDuration(nodeDuration(hold, now)!)}`}
+              {t(span.end ? "sheet.slowest" : "sheet.waitingOn")} <b>{hold.label}</b>
+              {nodeDuration(hold, now) !== null && t(span.end ? "sheet.took" : "sheet.tookSoFar", { d: formatDuration(nodeDuration(hold, now)!) })}
             </span>
           )}
           <span className="sheet-key">
-            <i className="key-critical" /> Longest chain: each job waited on the one before, so together they set how long the run took
+            <i className="key-critical" /> {t("sheet.longestChain")}
           </span>
         </div>
         <div className="sheet-actions">
           {span.url && (
             <Button size="sm" variant="tertiary" onPress={() => window.open(span.url, "_blank", "noreferrer")}>
-              Open on GitHub <ArrowUpRight01Icon size={12} />
+              {t("sheet.openOnGithub")} <ArrowUpRight01Icon size={12} />
             </Button>
           )}
-          <Button size="sm" variant="ghost" isIconOnly aria-label="Close run graph" onPress={onClose}>
+          <Button size="sm" variant="ghost" isIconOnly aria-label={t("sheet.close")} onPress={onClose}>
             <Cancel01Icon size={16} />
           </Button>
         </div>

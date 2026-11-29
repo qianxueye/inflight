@@ -1,16 +1,14 @@
 import { Button, Tooltip } from "@heroui/react";
 import { AlertCircleIcon, CheckmarkCircle02Icon, Loading03Icon, RefreshIcon } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import { useEffect, useState } from "react";
+import { GITHUB_POLL_MS } from "../lib/freshness.ts";
+import { say, t } from "../lib/i18n.ts";
+import { DEMO } from "../lib/live.ts";
 import { formatClock, formatDuration, ms } from "../lib/time.ts";
 import type { RefreshState, RefreshStep, RefreshTrigger } from "../model.ts";
 import "./RefreshButton.css";
 
-const TRIGGER: Record<RefreshTrigger, string> = {
-  startup: "the server starting",
-  poll: "the five-minute check",
-  webhook: "a GitHub webhook",
-  button: "the Refresh button",
-};
+const trigger = (kind: RefreshTrigger): string => (kind === "poll" ? t("refresh.trigger.poll", { m: GITHUB_POLL_MS / 60_000 }) : t(`refresh.trigger.${kind}`));
 
 function StepRow({ step, wall }: { step: RefreshStep; wall: number }) {
   const took = (step.end ? ms(step.end) : wall) - ms(step.start);
@@ -20,27 +18,28 @@ function StepRow({ step, wall }: { step: RefreshStep; wall: number }) {
       <span className="refresh-icon">
         {state === "failed" ? <AlertCircleIcon size={13} /> : state === "done" ? <CheckmarkCircle02Icon size={13} /> : <Loading03Icon size={13} className="spin" />}
       </span>
-      <span className="refresh-name">{step.name}</span>
-      <span className="refresh-detail num">{step.detail}</span>
-      <span className="refresh-time num">{step.cached ? "cached" : formatDuration(took)}</span>
+      <span className="refresh-name">{say(step.text, step.name)}</span>
+      <span className="refresh-detail num">{step.detail === null ? null : say(step.detailText, step.detail)}</span>
+      <span className="refresh-time num">{step.cached ? t("refresh.cached") : formatDuration(took)}</span>
     </div>
   );
 }
 
 function RefreshTip({ refresh, wall, error }: { refresh: RefreshState | null; wall: number; error: string | null }) {
-  if (!refresh) return <div className="tip">{error ?? "No GitHub refresh has run since this page opened."}</div>;
+  if (DEMO) return <div className="tip">{error ?? t("refresh.demo")}</div>;
+  if (!refresh) return <div className="tip">{error ?? t("refresh.none")}</div>;
   const running = refresh.endedAt === null;
   const took = (refresh.endedAt ? ms(refresh.endedAt) : wall) - ms(refresh.startedAt);
   return (
     <div className="tip tip-wide refresh-tip">
       <div className="tip-head">
         <span className={`tip-title${refresh.error ? " tone-danger" : ""}`}>
-          {running ? "Refreshing from GitHub" : refresh.error ? "Last refresh failed" : "Last refresh"}
+          {t(running ? "refresh.running" : refresh.error ? "refresh.lastFailed" : "refresh.last")}
         </span>
-        <span className="tip-state num">{running ? `${formatDuration(took)} so far` : `${formatClock(ms(refresh.endedAt!))}, took ${formatDuration(took)}`}</span>
+        <span className="tip-state num">{running ? t("track.soFar", { d: formatDuration(took) }) : t("refresh.endedTook", { at: formatClock(ms(refresh.endedAt!)), d: formatDuration(took) })}</span>
       </div>
       <p className="tip-lead">
-        Started by {TRIGGER[refresh.trigger]}. Webhooks keep the board live; a refresh re-reads PRs, runs and jobs to catch anything they missed.
+        {t("refresh.lead", { trigger: trigger(refresh.trigger) })}
       </p>
       <div className="refresh-steps">
         {refresh.steps.map((s) => (
@@ -84,7 +83,7 @@ export function RefreshButton({ refresh, wall, onRefresh }: { refresh: RefreshSt
       {/* The button is the tooltip's trigger itself; wrapping it would nest one focusable button in another. */}
       <Button size="sm" variant="tertiary" isPending={pressed} onPress={press} className={error ? "tone-danger" : undefined}>
         {!pressed && <RefreshIcon size={15} />}
-        {pressed ? "Refreshing" : error ? "Refresh failed" : "Refresh"}
+        {t(pressed ? "refresh.pressed" : error ? "refresh.failed" : "refresh.button")}
       </Button>
       <Tooltip.Content placement="bottom end" className="max-w-xl break-normal text-sm">
         <RefreshTip refresh={refresh} wall={clock} error={error} />

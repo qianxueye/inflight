@@ -1,20 +1,27 @@
 import { memo, type CSSProperties, type MouseEvent } from "react";
 import type { ForecastSegment, Row } from "../lib/derive.ts";
 import { failedLanes } from "../lib/derive.ts";
+import { gapStates, railEnd, railWait } from "../lib/gap-states.ts";
 import { useSnapshot } from "../lib/context.ts";
-import { STAGE_FILL, STAGE_INK, STAGE_LABEL } from "../lib/stage.ts";
-import { formatDuration, ms, type Scale } from "../lib/time.ts";
+import { t } from "../lib/i18n.ts";
+import { branchHue, localRunEta, localWorkSpan, runLabel, WORK_STAGES, type WorkStage } from "../lib/local-work.ts";
+import { handedLabel, STAGE_FILL, STAGE_INK, stageLabel } from "../lib/stage.ts";
+import { formatClock, formatDay, formatDuration, formatSpan, ms, type Scale } from "../lib/time.ts";
 import { workingOn } from "../lib/tools.ts";
-import type { Marker, Pr, Span } from "../model.ts";
+import { agentColor, agentFamily } from "../lib/agents.ts";
+import type { Marker, Pr, PrKey, Span } from "../model.ts";
 import { Hint } from "./Text.tsx";
 import { ProgressPill } from "./ProgressPill.tsx";
 import { ShippedNoteTip, StatusTip } from "./RowTips.tsx";
-import { ActivityTip, ForecastTip, MarkerTip, SpanTip } from "./Tips.tsx";
-import { CheckmarkCircle02Icon, Globe02Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
+import { ActivityTip, ForecastTip, MarkerTip, SpanTip, Tip } from "./Tips.tsx";
+import { CheckmarkCircle02Icon, GitMergeIcon, Globe02Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
+import { pipelineOf, prRef } from "../lib/pipeline.ts";
 import { ToolIcon } from "./icons.tsx";
 import "./Track.css";
 
 const LABEL_CHAR_PX = 6.8;
+/** A CJK character is about two Latin characters wide. */
+const textUnits = (s: string): number => [...s].reduce((n, c) => n + (c.codePointAt(0)! >= 0x2e80 ? 2 : 1), 0);
 const LABEL_PAD_PX = 20;
 const BAR_MARKERS = new Set<Marker["kind"]>(["opened", "enqueued", "ejected", "merged", "deployed"]);
 const LOCAL_MARKERS = new Set<Marker["kind"]>(["commit", "gate"]);
@@ -24,10 +31,11 @@ const NEXT_GAP_PX = 10;
 
 interface Props {
   row: Row;
+  stage: WorkStage | null;
   scale: Scale;
   now: number;
   history: boolean;
-  onOpenRun: (pr: number, spanStart: string) => void;
+  onOpenRun: (pr: PrKey, spanStart: string) => void;
 }
 
 const SHIPPING = new Set(["verify", "deploy"]);
@@ -51,60 +59,38 @@ function projectionParts(segments: ForecastSegment[]): ForecastSegment[] {
   return out;
 }
 
-/** What the end of each dashed part is: the first part counts from now, the later ones from where the previous ends. */
 /**
  * What each dashed part is. The first counts from now ("merges in 8m"); a later one names the work it is, with its
- * length ("build + deploy 25m"), so the parts add up to the "live in" time after them instead of reading as a second
+ * length ("build + deploy 25m"), so the parts add up to the live time after them instead of reading as a second
  * live time.
  */
-const PART_NAME: Partial<Record<ForecastSegment["kind"], { now: string; then: string }>> = {
-  checks: { now: "done in", then: "checks" },
-  queue: { now: "merges in", then: "queue" },
-  deploy: { now: "live in", then: "build + deploy" },
-};
-
 function partLabels(f: ForecastSegment, first: boolean): string[] {
-  const dur = formatDuration(f.end - f.start);
-  const name = PART_NAME[f.kind];
-  if (!name) return [dur];
-  return first ? [`${name.now} ${dur}`, dur] : [`${name.then} ${dur}`, `+${dur}`];
-}
-
-/** An entry in the merge queue with no run building it: from when it joined, or its last green queue run, to now. */
-function queueWait(pr: Pr, now: number): { start: number; labels: string[] } | null {
-  if (!pr.queue || pr.spans.some((s) => s.kind === "queue" && s.end === null)) return null;
-  const joined = pr.markers.findLast((m) => m.kind === "enqueued");
-  const lastRun = pr.spans.findLast((s) => s.kind === "queue" && s.end !== null);
-  const start = Math.max(joined ? ms(joined.at) : 0, lastRun?.outcome === "success" && lastRun.end ? ms(lastRun.end) : 0);
-  if (!start || start >= now) return null;
-  const dur = formatDuration(now - start);
-  const labels =
-    pr.queue.state === "QUEUED"
-      ? [`waiting for a build slot · ${dur}`, `waiting · ${dur}`, dur]
-      : [`built green, waiting to merge · ${dur}`, `waiting · ${dur}`, dur];
-  return { start, labels };
+  const dur = formatSpan(f.end - f.start);
+  if (f.kind !== "checks" && f.kind !== "queue" && f.kind !== "deploy") return [dur];
+  return first ? [t(`track.part.${f.kind}.now`, { d: dur }), dur] : [t(`track.part.${f.kind}.then`, { d: dur }), `+${dur}`];
 }
 
 /** The width a label takes, the same measure fit() uses. */
-const labelRoom = (label: string | null): number => (label ? label.length * LABEL_CHAR_PX + LABEL_PAD_PX : 0);
+const labelRoom = (label: string | null): number => (label ? textUnits(label) * LABEL_CHAR_PX + LABEL_PAD_PX : 0);
 
 /** The longest label that fits the segment, or none. */
 function fit(candidates: string[], width: number): string | null {
-  return candidates.find((c) => c.length * LABEL_CHAR_PX + LABEL_PAD_PX <= width) ?? null;
+  return candidates.find((c) => labelRoom(c) <= width) ?? null;
 }
 
-function labels(s: Span, now: number): string[] {
-  const dur = formatDuration((s.end ? ms(s.end) : now) - ms(s.start));
-  const name = STAGE_LABEL[s.kind];
+function labels(s: Span, pr: Pr, now: number): string[] {
+  const dur = formatSpan((s.end ? ms(s.end) : now) - ms(s.start));
+  const name = s.kind === "local" ? s.label : stageLabel(s.kind, pipelineOf(pr.repo));
   if (s.outcome === "failure") {
-    const lane = failedLanes(s)[0];
-    return [...(lane ? [`${lane} failed · ${dur}`, lane] : []), `failed · ${dur}`, "failed"];
+    const lane = failedLanes(s, pr)[0];
+    return [...(lane ? [t("track.laneFailed", { lane, d: dur }), lane] : []), t("track.failed", { d: dur }), t("outcome.failure")];
   }
-  if (s.outcome === "cancelled") return ["replaced by a newer push", "replaced", ""];
-  if (s.kind === "checks" && s.outcome === "success") return [`Checks passed ${dur}`, `passed ${dur}`, dur];
+  if (s.handed) return [handedLabel(s.handed), ""];
+  if (s.outcome === "cancelled") return [t("outcome.cancelled"), ""];
+  if (s.kind === "checks" && s.outcome === "success") return [t("track.checksPassed", { d: dur }), t("track.passed", { d: dur }), dur];
   // A running stage's length is time spent so far; the dashes after it are the time still to go.
-  if (!s.end) return [`${name} · ${dur} so far`, `${dur} so far`, dur];
-  if (s.behindPr !== undefined) return [`${name} behind #${s.behindPr} · ${dur}`, `${name} ${dur}`, dur];
+  if (!s.end) return [t("track.soFarNamed", { name, d: dur }), t("track.soFar", { d: dur }), dur];
+  if (s.behindPr !== undefined) return [t("track.behind", { name, ref: prRef(pr.repo, s.behindPr), d: dur }), `${name} ${dur}`, dur];
   return [`${name} ${dur}`, dur];
 }
 
@@ -114,8 +100,8 @@ function shippedNote(row: Row): string | null {
   const queue = pr.spans.filter((s) => s.kind === "queue" && s.outcome === "success").at(-1);
   const deploy = pr.spans.filter((s) => s.kind === "deploy" && s.outcome === "success").at(-1);
   const parts = [
-    queue?.end ? `queue ${formatDuration(ms(queue.end) - ms(queue.start))}` : null,
-    deploy?.end && pr.mergedAt ? `live ${formatDuration(ms(deploy.end) - ms(pr.mergedAt))} after merge` : null,
+    queue?.end ? t("track.queueTook", { d: formatDuration(ms(queue.end) - ms(queue.start)) }) : null,
+    deploy?.end && pr.mergedAt ? t("track.liveAfterMerge", { d: formatDuration(ms(deploy.end) - ms(pr.mergedAt)) }) : null,
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : null;
 }
@@ -123,34 +109,36 @@ function shippedNote(row: Row): string | null {
 function extent(row: Row, now: number): [number, number] {
   const { pr } = row;
   const starts = [ms(pr.createdAt), ...pr.spans.map((s) => ms(s.start))];
-  const ends = pr.spans.map((s) => (s.end ? ms(s.end) : now));
-  const end = pr.state === "open" ? now : Math.max(...ends, ms(pr.mergedAt ?? pr.createdAt));
-  return [Math.min(...starts), end];
+  for (const run of pr.local?.runs ?? []) starts.push(ms(run.start));
+  return [Math.min(...starts), railEnd(pr, now)];
 }
 
-function spanStyle(span: Span, scale: Scale, now: number): CSSProperties & { width: number } {
+function spanStyle(span: Span, scale: Scale, now: number): CSSProperties & { left: number; width: number } {
   const left = scale.x(ms(span.start));
   const right = scale.x(span.end ? ms(span.end) : now);
   const failed = span.outcome === "failure";
   return {
     left,
-    width: Math.max(3, right - left),
+    width: Math.max(span.end ? 3 : 10, right - left),
     backgroundColor: failed ? "var(--stage-failure)" : STAGE_FILL[span.kind],
     color: failed ? "var(--danger)" : STAGE_INK[span.kind],
   };
 }
 
-export const Track = memo(function Track({ row, scale, now, history, onOpenRun }: Props) {
+export const Track = memo(function Track({ row, stage, scale, now, history, onOpenRun }: Props) {
   const { pr, forecast, status } = row;
   const snap = useSnapshot();
   const [start, end] = extent(row, now);
   const barLeft = scale.x(start);
   const stages = pr.spans.filter((s) => s.kind !== "local");
+  const activeStage = stages.findLast((s) => s.kind === stage);
+  const stageIndex = stage === null ? -1 : WORK_STAGES.indexOf(stage);
+  const localWork = localWorkSpan(row, stage, now);
   const locals = pr.spans.filter((s) => s.kind === "local");
   const projEnd = forecast.segments.at(-1)?.end ?? null;
   const shipped = pr.state === "merged" && !forecast.segments.length ? shippedNote(row) : null;
   const tailEnd = projEnd ?? (pr.state === "open" ? now : null);
-  const wait = queueWait(pr, now);
+  const wait = railWait(pr, now);
   // A stage still in progress is one pill to its expected end: solid so far, dithered for the rest. That covers a run
   // that is going (checks, queue, build, deploy) and a queue entry waiting for its build, whose rest is the queue.
   const live = stages.find((s) => !s.end);
@@ -160,52 +148,137 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
   const waitContinues = wait !== null && restEnd !== null && first.kind === "queue";
   const restWidth = restEnd !== null ? scale.x(restEnd) - scale.x(now) : 0;
   // When the rest is the whole forecast, its length is already the "live in" text after the globe.
-  const restLabel = restEnd !== null && projectionParts(forecast.segments).length > 1 ? fit(partLabels(first, true), restWidth - 12) : null;
-  const waitDone = wait ? scale.x(now) - scale.x(wait.start) : 0;
+  const parts = projectionParts(forecast.segments);
+  const restLabel = restEnd !== null && parts.length > 1 ? fit(partLabels(first, true), restWidth - 12) : null;
   // The pill owns its whole length, so it has one hover and one click; the dashed steps after it start where it ends.
   const projFrom = (liveContinues || waitContinues) && restEnd !== null ? restEnd : now;
+  const stageBars = (localWork ? [localWork.span, ...stages] : stages).map((span) => {
+    const style = spanStyle(span, scale, now);
+    const local = span === localWork?.span ? localWork : null;
+    const pill = local ? stage === "running" : !span.end && liveContinues;
+    const eta = local?.eta ?? null;
+    const doneWidth = eta === null ? style.width : Math.max(0, scale.x(now) - style.left);
+    const width = eta === null ? style.width + (pill && !local ? restWidth : 0) : scale.x(eta) - style.left;
+    return { span, style: { ...style, width }, local, pill, eta, doneWidth };
+  });
+  const waitDone = wait ? Math.max(3, scale.x(now) - scale.x(wait.start)) : 0;
+  const waitBar = wait ? { left: scale.x(wait.start), width: waitDone + (waitContinues ? restWidth : 0) } : null;
+  const gaps = gapStates(pr, now, status).map((gap) => ({ ...gap, left: scale.x(gap.start), width: scale.x(gap.end) - scale.x(gap.start) }));
+  const projected = projEnd !== null && projEnd > projFrom ? parts.flatMap((part, index) =>
+    index === 0 && (liveContinues || waitContinues) ? [] : [{
+      part, index, left: scale.x(part.start), width: Math.max(3, scale.x(part.end) - scale.x(part.start)),
+    }],
+  ) : [];
+
+  const localRuns = pr.local?.runs ?? [];
+  const codexBars = localRuns.map((run, i) => {
+    const running = run.end === null;
+    const latest = i === localRuns.length - 1;
+    const start = ms(run.start);
+    const end = run.end ? ms(run.end) : now;
+    const eta = running && latest ? localRunEta(pr.local?.run ?? null, now) : null;
+    const left = scale.x(start);
+    const width = Math.max(running ? 10 : 3, scale.x(eta ?? end) - left);
+    const doneWidth = eta === null ? width : Math.max(0, scale.x(now) - left);
+    return { run, start, duration: end - start, running, latest, eta, left, width, doneWidth };
+  });
 
   return (
     <div className={`track${history ? " history" : ""}`} style={{ width: scale.width }}>
-      <div className={`bar bar-${pr.state}`} style={{ left: barLeft, width: Math.max(4, scale.x(end) - barLeft) }} />
-      {stages.map((s) => {
-        const style = spanStyle(s, scale, now);
-        const pill = !s.end && liveContinues;
+      {!pr.branchOnly && (
+        <Hint
+          content={<StatusTip row={row} />}
+          className={`bar bar-${pr.state}`}
+          data-stage-fill={stage === "opened" ? stageIndex : undefined}
+          style={{ left: barLeft, width: Math.max(4, scale.x(end) - barLeft) }}
+        />
+      )}
+      {gaps.map(({ start, end, label, why, left, width }) => {
+        const fitted = fit([label], width);
+        return (
+          <Hint
+            key={start}
+            content={<Tip title={label} lead={why} facts={[[t("tip.took"), formatSpan(end - start)]]} />}
+            className="seg seg-gap"
+                        style={{ left, width, zIndex: 0, transition: "none" }}
+            tabIndex={0}
+            aria-label={label}
+          >
+            {fitted && <span className="seg-label" style={{ fontWeight: 500 }}>{fitted}</span>}
+          </Hint>
+        );
+      })}
+      {codexBars.flatMap((bar) => {
+        // Before the PR opened the rail has no PR state, so the earlier local work shows here; from then on the PR's own state does.
+        const limit = pr.branchOnly ? bar.left + bar.width : Math.min(bar.left + bar.width, scale.x(ms(pr.createdAt)));
+        return limit - bar.left >= 3 ? [{ ...bar, width: limit - bar.left, doneWidth: Math.min(bar.doneWidth, limit - bar.left) }] : [];
+      }).map(({ run, start, duration, running, latest, eta, left, width, doneWidth }) => {
+        const dur = formatSpan(duration);
+        const label = fit([`Codex ${dur}`, dur], width);
+        const model = [run.model, run.effort].filter(Boolean).join(" · ");
+        const facts: [string, string][] = [
+          [t("track.started"), `${formatDay(start)} ${formatClock(start)}`],
+          [t("tip.took"), formatDuration(duration)],
+        ];
+        if (model) facts.unshift([t("tip.model"), model]);
+        if (eta !== null) facts.push([t("track.expectedEnd"), formatClock(eta)]);
+        return (
+          <Hint
+            key={`codex-${run.start}-${run.task}-${left}`}
+            data-stage-fill={pr.branchOnly && latest && stage !== null ? stageIndex : undefined}
+            content={<Tip title={run.task} state={runLabel(run.state)} facts={facts} />}
+            className={`seg codex-span${running ? " seg-pill" : ""}${run.state === "failed" || run.state === "ended" ? " codex-span-dim" : ""}`}
+            style={{ left, width, "--branch-hue": branchHue(pr.branchKey) } as CSSProperties}
+            tabIndex={0}
+            aria-label={`${run.task} · ${runLabel(run.state)}`}
+          >
+            {running ? <ProgressPill doneWidth={Math.min(doneWidth, width)} doneLabel={label} restLabel={null} hasRest={eta !== null} /> : label && <span className="seg-label num">{label}</span>}
+          </Hint>
+        );
+      })}
+      {stageBars.map(({ span: s, style, local, pill, eta, doneWidth }) => {
+                const remaining = local ? null : restLabel;
+        const facts: [string, string][] = [];
+        if (local?.elapsed != null) facts.push([t("tip.took"), formatDuration(local.elapsed)]);
+        if (eta !== null) facts.push([t("track.expectedEnd"), formatClock(eta)]);
         // In a pill the elapsed label may use the whole pill, less the room its remaining-time label takes at the end.
-        const label = fit(labels(s, now), pill ? style.width + restWidth - labelRoom(restLabel) : style.width);
+        const label = fit(local && !pill ? [s.label] : labels(s, pr, now), style.width - (pill ? labelRoom(remaining) : 0));
         const openable = Boolean(s.lanes?.length);
         return (
           <Hint
-            key={`${s.kind}-${s.start}`}
-            content={pill ? <ForecastTip forecast={forecast} pr={pr} snap={snap} now={now} /> : <SpanTip span={s} snap={snap} now={now} />}
-            className={`seg seg-${s.outcome}${pill ? " seg-pill" : ""}${openable ? " openable" : ""}${!s.end && forecast.overdueBy ? " running-long" : ""}`}
-            style={pill ? { ...style, width: style.width + restWidth, "--pill-fill": style.backgroundColor, backgroundColor: "transparent" } as CSSProperties : style}
+            key={local ? "local-work" : `${s.kind}-${s.start}`}
+            data-stage-fill={(local && stage !== null) || s === activeStage ? stageIndex : undefined}
+            content={local ? <Tip title={pr.local?.run?.task || pr.title} state={s.label} facts={facts} /> :
+              pill ? <ForecastTip forecast={forecast} pr={pr} snap={snap} now={now} /> : <SpanTip span={s} pr={pr} snap={snap} now={now} />}
+            className={`seg seg-${s.outcome}${s.handed ? " seg-handed" : ""}${pill ? " seg-pill" : ""}${openable ? " openable" : ""}${!s.end && forecast.overdueBy ? " running-long" : ""}`}
+            style={pill ? { ...style, "--pill-fill": style.backgroundColor, backgroundColor: "transparent" } as CSSProperties : style}
             onClick={
               openable
                 ? (e: MouseEvent<HTMLDivElement>) => {
                     e.stopPropagation();
-                    onOpenRun(pr.number, s.start);
+                    onOpenRun(pr.key, s.start);
                   }
                 : undefined
             }
           >
-            {pill ? <ProgressPill doneWidth={style.width} doneLabel={label} restLabel={restLabel} /> : label && <span className="seg-label num">{label}</span>}
+            {pill ? <ProgressPill doneWidth={doneWidth} doneLabel={label} restLabel={remaining} hasRest={!local || eta !== null} /> : label && <span className="seg-label num">{label}</span>}
           </Hint>
         );
       })}
 
-      {wait && (
+      {wait && waitBar && (
         <Hint
-          content={<StatusTip row={row} />}
-          className={`seg seg-wait${waitContinues ? " seg-pill" : ""}`}
+          data-stage-fill={stage === "queue" && !activeStage ? stageIndex : undefined}
+                    content={<StatusTip row={row} />}
+          className={`seg seg-wait${wait.held ? " seg-held" : ""}${waitContinues ? " seg-pill" : ""}`}
           style={
             waitContinues
-              ? ({ left: scale.x(wait.start), width: Math.max(3, waitDone) + restWidth, "--pill-fill": "var(--stage-wait)", color: STAGE_INK.queue } as CSSProperties)
-              : { left: scale.x(wait.start), width: Math.max(3, waitDone) }
+              ? ({ ...waitBar, "--pill-fill": "var(--stage-wait)", color: STAGE_INK.queue } as CSSProperties)
+              : waitBar
           }
         >
           {waitContinues ? (
-            <ProgressPill doneWidth={Math.max(3, waitDone)} doneLabel={fit(wait.labels, Math.max(3, waitDone) + restWidth - labelRoom(restLabel))} restLabel={restLabel} />
+            <ProgressPill doneWidth={waitDone} doneLabel={fit(wait.labels, waitBar.width - labelRoom(restLabel))} restLabel={restLabel} />
           ) : (
             fit(wait.labels, waitDone) && <span className="seg-label num">{fit(wait.labels, waitDone)}</span>
           )}
@@ -221,17 +294,14 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
               className="projection"
               style={{ left: scale.x(projFrom), width: Math.max(6, scale.x(projEnd) - scale.x(projFrom)) }}
             >
-              {projectionParts(forecast.segments).map((f, i, parts) => {
-                // The first part is already drawn as the rest of the stage's pill.
-                if (i === 0 && (liveContinues || waitContinues)) return null;
-                const width = Math.max(3, scale.x(f.end) - scale.x(f.start));
-                // A lone part's length is the "live in" figure right after it; only a split needs its parts named.
-                const label = parts.length > 1 ? fit(partLabels(f, i === 0), width) : null;
+              {projected.map(({ part: f, index, left, width }) => {
+                                // A lone part's length is the "live in" figure right after it; only a split needs its parts named.
+                const label = parts.length > 1 ? fit(partLabels(f, index === 0), width) : null;
                 return (
                   <span
                     key={f.kind}
                     className={`proj-part${f.overdue ? " overdue" : ""}`}
-                    style={{ left: scale.x(f.start) - scale.x(projFrom), width, color: STAGE_INK[f.kind] }}
+                                        style={{ left: left - scale.x(projFrom), width, color: STAGE_INK[f.kind] }}
                   >
                     {label && <span className="proj-label">{label}</span>}
                   </span>
@@ -244,7 +314,7 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
             className={`proj-end${forecast.landsAt ? " live" : ""}`}
             style={{ left: scale.x(projEnd) }}
           >
-            {forecast.landsAt ? <Globe02Icon size={12} /> : <CheckmarkCircle02Icon size={12} />}
+            {forecast.landsAt ? pipelineOf(pr.repo).deployAfterMerge ? <Globe02Icon size={12} /> : <GitMergeIcon size={12} /> : <CheckmarkCircle02Icon size={12} />}
           </Hint>
         </>
       )}
@@ -260,7 +330,7 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
 
       {pr.markers.flatMap((m) =>
         BAR_MARKERS.has(m.kind)
-          ? [<Hint key={`${m.kind}-${m.at}`} content={<MarkerTip marker={m} />} className={`marker marker-${m.kind}`} style={{ left: scale.x(ms(m.at)) }} />]
+          ? [<Hint key={`${m.kind}-${m.at}`} content={<MarkerTip marker={m} pr={pr} />} className={`marker marker-${m.kind}`} style={{ left: scale.x(ms(m.at)) }} />]
           : [],
       )}
 
@@ -268,7 +338,7 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
         (() => {
           // The agent line is marked with the agent's own logo where it starts, so it reads as "this agent worked here".
           const first = row.sessions
-            .flatMap((s) => (s.branchActivity[pr.branch] ?? []).map((b) => ({ s, b, at: ms(b[0]) })))
+            .flatMap((s) => (s.branchActivity[pr.branchKey] ?? []).map((b) => ({ s, b, at: ms(b[0]) })))
             .sort((a, b) => a.at - b.at)[0];
           return first ? (
             <Hint content={<ActivityTip session={first.s} burst={first.b} pr={pr} />} className="agent-mark" style={{ left: scale.x(first.at) }}>
@@ -283,14 +353,14 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
       )}
       {!history &&
         row.sessions.flatMap((s) =>
-          (s.branchActivity[pr.branch] ?? []).map((b) => {
+          (s.branchActivity[pr.branchKey] ?? []).map((b) => {
             const left = scale.x(ms(b[0]));
             return (
               <Hint
                 key={`${s.id}-${b[0]}`}
                 content={<ActivityTip session={s} burst={b} pr={pr} />}
-                className={`activity${workingOn(s, pr.branch) && b[1] === s.end ? " activity-live" : ""}`}
-                style={{ left, width: Math.max(3, scale.x(ms(b[1])) - left) }}
+                className={`activity${workingOn(s, pr.branchKey) && b[1] === s.end ? " activity-live" : ""}`}
+                style={{ left, width: Math.max(3, scale.x(ms(b[1])) - left), "--agent": agentColor(agentFamily(s)) } as CSSProperties}
               />
             );
           }),
@@ -301,7 +371,7 @@ export const Track = memo(function Track({ row, scale, now, history, onOpenRun }
           return (
             <Hint
               key={`l-${s.start}`}
-              content={<SpanTip span={s} snap={snap} now={now} />}
+              content={<SpanTip span={s} pr={pr} snap={snap} now={now} />}
               className={`local-run${s.outcome === "failure" ? " failed" : ""}`}
               style={{ left, width: Math.max(3, scale.x(ms(s.end!)) - left) }}
             />

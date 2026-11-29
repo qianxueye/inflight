@@ -1,11 +1,15 @@
 import { calibration, errorBand, samples } from "../src/lib/backtest.ts";
 import { agentOnBranch } from "../src/lib/tools.ts";
 import { type EstimateLog, track } from "./accuracy.ts";
-import type { Lane, LocalBranch, Marker, NeedsYou, Outcome, Pr, Registry, Session, Snapshot, Span, StageMedians, WorkflowJob } from "../src/model.ts";
+import { LOCAL_STALE_MS } from "../src/lib/freshness.ts";
+import type { BoardState, BranchKey, DemoState, DemoStatus, ImageVersion, Lane, LiveImage, LocalBranch, Marker, NeedsYou, Outcome, OwnerDecisions, Pr, PrKey, Registry, Release, ReleaseStatus, Session, Snapshot, Span, StageMedians, TextRef, TrainState, TrainStatus, WheelhouseState, WorkflowJob } from "../src/model.ts";
 import type { GhJob, GhRun, GqlPr } from "./github.ts";
+import { branchKey, branchRowKey, historyKey, isTrainRepo, pipelineOf, prKey, repoId, repoShort, TRAIN_REPO } from "../src/lib/pipeline.ts";
+import { lastCiOf } from "../src/lib/derive.ts";
+import { english, textRef } from "../src/lib/i18n.ts";
 import type { LocalEvent } from "./sessions.ts";
-
-export const REPO = "theexperiencecompany/gaia";
+import type { ImageRead } from "./images.ts";
+import { withImages } from "./releases.ts";
 const QUEUE_BRANCH = /^gh-readonly-queue\/master\/pr-(\d+)-([0-9a-f]{40})$/;
 const DEPLOY_JOB = /trigger-deploy \/ deploy$|^deploy-web/;
 
@@ -34,21 +38,192 @@ export interface GithubData {
   runs: GhRun[];
   jobsByRun: Record<number, GhJob[]>;
   stats: { medians: StageMedians; p90: StageMedians };
-  workflow: WorkflowJob[];
+  /** Job graphs by history key. */
+  workflows: Record<string, WorkflowJob[]>;
+  /** Repositories whose runs could not be read at the last try, and why. */
+  runErrors: Record<string, string>;
   /** When this was last confirmed against GitHub: a full read or a webhook patch. */
   fetchedAt: string;
-  /** The production images each master commit built, and which of them are live, read from GHCR. */
+  /** Unused since images are read as releases; kept so saved state loads. */
   registry: Registry;
+  /** Images are not attached here; they come from the Mac's upload. */
+  releases: Release[];
+  releaseError: string | null;
+  /** Owners and repositories that could not be read at the last refresh, or only in part, and why. */
+  readErrors: Record<string, string>;
 }
 
 /** Everything this Mac contributes: agent sessions, what they ran, and each worktree's branch state. Plain JSON, so it can be posted. */
 export interface LocalData {
   collectedAt: string;
   sessions: Session[];
-  branchesBySession: Record<string, string[]>;
-  prsBySession: Record<string, number[]>;
+  branchesBySession: Record<string, BranchKey[]>;
+  prsBySession: Record<string, PrKey[]>;
   localEvents: LocalEvent[];
-  branches: Record<string, LocalBranch>;
+  branches: Record<BranchKey, LocalBranch>;
+  /** Null until an uploader that reads the merge train has posted. */
+  train: TrainState | null;
+  owner: OwnerDecisions | null;
+  /** Why Codex runs are missing, when they are. */
+  codexError?: string | null;
+  demo: DemoState | null;
+  /** The train repository's images; null until an uploader that reads them has posted. */
+  images: ImageRead | null;
+  /** Absent from uploaders older than the Wheelhouse reader. */
+  wheelhouse?: WheelhouseState | null;
+}
+
+/** The release an image on the Demo host is: a full commit as its tag, a release tag, or the short id of a published digest. */
+function releaseOfImage(image: string, releases: Release[], versions: ImageVersion[]): Release | undefined {
+  const tag = image.includes(":") ? image.split(":").at(-1)! : null;
+  if (tag && /^[0-9a-f]{40}$/.test(tag)) return releases.find((r) => r.sha === tag);
+  if (tag) return releases.find((r) => r.tag === tag);
+  if (!/^[0-9a-f]{12,64}$/.test(image)) return undefined;
+  const v = versions.find((x) => x.digest.startsWith(`sha256:${image}`));
+  return releases.find((r) => v?.tags.includes(r.tag));
+}
+
+interface DemoView {
+  /** The oldest release among the Demo host's mapped containers, and when the containers running it were created. */
+  release: Release | null;
+  since: string | null;
+  why: TextRef | null;
+  live: LiveImage[];
+}
+
+/** A text the snapshot carries in English, with its reference for the board to word in the reader's language. */
+const labelled = (ref: TextRef): { label: string; text: TextRef } => ({ label: english(ref), text: ref });
+
+function demoView(demo: DemoState | null, releases: Release[], versions: ImageVersion[]): DemoView {
+  if (!demo) return { release: null, since: null, why: textRef("snap.demoUnread"), live: [] };
+  if (demo.error) return { release: null, since: null, why: textRef("snap.demoFailed", { error: demo.error }), live: [] };
+  const mapped = demo.containers.flatMap((c) => {
+    const rel = releaseOfImage(c.image, releases, versions);
+    return rel ? [{ c, rel }] : [];
+  });
+  if (!mapped.length) return { release: null, since: null, why: textRef("snap.demoUnmapped"), live: [] };
+  const oldest = mapped.map((m) => m.rel).sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+  const since = mapped.flatMap((m) => (m.rel === oldest && m.c.createdAt ? [m.c.createdAt] : [])).sort().at(-1) ?? null;
+  const live: LiveImage[] = mapped.map(({ c, rel }) => ({
+    repo: c.name,
+    kind: "api",
+    label: c.name,
+    source: "demo",
+    commit: rel.sha,
+    status: c.status,
+    healthy: /\(healthy\)/.test(c.status) ? true : /\(unhealthy\)/.test(c.status) ? false : null,
+    tag: rel.tag,
+  }));
+  return { release: oldest, since, why: null, live };
+}
+
+/** The first release made after the merge that holds the merge commit; unknown when a candidate's commits are unread. */
+function releaseStatus(g: GqlPr, releases: Release[], error: string | null): ReleaseStatus | null {
+  if (g.state !== "MERGED" || !g.mergeCommit || !g.mergedAt) return null;
+  if (!releases.length) return error ? { state: "unknown", why: error } : { state: "none" };
+  for (const r of releases.filter((x) => x.createdAt >= g.mergedAt!)) {
+    if (r.commits === null) {
+      const why = textRef("snap.releaseCommitsUnread", { tag: r.tag });
+      return { state: "unknown", why: english(why), whyText: why };
+    }
+    if (r.commits.includes(g.mergeCommit.oid)) return { state: "in", tag: r.tag, outcome: r.outcome, url: r.url };
+  }
+  return { state: "none" };
+}
+
+/** A timeline row for work on a branch without a visible PR. */
+function branchRow(key: BranchKey, local: LocalData, lb: LocalBranch): Pr {
+  const sessionIds = local.sessions.flatMap((s) => (local.branchesBySession[s.id]?.includes(key) ? [s.id] : []));
+  const markers: Marker[] = [];
+  const spans: Span[] = [];
+  for (const e of local.localEvents) {
+    if (e.branch !== key) continue;
+    markers.push({ kind: e.kind, at: e.at, label: e.label, ok: e.ok, durationMs: e.durationMs, ...(e.text && { text: e.text }) });
+    if (e.durationMs > 60_000)
+      spans.push({ kind: "local", start: e.at, end: new Date(Date.parse(e.at) + e.durationMs).toISOString(), outcome: e.ok ? "success" : "failure", label: e.label, ...(e.text && { text: e.text }) });
+  }
+  const firstSeen = local.sessions
+    .filter((s) => sessionIds.includes(s.id))
+    .flatMap((s) => (s.branchActivity[key] ?? s.activity).map((a) => a[0]))
+    .sort()[0];
+  const base = lb.defaultBranch ?? "main";
+  return {
+    key: branchRowKey(lb.repo, lb.branch),
+    rowKey: key,
+    repo: lb.repo,
+    number: 0,
+    branchKey: key,
+    defaultBranch: base,
+    title: lb.run?.task ?? ((lb.uncommitted ?? 0) > 0 ? english(textRef("snap.mergeMainLocally")) : lb.branch),
+    ...(!lb.run?.task && (lb.uncommitted ?? 0) > 0 && { titleText: textRef("snap.mergeMainLocally") }),
+    url: "",
+    branch: lb.branch,
+    base,
+    state: "open",
+    isDraft: false,
+    createdAt: lb.run?.since ?? firstSeen ?? lb.lastCommitAt ?? local.collectedAt,
+    mergedAt: null,
+    additions: 0,
+    deletions: 0,
+    changedFiles: 0,
+    stackParent: null,
+    stackChildren: [],
+    mergeState: "UNKNOWN",
+    unresolvedThreads: 0,
+    queue: null,
+    spans: spans.sort((a, b) => a.start.localeCompare(b.start)),
+    markers: markers.sort((a, b) => a.at.localeCompare(b.at)),
+    sessionIds,
+    needsYou: [],
+    train: null,
+    trainReview: null,
+    batchMembers: null,
+    checksRollup: null,
+    headRunsRead: false,
+    headSha: null,
+    branchOnly: true,
+    release: null,
+    demo: null,
+    shippedBy: null,
+    local: lb,
+  };
+}
+
+const sameHead = (a: string, b: string) => a.startsWith(b) || b.startsWith(a);
+
+/** The train's record of this PR's current head; a head GitHub has not named, or an unreadable train, is unknown. */
+function trainStatus(g: GqlPr, train: TrainState | null, openBatch: (pr: number) => { id: string; pr: number } | undefined): TrainStatus {
+  if (!train) return { state: "unknown", why: "no merge-train data from the Mac yet" };
+  if (train.error) return { state: "unknown", why: train.error };
+  if (!g.headRefOid) return { state: "unknown", why: "head commit not read yet" };
+  const head = g.headRefOid;
+  const mine = <T extends { pr: number; head: string }>(list: T[]) => list.filter((e) => e.pr === g.number && sameHead(e.head, head));
+  const batch = openBatch(g.number);
+  const dropped = mine(train.dropped).sort((a, b) => a.at.localeCompare(b.at)).at(-1);
+  const paused = train.paused ?? false;
+  if (batch && !(dropped && dropped.batch === batch.id)) return { state: "batch", batchPr: batch.pr, batchId: batch.id, paused };
+  if (dropped) return { state: "dropped", batch: dropped.batch, reason: dropped.reason, since: dropped.at };
+  const excluded = mine(train.excluded).at(-1);
+  if (excluded) return { state: "excluded", reason: excluded.reason };
+  const queued = mine(train.queued).sort((a, b) => a.at.localeCompare(b.at)).at(-1);
+  if (queued) return { state: "queued", since: queued.at, paused };
+  return { state: "none" };
+}
+
+/** The train's gate runs for every batch this PR was in, as its queue stage, with when it joined and left each. */
+function trainSpans(g: GqlPr, runs: GhRun[], jobsByRun: Record<number, GhJob[]>, train: TrainState | null, created: Map<number, string>, batchPrefix: string): { spans: Span[]; markers: Marker[] } {
+  const spans: Span[] = [];
+  const markers: Marker[] = [];
+  for (const b of train?.batches ?? []) {
+    if (!b.members.includes(g.number)) continue;
+    const gate = runs.filter((r) => r.event === "pull_request" && r.head_branch === `${batchPrefix}${b.id}`);
+    for (const r of gate) spans.push(runSpan("queue", r, jobsByRun[r.id] ?? [], textRef("snap.batch", { n: b.pr })));
+    const joined = created.get(b.pr) ?? gate.map((r) => r.created_at).sort()[0];
+    if (joined) markers.push({ kind: "enqueued", at: joined, ...labelled(textRef("snap.batchJoined", { n: b.pr })), ok: true });
+    const out = train!.dropped.find((d) => d.pr === g.number && d.batch === b.id);
+    if (out) markers.push({ kind: "ejected", at: out.at, ...labelled(textRef("snap.batchDropped", { n: b.pr, reason: out.reason })), ok: false });
+  }
+  return { spans, markers };
 }
 
 export function outcome(status: string, conclusion: string | null): Outcome {
@@ -81,17 +256,35 @@ export function quantile(values: number[], q: number): number {
   return s[Math.min(s.length - 1, Math.floor(q * s.length))];
 }
 
-function runSpan(kind: Span["kind"], run: GhRun, jobs: GhJob[], label: string): Span {
+/** A run as a stage; `name` is a coded text, or a workflow's own name. */
+function runSpan(kind: Span["kind"], run: GhRun, jobs: GhJob[], name: TextRef | string): Span {
+  const text = typeof name === "string" ? textRef("snap.name", { name }) : name;
+  const label = english(text);
   return {
     kind,
+    history: historyKey(run.repo, run.path),
+    sha: run.head_sha,
     start: run.run_started_at,
     end: runEnd(run, jobs),
     outcome: outcome(run.status, run.conclusion),
-    label: run.run_attempt > 1 ? `${label} (attempt ${run.run_attempt})` : label,
+    label: run.run_attempt > 1 ? english(textRef("snap.attempt", { label, n: run.run_attempt })) : label,
+    text,
     url: run.html_url,
     lanes: lanes(jobs),
     skipped: jobs.flatMap((j) => (j.conclusion === "skipped" ? [j.name] : [])),
+    runId: run.id,
+    attempt: run.run_attempt,
   };
+}
+
+/** Marks the runs the train cancelled itself; they read as handed over, never as a failure. */
+function markHanded(spans: Span[], cancelled: BoardState["cancelledRuns"]): void {
+  for (const s of spans) {
+    const c = cancelled.find((x) => x.run === s.runId && x.attempt === s.attempt);
+    if (!c) continue;
+    s.outcome = "cancelled";
+    s.handed = c.why;
+  }
 }
 
 interface Built {
@@ -99,31 +292,60 @@ interface Built {
   master: GhRun | null;
 }
 
+interface TrainView {
+  openBatch: (pr: number) => { id: string; pr: number } | undefined;
+  /** The train repository PRs only, by number: when each was created. */
+  created: Map<number, string>;
+  /** board-state.json while it is current; null otherwise, and every board rule is off. */
+  board: BoardState | null;
+  releases: Release[];
+  releaseError: string | null;
+  demo: DemoView;
+}
+
+/** `runs` are the PR's repository's runs only: a branch name means nothing across repositories. */
 function buildPr(
   g: GqlPr,
   runs: GhRun[],
   jobsByRun: Record<number, GhJob[]>,
   groupHeadToPr: Map<string, number>,
   sessions: LocalData,
+  view: TrainView,
 ): Built {
   const spans: Span[] = [];
-  const markers: Marker[] = [{ kind: "opened", at: g.createdAt, label: "PR opened", ok: true }];
+  const markers: Marker[] = [{ kind: "opened", at: g.createdAt, ...labelled(textRef("snap.opened")), ok: true }];
   const jobs = (r: GhRun) => jobsByRun[r.id] ?? [];
+  const repo = g.repository.nameWithOwner;
+  const pipeline = pipelineOf(repo);
+  const key = prKey(repo, g.number);
+  const bk = branchKey(repo, g.headRefName);
 
+  const isBatchPr = pipeline.batchPrefix !== null && g.headRefName.startsWith(pipeline.batchPrefix);
   const prRuns = runs
     .filter((r) => r.event === "pull_request" && r.head_branch === g.headRefName)
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const pushed = new Set<string>();
   for (const r of prRuns) {
-    markers.push({ kind: "push", at: r.created_at, label: `pushed ${r.head_sha.slice(0, 7)}`, ok: true });
-    spans.push(runSpan("checks", r, jobs(r), "PR checks"));
+    // Several workflows start on one push; it is one push mark.
+    if (!pushed.has(r.head_sha)) markers.push({ kind: "push", at: r.created_at, ...labelled(textRef("snap.pushed", { sha: r.head_sha.slice(0, 7) })), ok: true });
+    pushed.add(r.head_sha);
+    // A batch PR's own run is the train's gate, so it reads as the queue stage.
+    spans.push(isBatchPr ? runSpan("queue", r, jobs(r), textRef("snap.batchGate")) : runSpan("checks", r, jobs(r), pipeline.mergeTrain ? textRef("snap.prChecks") : (r.name ?? textRef("snap.prChecks"))));
   }
+  const fromTrain = pipeline.mergeTrain && !isBatchPr ? trainSpans(g, runs, jobsByRun, sessions.train, view.created, pipeline.batchPrefix!) : { spans: [], markers: [] };
+  spans.push(...fromTrain.spans);
+  markers.push(...fromTrain.markers);
+  if (pipeline.mergeTrain && view.board) markHanded(spans, view.board.cancelledRuns);
+  const train = pipeline.mergeTrain && g.state === "OPEN" && !isBatchPr ? trainStatus(g, sessions.train, view.openBatch) : null;
+  // Queued and in-batch heads have the queue stage instead, as a GitHub queue entry does; any other green PR waits in green.
+  const inTrain = train?.state === "queued" || train?.state === "batch";
 
   const queueRuns = runs
     .filter((r) => r.event === "merge_group" && QUEUE_BRANCH.exec(r.head_branch)?.[1] === String(g.number))
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
   for (const r of queueRuns) {
     const base = QUEUE_BRANCH.exec(r.head_branch)![2];
-    const span = runSpan("queue", r, jobs(r), "Merge queue");
+    const span = runSpan("queue", r, jobs(r), textRef("snap.githubQueue"));
     const behind = groupHeadToPr.get(base);
     if (behind) span.behindPr = behind;
     spans.push(span);
@@ -131,35 +353,43 @@ function buildPr(
 
   for (const t of g.timelineItems.nodes) {
     if (t.__typename === "AddedToMergeQueueEvent")
-      markers.push({ kind: "enqueued", at: t.createdAt, label: "added to merge queue", ok: true });
+      markers.push({ kind: "enqueued", at: t.createdAt, ...labelled(textRef("snap.addedToQueue")), ok: true });
     if (t.__typename === "RemovedFromMergeQueueEvent" && t.reason?.toLowerCase() !== "merged")
-      markers.push({ kind: "ejected", at: t.createdAt, label: `ejected: ${(t.reason ?? "unknown").toLowerCase().replaceAll("_", " ")}`, ok: false });
-    if (t.__typename === "MergedEvent") markers.push({ kind: "merged", at: t.createdAt, label: "merged", ok: true });
+      markers.push({ kind: "ejected", at: t.createdAt, ...labelled(textRef("snap.ejected", { why: t.reason ? t.reason.toLowerCase().replaceAll("_", " ") : null })), ok: false });
+    if (t.__typename === "MergedEvent") markers.push({ kind: "merged", at: t.createdAt, ...labelled(textRef("snap.merged")), ok: true });
   }
 
   // Green checks waiting for someone to queue them is the one stretch that is on the founder.
+  const readyLabel = labelled(textRef(pipeline.mergeTrain ? "snap.readyTrain" : "snap.readyPlain"));
   const greenChecks = spans.filter((s) => s.kind === "checks" && s.outcome === "success" && s.end);
   const enqueues = markers.flatMap((m) => (m.kind === "enqueued" ? [m.at] : [])).sort();
   let previousEnqueue = "";
   for (const at of enqueues) {
     const green = greenChecks.filter((s) => s.end! <= at).at(-1);
     if (green && green.end! > previousEnqueue)
-      spans.push({ kind: "ready", start: green.end!, end: at, outcome: "success", label: "Ready, not queued" });
+      spans.push({ kind: "ready", start: green.end!, end: at, outcome: "success", ...readyLabel });
     previousEnqueue = at;
   }
   const inQueue = g.mergeQueueEntry !== null;
   const lastGreen = greenChecks.at(-1);
-  const lastCi = [...spans.filter((s) => s.kind === "checks" || s.kind === "queue")].sort((a, b) => a.start.localeCompare(b.start)).at(-1);
+  const lastCi = lastCiOf({ spans: spans.toSorted((a, b) => a.start.localeCompare(b.start)), headSha: g.headRefOid ?? null });
   const waitingToQueue =
-    g.state === "OPEN" && !g.isDraft && !inQueue && lastGreen !== undefined && lastCi === lastGreen && lastGreen.end! > previousEnqueue;
+    g.state === "OPEN" &&
+    !g.isDraft &&
+    !inQueue &&
+    !inTrain &&
+    !isBatchPr &&
+    lastGreen !== undefined &&
+    lastCi === lastGreen &&
+    lastGreen.end! > previousEnqueue;
   if (waitingToQueue)
-    spans.push({ kind: "ready", start: lastGreen.end!, end: null, outcome: "running", label: "Ready, not queued" });
+    spans.push({ kind: "ready", start: lastGreen.end!, end: null, outcome: "running", ...readyLabel });
 
   let master: GhRun | null = null;
   if (g.mergeCommit && g.state === "MERGED") {
     // The merge queue lands several PRs in one push and master builds only the newest commit, so a PR without a run
     // of its own ships in the first master run that started at or after it merged.
-    const pushes = runs.filter((r) => r.event === "push" && r.head_branch === "master").sort((a, b) => a.created_at.localeCompare(b.created_at));
+    const pushes = runs.filter((r) => r.event === "push" && r.head_branch === (g.repository.defaultBranchRef?.name ?? "main")).sort((a, b) => a.created_at.localeCompare(b.created_at));
     const own =
       pushes.find((r) => r.head_sha === g.mergeCommit!.oid) ??
       (g.mergedAt ? (pushes.find((r) => r.created_at >= g.mergedAt!) ?? null) : null);
@@ -171,7 +401,7 @@ function buildPr(
         start: own.run_started_at,
         end: runEnd(own, jobs(own)),
         outcome: "cancelled",
-        label: "Master build",
+        ...labelled(textRef("snap.mainBuild")),
         url: own.html_url,
         lanes: lanes(jobs(own)),
       });
@@ -184,7 +414,7 @@ function buildPr(
         start: master.run_started_at,
         end: verifyEnd,
         outcome: deploy ? "success" : outcome(master.status, master.conclusion),
-        label: "Master build",
+        ...labelled(textRef("snap.mainBuild")),
         url: master.html_url,
         lanes: lanes(mj.filter((j) => !DEPLOY_JOB.test(j.name))),
       });
@@ -194,21 +424,36 @@ function buildPr(
           start: deploy.start,
           end: deploy.end,
           outcome: deploy.outcome,
-          label: "Deploy",
+          ...labelled(textRef("snap.deploy")),
           url: master.html_url,
           lanes: lanes(deploy.jobs),
         });
-        if (deploy.end && deploy.outcome === "success") markers.push({ kind: "deployed", at: deploy.end, label: "live in production", ok: true });
+        if (deploy.end && deploy.outcome === "success") markers.push({ kind: "deployed", at: deploy.end, ...labelled(textRef("snap.live")), ok: true });
       }
     }
   }
 
+  // A merged PR's release run is its build stage; the Demo host running a release that holds it is the Demo mark.
+  const release = pipeline.releases ? releaseStatus(g, view.releases, view.releaseError) : null;
+  let demo: DemoStatus | null = null;
+  if (release?.state === "in") {
+    const rel = view.releases.find((r) => r.tag === release.tag)!;
+    spans.push({ kind: "verify", start: rel.start, end: rel.end, outcome: rel.outcome, ...labelled(textRef("snap.releaseImages", { tag: rel.tag })), url: rel.url, lanes: lanes(jobsByRun[rel.runId] ?? []) });
+    const d = view.demo;
+    demo = !d.release
+      ? { state: "unknown", why: english(d.why ?? textRef("snap.unknown")), whyText: d.why ?? textRef("snap.unknown") }
+      : d.release.createdAt >= rel.createdAt
+        ? { state: "running", tag: d.release.tag, since: d.since }
+        : { state: "behind", tag: d.release.tag };
+    if (demo.state === "running" && demo.since) markers.push({ kind: "deployed", at: demo.since, ...labelled(textRef("snap.demoRunning", { tag: demo.tag })), ok: true });
+  }
+
   const sessionIds = sessions.sessions.flatMap((s) =>
-    sessions.branchesBySession[s.id]?.includes(g.headRefName) || sessions.prsBySession[s.id]?.includes(g.number) ? [s.id] : [],
+    sessions.branchesBySession[s.id]?.includes(bk) || sessions.prsBySession[s.id]?.includes(key) ? [s.id] : [],
   );
   for (const e of sessions.localEvents) {
-    if (e.branch !== g.headRefName) continue;
-    markers.push({ kind: e.kind, at: e.at, label: e.label, ok: e.ok, durationMs: e.durationMs });
+    if (e.branch !== bk) continue;
+    markers.push({ kind: e.kind, at: e.at, label: e.label, ok: e.ok, durationMs: e.durationMs, ...(e.text && { text: e.text }) });
     if (e.durationMs > 60_000)
       spans.push({
         kind: "local",
@@ -216,6 +461,7 @@ function buildPr(
         end: new Date(Date.parse(e.at) + e.durationMs).toISOString(),
         outcome: e.ok ? "success" : "failure",
         label: e.label,
+        ...(e.text && { text: e.text }),
       });
   }
 
@@ -223,19 +469,26 @@ function buildPr(
   const unresolved = g.reviewThreads.nodes.filter((t) => !t.isResolved && !t.isOutdated).length;
   const needsYou: NeedsYou[] = [];
   const open = g.state === "OPEN" && !g.isDraft;
+  const branchLocal = sessions.branches[bk] ?? null;
   const onPr = new Set(sessionIds);
-  const agentLive = agentOnBranch(
+  const agentLive = branchLocal?.run?.state === "running" || agentOnBranch(
     sessions.sessions.filter((s) => onPr.has(s.id)),
-    g.headRefName,
-    sessions.branches[g.headRefName] ?? null,
+    bk,
+    branchLocal,
   );
   if (waitingToQueue) needsYou.push("ready-to-merge");
-  if (open && lastCi?.outcome === "failure" && !agentLive) needsYou.push("failed-unattended");
+  if (open && lastCi?.outcome === "failure" && !agentLive && branchLocal?.run?.state !== "awaiting") needsYou.push("failed-unattended");
   if (open && unresolved > 0) needsYou.push("review-threads");
+  if (train?.state === "dropped" || (train?.state === "excluded" && train.reason === "label hold")) needsYou.push("train-hold");
 
   return {
     pr: {
+      key,
+      rowKey: g.headRefName ? bk : key,
+      repo,
       number: g.number,
+      branchKey: bk,
+      defaultBranch: g.repository.defaultBranchRef?.name ?? "main",
       title: g.title,
       url: g.url,
       branch: g.headRefName,
@@ -258,8 +511,17 @@ function buildPr(
       markers: markers.sort((a, b) => a.at.localeCompare(b.at)),
       sessionIds,
       needsYou,
+      train,
+      trainReview: (train && g.headRefOid ? view.board?.prs.find((e) => e.pr === g.number && e.head === g.headRefOid)?.review : null) ?? null,
+      batchMembers: isBatchPr ? (sessions.train?.batches.find((b) => b.pr === g.number)?.members ?? null) : null,
+      checksRollup: g.statusCheckRollup?.state ?? null,
+      headRunsRead: g.headRefOid !== undefined && prRuns.some((r) => r.head_sha === g.headRefOid),
+      headSha: g.headRefOid ?? null,
+      branchOnly: false,
+      release,
+      demo,
       shippedBy: null,
-      local: null,
+      local: g.state === "OPEN" || (branchLocal?.unpushed ?? 0) > 0 ? branchLocal : null,
     },
     master,
   };
@@ -267,88 +529,137 @@ function buildPr(
 
 /** Which PRs each master run shipped together; buildPr already chose the run that ships each one. */
 function linkShipping(built: Built[]): void {
-  const shipper = new Map(built.flatMap((b) => (b.master ? [[b.pr.number, b.master] as const] : [])));
+  const shipper = new Map(built.flatMap((b) => (b.master ? [[b.pr.key, b.master] as const] : [])));
   for (const b of built) {
-    const ship = shipper.get(b.pr.number);
+    const ship = shipper.get(b.pr.key);
     if (!ship) continue;
-    const withPrs = [...shipper].flatMap(([n, r]) => (r.id === ship.id && n !== b.pr.number ? [n] : []));
+    const withPrs = [...shipper].flatMap(([k, r]) => (r.id === ship.id && k !== b.pr.key ? [k] : []));
     b.pr.shippedBy = { runId: ship.id, sha: ship.head_sha, url: ship.html_url, withPrs, outcome: outcome(ship.status, ship.conclusion) };
   }
 }
 
 function linkStacks(prs: Pr[]): void {
-  const byBranch = new Map(prs.map((p) => [p.branch, p]));
+  const byBranch = new Map(prs.map((p) => [p.branchKey, p]));
   for (const p of prs) {
-    if (p.base === "master") continue;
-    const parent = byBranch.get(p.base);
+    if (p.base === p.defaultBranch) continue;
+    const parent = byBranch.get(branchKey(p.repo, p.base));
     if (!parent) continue;
-    p.stackParent = parent.number;
-    parent.stackChildren.push(p.number);
+    p.stackParent = parent.key;
+    parent.stackChildren.push(p.key);
   }
 }
 
-/** Every green job's duration in the window, by "stage:job name", shortest first. */
-function jobDurations(prs: Pr[]): Record<string, number[]> {
-  const byKey = new Map<string, number[]>();
+/** Every green job's duration in the window, by history key and then "stage:job name", shortest first. */
+function jobDurations(prs: Pr[]): Record<string, Record<string, number[]>> {
+  const byKey = new Map<string, Map<string, number[]>>();
   for (const p of prs)
     for (const s of p.spans)
       for (const l of s.lanes ?? []) {
-        if (l.outcome !== "success" || !l.end) continue;
+        if (l.outcome !== "success" || !l.end || s.history === undefined) continue;
+        const history = byKey.get(s.history) ?? new Map<string, number[]>();
         const key = `${s.kind}:${l.name}`;
-        const list = byKey.get(key) ?? [];
+        const list = history.get(key) ?? [];
         list.push(Math.round((Date.parse(l.end) - Date.parse(l.start)) / 1000));
-        byKey.set(key, list);
+        history.set(key, list);
+        byKey.set(s.history, history);
       }
-  return Object.fromEntries([...byKey].map(([key, secs]) => [key, secs.sort((a, b) => a - b)]));
+  return Object.fromEntries([...byKey].map(([h, jobs]) => [h, Object.fromEntries([...jobs].map(([key, secs]) => [key, secs.sort((a, b) => a - b)]))]));
 }
 
 /** A queue run is only "behind" a PR whose group was still unmerged when the run started. */
 function dropMergedQueueParents(prs: Pr[]): void {
-  const mergedAt = new Map(prs.map((p) => [p.number, p.mergedAt]));
+  const mergedAt = new Map(prs.map((p) => [p.key, p.mergedAt]));
   for (const p of prs)
     for (const s of p.spans) {
       if (s.behindPr === undefined) continue;
-      const m = mergedAt.get(s.behindPr);
+      const m = mergedAt.get(prKey(p.repo, s.behindPr));
       if (m && m <= s.start) delete s.behindPr;
     }
 }
 
+/** Partial read errors as one line, owner or repository first; null when every read answered. */
+function readErrorText(errors: Record<string, string> | undefined): string | null {
+  const parts = Object.entries(errors ?? {}).map(([what, why]) => `${what}: ${why}`);
+  return parts.length ? parts.join("; ") : null;
+}
+
 /** One snapshot from the two halves: GitHub's runs and PRs, and this Mac's agents and worktrees. */
-export function assemble(gh: GithubData, local: LocalData, githubError: string | null, log: EstimateLog | null): Snapshot {
+export function assemble(server: GithubData, local: LocalData, githubError: string | null, log: EstimateLog | null): Snapshot {
+  const gh: GithubData = { ...server, releases: withImages(server.releases ?? [], local.images ?? null) };
   const since = new Date(gh.sinceMs).toISOString();
+  const runsByRepo = new Map<string, GhRun[]>();
+  for (const r of gh.runs) runsByRepo.set(repoId(r.repo), [...(runsByRepo.get(repoId(r.repo)) ?? []), r]);
   const groupHeadToPr = new Map<string, number>();
   for (const r of gh.runs) {
     const m = QUEUE_BRANCH.exec(r.head_branch);
     if (m) groupHeadToPr.set(r.head_sha, Number(m[1]));
   }
-  const built = gh.gql.map((g) => buildPr(g, gh.runs, gh.jobsByRun, groupHeadToPr, local));
+  // Batch member numbers refer to PRs in the train repository.
+  const trainRepoPrs = gh.gql.filter((g) => isTrainRepo(g.repository.nameWithOwner));
+  const prState = new Map(trainRepoPrs.map((g) => [g.number, g]));
+  const view: TrainView = {
+    // A batch is open while its batch PR is; the members it opened with are in it unless dropped since.
+    openBatch: (n) => local.train?.batches.findLast((b) => b.members.includes(n) && prState.get(b.pr)?.state === "OPEN"),
+    created: new Map(trainRepoPrs.map((g) => [g.number, g.createdAt])),
+    board: Date.now() - Date.parse(local.collectedAt) > LOCAL_STALE_MS ? null : (local.train?.board ?? null),
+    releases: gh.releases ?? [],
+    releaseError: gh.releaseError ?? null,
+    demo: demoView(local.demo, gh.releases ?? [], local.images?.versions ?? []),
+  };
+  const built = gh.gql.map((g) => buildPr(g, runsByRepo.get(repoId(g.repository.nameWithOwner)) ?? [], gh.jobsByRun, groupHeadToPr, local, view));
   linkShipping(built);
+  // Every open PR has a row, idle or not; a closed or merged one only when something happened to it in the window.
   const prs = built.flatMap(({ pr: p }) =>
-    !p.branch.startsWith(RELEASE_BRANCH_PREFIX) && (p.spans.length > 0 || p.markers.some((m) => m.at >= since) || p.sessionIds.length > 0) ? [p] : [],
+    !p.branch.startsWith(RELEASE_BRANCH_PREFIX) && (p.state === "open" || p.spans.length > 0 || p.markers.some((m) => m.at >= since) || p.sessionIds.length > 0) ? [p] : [],
   );
+  const visibleBranches = new Set(prs.map((p) => p.branchKey));
+  const prBranches = new Set(built.map(({ pr }) => pr.branchKey));
+  for (const [key, lb] of Object.entries(local.branches)) {
+    if (visibleBranches.has(key) || (prBranches.has(key) && lb.branch.startsWith(RELEASE_BRANCH_PREFIX))) continue;
+    const unpushed = (lb.unpushed ?? 0) > 0;
+    const row = branchRow(key, local, lb);
+    const live = local.sessions.some((s) => row.sessionIds.includes(s.id) && s.state === "running" && s.branch === key);
+    const work = lb.run
+      ? ["running", "awaiting", "committed", "failed"].includes(lb.run.state)
+      : (lb.uncommitted ?? 0) > 0 || unpushed || (row.sessionIds.length > 0 && ((lb.aheadMain ?? 0) > 0 || live));
+    if (prBranches.has(key) ? unpushed : work) prs.push(row);
+  }
   linkStacks(prs);
-  for (const p of prs) if (p.state === "open") p.local = local.branches[p.branch] ?? null;
   dropMergedQueueParents(prs);
   const linked = new Set(prs.flatMap((p) => p.sessionIds));
   const durations = jobDurations(prs);
-  const replay = samples({ prs, workflow: gh.workflow, jobDurations: durations });
+  const replay = samples({ prs, workflows: gh.workflows, jobDurations: durations });
   const etaFactor = calibration(replay);
   const now = Date.now();
   const snap: Snapshot = {
     generatedAt: new Date(now).toISOString(),
     windowStart: since,
-    repo: REPO,
     prs,
     sessions: local.sessions.filter((s) => linked.has(s.id) || s.end >= since),
     medians: gh.stats.medians,
     p90: gh.stats.p90,
-    workflow: gh.workflow,
+    workflows: gh.workflows,
     jobDurations: durations,
     etaFactor,
     etaBand: errorBand(replay, etaFactor),
-    sources: { githubAt: gh.fetchedAt, localAt: local.collectedAt, githubError },
+    sources: { githubAt: gh.fetchedAt, localAt: local.collectedAt, githubError: githubError ?? readErrorText(gh.readErrors) },
     accuracy: { live: null, checks: null },
-    registry: gh.registry,
+    registry: {
+      builds: Object.fromEntries(
+        (gh.releases ?? []).flatMap((r) =>
+          r.digest
+            ? [[r.sha, [{ repo: repoShort(TRAIN_REPO), kind: "api" as const, label: r.tag, tag: r.tag, digest: r.digest, createdAt: r.imageCreatedAt, sizeBytes: r.sizeBytes, platforms: [], live: view.demo.release?.tag === r.tag }]]]
+            : [],
+        ),
+      ),
+      live: view.demo.live,
+      readAt: local.demo?.readAt ?? new Date(0).toISOString(),
+    },
+    demo: local.demo ? { readAt: local.demo.readAt, error: view.demo.why && english(view.demo.why), ...(view.demo.why && { errorText: view.demo.why }) } : null,
+    releaseError: gh.releaseError ?? null,
+    owner: local.owner,
+    wheelhouse: local.wheelhouse ?? null,
+    train: local.train ? { readAt: local.train.readAt, paused: local.train.paused ?? false, longestWait: local.train.longestWait, error: local.train.error, boardIssue: local.train.boardIssue ?? null } : null,
   };
   if (log) snap.accuracy = track(log, snap, now);
   return snap;

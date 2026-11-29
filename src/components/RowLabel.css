@@ -28,6 +28,10 @@
   min-width: 0;
   font-size: 13px;
 }
+.local-facts {
+  min-width: 0;
+  color: var(--text-3);
+}
 .pr-number {
   flex: none;
   color: var(--text-4);
@@ -70,6 +74,23 @@
 }
 .agent.none {
   color: var(--text-4);
+}
+/* The agent's model family colours its icon, and its title while it works. */
+.agent .tool-icon {
+  color: var(--agent, currentColor);
+}
+.agent.live {
+  color: var(--agent, var(--text-2));
+}
+.agent .shimmer {
+  --dim: color-mix(in srgb, var(--agent, var(--text-3)) 55%, var(--text-3));
+  background-image: linear-gradient(90deg, var(--dim) 0%, var(--dim) 35%, var(--agent, var(--text)) 50%, var(--dim) 65%, var(--dim) 100%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent .shimmer {
+    background: none;
+    color: var(--agent, var(--text));
+  }
 }
 .more {
   flex: none;
@@ -228,4 +249,19 @@
 .pr-icon-hint {
   display: inline-grid;
   flex: none;
+}
+
+/* The colour this branch's Codex rounds use on the track, so a row and its bars read as one piece of work. */
+.row-label.has-runs {
+  position: relative;
+}
+.row-label.has-runs::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 2px;
+  background: oklch(0.74 0.12 var(--branch-hue, 150));
 }
