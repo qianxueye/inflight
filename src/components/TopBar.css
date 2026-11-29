@@ -156,16 +156,29 @@
   text-decoration: none;
 }
 
-/* A narrower window tightens the blocks first; whatever still does not fit scrolls sideways instead of being squeezed. */
+/* The bar never scrolls. A narrower window tightens the blocks, then each block's detail text gives way, then the
+   next-up list; counts, names and the controls stay. */
 .topbar {
-  overflow-x: auto;
-  scrollbar-width: none;
+  overflow: hidden;
 }
 .tb-block {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.tb-block > :not(.tb-sub) {
   flex: none;
 }
+.tb-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .tb-next {
-  flex: 1 0 auto;
+  flex: 1 1 0;
+}
+.tb-controls {
+  flex: none;
 }
 @media (max-width: 1800px) {
   .tb-block {
@@ -174,5 +187,19 @@
   }
   .tb-controls {
     margin-left: 2px;
+  }
+}
+@media (max-width: 1500px) {
+  .tb-sub {
+    display: none;
+  }
+  .tb-stamp {
+    max-width: 120px;
+  }
+}
+@media (max-width: 1200px) {
+  .tb-btn-text,
+  .tb-stamp:not(.tb-behind) {
+    display: none;
   }
 }

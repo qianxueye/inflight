@@ -23,9 +23,9 @@ export function leadSession(sessions: Session[], branch: string): Session | unde
 /** A session counts as on a PR right now only while it is running on that PR's branch. */
 export const workingOn = (s: Session, branch: string): boolean => s.state === "running" && s.branch === branch;
 
-/** Someone is on the branch right now: a session running on it, or a command an agent started still running in its worktree. */
+/** Someone is on the branch right now: a session running on it, a Codex run still going, or an agent's command in its worktree. */
 export const agentOnBranch = (sessions: Session[], branch: string, local: LocalBranch | null): boolean =>
-  sessions.some((s) => workingOn(s, branch)) || (local?.agentCommands.length ?? 0) > 0;
+  workingTool(sessions, branch, local) !== null || (local?.agentCommands.length ?? 0) > 0;
 
 /** The agent tool doing the work on a branch right now: a running session's, else a Codex run still going. */
 export function workingTool(sessions: Session[], branch: string, local: LocalBranch | null): Tool | null {

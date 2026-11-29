@@ -1,4 +1,4 @@
-import { deepStrictEqual, strictEqual } from "node:assert";
+import { deepStrictEqual, ok, strictEqual } from "node:assert";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +15,7 @@ import { branchTag, modelHue } from "../../../src/lib/local-work.ts";
 import { branchKey } from "../../../src/lib/pipeline.ts";
 import { localize } from "../../../src/lib/snapshot-text.ts";
 import { formatDuration } from "../../../src/lib/time.ts";
-import type { LocalBranch, Span } from "../../../src/model.ts";
+import type { LocalBranch, Session, Span } from "../../../src/model.ts";
 
 const temp = mkdtempSync(join(tmpdir(), "inflight-run-state-"));
 const repo = "acme/engine";
@@ -287,6 +287,22 @@ try {
       { start: 720_000, end: 960_000, label: "已提交，等待推送或开 PR", why: "Codex 已提交，分支还没有 PR", kind: "committed" },
     ]);
   });
+  await check("a last round whose changes wait to be collected keeps the rail running to now", () => {
+    const awaiting = { ...codex, state: "awaiting" } as const;
+    deepStrictEqual(gapStates({ ...gapPr, branchOnly: true, local: { ...committed, runs: [awaiting] } }, 960_000), [
+      { start: 720_000, end: 960_000, label: "等待收取改动", why: "Codex 已结束，工作树里有未提交的改动" },
+    ]);
+  });
+  await check("an agent working between rounds replaces that stretch of the wait", () => {
+    const first = { ...codex, start: iso(600_000), end: iso(660_000), state: "committed" } as const;
+    const second = { ...codex, start: iso(1_200_000), end: null, state: "running" } as const;
+    const claude = { tool: "claude-code", branchActivity: { [gapPr.branchKey]: [[iso(780_000), iso(960_000)]] } } as unknown as Session;
+    deepStrictEqual(gapStates({ ...gapPr, branchOnly: true, local: { ...committed, runs: [first, second] } }, 1_300_000, undefined, [claude]), [
+      { start: 660_000, end: 780_000, label: "等待下一轮", why: "上一轮 Codex 已结束" },
+      { start: 780_000, end: 960_000, label: "Claude Code 工作", why: "这段时间有 agent 在这个分支上工作", kind: "agent", tool: "claude-code" },
+      { start: 960_000, end: 1_200_000, label: "等待下一轮", why: "上一轮 Codex 已结束" },
+    ]);
+  });
   await check("a branch whose last Codex round committed reads as committed locally", () => {
     const result = snapshot({ ...committed, runs: [{ ...codex, state: "committed" }] });
     strictEqual(buildRows(result, now)[0].status.kind, "committed");
@@ -394,28 +410,39 @@ try {
     strictEqual(formatDuration(3_900_000), "1h 05m");
     strictEqual(formatDuration(50 * 3_600_000), "2d 2h");
   });
+  await check("a PR the train dropped says an agent is fixing it while one works on the branch", async () => {
+    const snap = snapshot(await scan(run({ state: "running", pid: process.pid })), pullRequest("OPEN"));
+    snap.prs[0].train = { state: "dropped", since: snap.prs[0].createdAt, batch: "batch", reason: "dropped" };
+    strictEqual(buildRows(snap, now)[0].status.next, "agent fixing");
+  });
   await check("English status of an open PR whose checks are pending", async () => {
     const rows = buildRows(snapshot(await scan(run({ state: "running", pid: process.pid })), pullRequest("OPEN")), now);
     strictEqual(rows[0].status.text, "Checks running");
   });
 
-  const runs = [12, 2, 7, 9, 4].map((elapsed_s) => run({ elapsed_s }));
-  await check("four matching historical runs give no ETA", () => {
-    strictEqual(etaForRunning([
-      ...runs.slice(0, 4), run({ effort: "high" }), run({ model: "other" }), run({ state: "running" }),
-      run({ started: "2026-11-21T11:00:00.000Z" }),
-    ], "model", "medium", now), null);
+  const runs = [5, 20, 10, 10, 10].map((elapsed_s) => run({ elapsed_s }));
+  const near = (got: number | null | undefined, want: number) => ok(got != null && Math.abs(got - want) < 1e-6, `${got} is not ${want}`);
+  await check("four matching runs fall back to the model's runs, then to every run", () => {
+    const others = [run({ effort: "high", elapsed_s: 10 }), run({ model: "other" }), run({ state: "running" }), run({ started: "2026-11-21T11:00:00.000Z" })];
+    near(etaForRunning([...runs.slice(0, 4), ...others], "model", "medium", now), 10);
+    near(etaForRunning([...runs.slice(0, 4), run({ model: "other", elapsed_s: 10 })], "unseen", null, now), 10);
+    strictEqual(etaForRunning(runs.slice(0, 4), "model", "medium", now), null);
   });
-  await check("five matching historical runs give a median ETA", () => {
-    strictEqual(etaForRunning(runs, "model", "medium", now), 7);
-    strictEqual(etaForRunning([...runs.slice(0, 4), run({ state: "failed", elapsed_s: 4 })], "model", "medium", now), 7);
+  await check("a run past every finished length still ends later, and later the longer it has run", () => {
+    const at25 = etaForRunning(runs, "model", "medium", now, 25) ?? 0;
+    const at50 = etaForRunning(runs, "model", "medium", now, 50) ?? 0;
+    ok(at25 > 25 && at50 > 50 && at50 - 50 > at25 - 25, `${at25} ${at50}`);
+  });
+  await check("five matching historical runs give their log-normal median", () => {
+    near(etaForRunning(runs, "model", "medium", now), 10);
+    near(etaForRunning([...runs.slice(0, 4), run({ state: "failed", elapsed_s: 10 })], "model", "medium", now), 10);
   });
   await check("only a running branch with enough history carries an ETA into the snapshot", async () => {
-    const live = run({ state: "running", pid: process.pid });
+    const live = run({ state: "running", pid: process.pid, started: new Date(now - 1_000).toISOString() });
     const history = runs.map((r) => ({ ...r, started: "2026-11-24T11:00:00Z" }));
     const withEta = await scan(live, ...history);
     const withoutEta = await scan(live, ...history.slice(1));
-    strictEqual(snapshot(withEta).prs[0].local?.run?.etaSeconds, 7);
+    ok((snapshot(withEta).prs[0].local?.run?.etaSeconds ?? 0) > 10);
     strictEqual(snapshot(withoutEta).prs[0].local?.run?.etaSeconds, undefined);
   });
 

@@ -432,7 +432,8 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
   }
   const lastCi = rollup ? undefined : lastCiOf(pr);
   const heldBy = (extra: string | null): Omit<Status, "brief"> | null => {
-    if (train?.state === "dropped") return { kind: "held", text: t("status.held.dropped"), fact: joinFacts(trainReason(train.reason), extra), next: t("status.held.needsPush"), tone: "attention" };
+    if (train?.state === "dropped")
+      return { kind: "held", text: t("status.held.dropped"), fact: joinFacts(trainReason(train.reason), extra), next: agentOn ? t("next.agentFixing") : t("status.held.needsPush"), tone: agentOn ? "neutral" : "attention" };
     if (train?.state === "excluded" && train.reason !== "draft")
       return HOLD_REASONS.has(train.reason)
         ? { kind: "held", text: t("status.held.notQueued"), fact: joinFacts(trainReason(train.reason), extra), next: t("status.held.coordinator"), tone: "attention" }

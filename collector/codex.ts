@@ -16,6 +16,7 @@ const TRAIN_TASK_KEY = process.env.INFLIGHT_TRAIN_TASK_KEY ?? TRAIN_REPO.split("
 const READ_EVERY_MS = 60_000;
 const TIMEOUT_MS = 45_000;
 const ETA_WINDOW_MS = 7 * 24 * 60 * 60_000;
+const ETA_MIN_RUNS = 5;
 
 export interface CodexRun {
   repo: string;
@@ -107,19 +108,56 @@ export function codexRunViews(input: CodexRun[], sinceMs: number, now: number): 
     if (worktree) seen.add(worktree);
     const end = state === "running" ? now : Math.max(start + (run.elapsed_s ?? 0) * 1000, Date.parse(run.updated ?? "") || start);
     if (end < sinceMs) return [];
-    const etaSeconds = state === "running" ? etaForRunning(input, run.model, run.effort, now) : null;
+    const etaSeconds = state === "running" ? etaForRunning(input, run.model, run.effort, now, (now - start) / 1000) : null;
     return [{ run, worktree, state, end, ...(etaSeconds === null ? {} : { etaSeconds }) }];
   });
 }
 
-export function etaForRunning(finishedRuns: CodexRun[], model: string | null, effort: string | null, now: number): number | null {
-  const durations = finishedRuns.flatMap((r) => {
+/**
+ * Median total length of a run that has lasted `elapsedS`, under a log-normal fitted to the narrowest pool of recent
+ * finished runs with enough of them: same model and effort, then same model, then every run.
+ */
+export function etaForRunning(finishedRuns: CodexRun[], model: string | null, effort: string | null, now: number, elapsedS = 0): number | null {
+  const recent = finishedRuns.flatMap((r) => {
     const start = Date.parse(r.started);
-    return (r.state === "done" || r.state === "failed") && r.model === model && r.effort === effort && start >= now - ETA_WINDOW_MS && start <= now &&
-      r.elapsed_s !== null && Number.isFinite(r.elapsed_s) ? [r.elapsed_s] : [];
-  }).sort((a, b) => a - b);
-  const n = durations.length;
-  return n < 5 ? null : (durations[Math.floor((n - 1) / 2)] + durations[Math.floor(n / 2)]) / 2;
+    return (r.state === "done" || r.state === "failed") && start >= now - ETA_WINDOW_MS && start <= now &&
+      r.elapsed_s !== null && Number.isFinite(r.elapsed_s) && r.elapsed_s > 0 ? [{ model: r.model, effort: r.effort, s: r.elapsed_s }] : [];
+  });
+  const pools = [(r: { model: string | null; effort: string | null }) => r.model === model && r.effort === effort, (r: { model: string | null }) => r.model === model, () => true];
+  for (const inPool of pools) {
+    const logs = recent.filter(inPool).map((r) => Math.log(r.s));
+    const n = logs.length;
+    if (n < ETA_MIN_RUNS) continue;
+    const mu = logs.reduce((a, b) => a + b, 0) / n;
+    const sigma = Math.sqrt(logs.reduce((a, b) => a + (b - mu) ** 2, 0) / (n - 1));
+    if (sigma === 0) return Math.exp(mu) > elapsedS ? Math.exp(mu) : null;
+    return Math.exp(mu + sigma * conditionalMedianZ(elapsedS > 0 ? (Math.log(elapsedS) - mu) / sigma : -Infinity));
+  }
+  return null;
+}
+
+/** Standard-normal z whose upper tail is half the upper tail at `zt`: the median given survival past `zt`. */
+function conditionalMedianZ(zt: number): number {
+  const target = upperTail(zt) / 2;
+  if (target === 0) return zt + Math.LN2 / zt;
+  let lo = Math.max(zt, -40);
+  let hi = lo + 1;
+  while (upperTail(hi) > target) hi += 1;
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2;
+    if (upperTail(mid) > target) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+/** P(Z > z) through Numerical Recipes' erfcc, whose fractional error stays below 1.2e-7 far into the tail. */
+function upperTail(z: number): number {
+  const x = Math.abs(z) / Math.SQRT2;
+  const t = 1 / (1 + 0.5 * x);
+  const r = t * Math.exp(-x * x - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 + t * (-0.18628806 +
+    t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))));
+  return z >= 0 ? r / 2 : 1 - r / 2;
 }
 
 export async function readCodexRuns(sinceMs: number): Promise<{ views: CodexRunView[]; error: string | null }> {

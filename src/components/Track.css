@@ -38,7 +38,7 @@
   filter: brightness(1.3);
 }
 /* A Codex round: the branch's own hue with diagonal stripes, so one branch keeps one colour from card to PR. */
-.codex-span {
+.agent-span {
   /* Same lightness, strength and fill as the stage tones; white ink stays legible over the hatch. */
   --branch: oklch(0.76 0.15 var(--branch-hue, 150));
   --stripes: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--branch) 40%, transparent) 4px 6px);
@@ -47,17 +47,17 @@
   background-image: var(--stripes);
   color: var(--text) !important;
 }
-.codex-span.seg-pill {
+.agent-span.seg-pill {
   background-color: transparent !important;
   background-image: none;
 }
-.codex-span .pill-done {
+.agent-span .pill-done {
   background-image: var(--stripes);
 }
-.codex-span-dim {
+.agent-span-dim {
   opacity: 0.65;
 }
-.codex-span .seg-label {
+.agent-span .seg-label {
   font-weight: 500;
 }
 /* A run you can open: on hover it brightens with a ring in its own colour, so it reads as clickable without a white

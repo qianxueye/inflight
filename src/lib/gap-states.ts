@@ -1,11 +1,12 @@
-import type { Pr, Span } from "../model.ts";
+import type { CodexRunState, Pr, Session, Span, Tool } from "../model.ts";
 import { HOLD_REASONS, type Status } from "./derive.ts";
 import { t } from "./i18n.ts";
+import { TOOL_NAME } from "./tools.ts";
 import { formatSpan, ms } from "./time.ts";
 
 const GAP_MERGE_DISTANCE_MS = 90_000;
 
-type GapState = { start: number; end: number; label: string; why: string; kind?: "committed" | "checks" | "queue" };
+type GapState = { start: number; end: number; label: string; why: string; kind?: "committed" | "checks" | "queue" | "agent"; tool?: Tool };
 type Neighbor = Pick<Span, "kind" | "outcome" | "handed"> | { kind: "wait" };
 type Gap = { start: number; end: number; prev?: Neighbor; next?: Neighbor };
 
@@ -69,15 +70,54 @@ function describeGap({ prev }: Gap, unresolvedThreads: number): Pick<GapState, "
   return { label: t("gap.waitNext"), why: t("gap.why.activityEnded") };
 }
 
-const LOCAL_TAIL: Record<string, () => Pick<GapState, "label" | "why">> = {
+/** What the rail shows after a branch's last finished round, for every state a last round can end in. */
+const LOCAL_TAIL: Record<Exclude<CodexRunState, "running" | "superseded">, () => Pick<GapState, "label" | "why" | "kind">> = {
+  awaiting: () => ({ label: t("gap.local.awaiting"), why: t("gap.local.awaitingWhy") }),
   committed: () => ({ label: t("gap.local.committed"), why: t("gap.local.committedWhy"), kind: "committed" }),
   none: () => ({ label: t("gap.local.none"), why: t("gap.local.noneWhy") }),
   failed: () => ({ label: t("gap.local.failed"), why: t("gap.local.failedWhy") }),
   ended: () => ({ label: t("gap.local.ended"), why: t("gap.local.endedWhy") }),
+  unknown: () => ({ label: t("gap.local.unknown"), why: t("gap.local.unknownWhy") }),
+  gone: () => ({ label: t("gap.local.gone"), why: t("gap.local.goneWhy") }),
+  "output-not-in-worktree": () => ({ label: t("gap.local.noOutput"), why: t("gap.local.noOutputWhy") }),
 };
 
-function localGaps(pr: Pr, now: number): GapState[] {
+type Burst = { start: number; end: number; tool: Tool };
+
+/** Agent activity on the branch, overlaps joined; a joined stretch keeps the tool that started it. */
+function agentBursts(sessions: Session[], branch: string, now: number): Burst[] {
+  const all = sessions
+    .flatMap((s) => (s.branchActivity[branch] ?? []).map(([a, b]) => ({ start: ms(a), end: Math.min(ms(b), now), tool: s.tool })))
+    .sort((a, b) => a.start - b.start);
+  const joined: Burst[] = [];
+  for (const b of all) {
+    const last = joined.at(-1);
+    if (last && b.start <= last.end) last.end = Math.max(last.end, b.end);
+    else joined.push({ ...b });
+  }
+  return joined;
+}
+
+/** A wait on the rail, less the stretches an agent was working on the branch: those read as that agent's work. */
+function lessAgentWork(start: number, end: number, waiting: Pick<GapState, "label" | "why" | "kind">, bursts: Burst[]): GapState[] {
+  const out: GapState[] = [];
+  const push = (gap: GapState) => gap.end - gap.start >= GAP_MERGE_DISTANCE_MS && out.push(gap);
+  let cursor = start;
+  for (const b of bursts) {
+    if (b.end <= cursor || b.start >= end) continue;
+    const from = Math.max(b.start, cursor);
+    const to = Math.min(b.end, end);
+    push({ start: cursor, end: from, ...waiting });
+    push({ start: from, end: to, label: t("gap.local.agentWorked", { name: TOOL_NAME[b.tool] }), why: t("gap.why.agentWorked"), kind: "agent", tool: b.tool });
+    cursor = to;
+  }
+  push({ start: cursor, end, ...waiting });
+  return out;
+}
+
+function localGaps(pr: Pr, now: number, sessions: Session[]): GapState[] {
   const all = pr.local?.runs ?? [];
+  const bursts = agentBursts(sessions, pr.branchKey, now);
   const gaps: GapState[] = [];
   for (const [i, run] of all.entries()) {
     if (!run.end) continue;
@@ -85,14 +125,14 @@ function localGaps(pr: Pr, now: number): GapState[] {
     const start = ms(run.end!);
     const end = next ? ms(next.start) : now;
     if (end - start < GAP_MERGE_DISTANCE_MS) continue;
-    const tail = next ? { label: t("gap.local.nextRound"), why: t("gap.why.codexEnded") } : LOCAL_TAIL[run.state]?.();
-    if (tail) gaps.push({ start, end, ...tail });
+    const tail = next ? { label: t("gap.local.nextRound"), why: t("gap.why.codexEnded") } : run.state === "running" || run.state === "superseded" ? null : LOCAL_TAIL[run.state]();
+    if (tail) gaps.push(...lessAgentWork(start, end, tail, bursts));
   }
   return gaps;
 }
 
-export function gapStates(pr: Pr, now: number, status?: Pick<Status, "kind" | "text" | "fact">): GapState[] {
-  if (pr.branchOnly) return localGaps(pr, now);
+export function gapStates(pr: Pr, now: number, status?: Pick<Status, "kind" | "text" | "fact">, sessions: Session[] = []): GapState[] {
+  if (pr.branchOnly) return localGaps(pr, now, sessions);
   const created = ms(pr.createdAt);
   const end = railEnd(pr, now);
   const wait = railWait(pr, now);

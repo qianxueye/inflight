@@ -186,7 +186,7 @@ export function TopBar({ summary, now, wall, refresh, registry, owner, wheelhous
         <Popover>
           <Button size="sm" variant="tertiary">
             <SlidersHorizontalIcon size={15} />
-            {t("topbar.display")}
+            <span className="tb-btn-text">{t("topbar.display")}</span>
           </Button>
           <Popover.Content placement="bottom end" className="display-pop">
             <Popover.Dialog>

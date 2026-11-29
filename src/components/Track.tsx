@@ -7,7 +7,7 @@ import { t } from "../lib/i18n.ts";
 import { branchHue, localRunEta, localWorkSpan, runLabel, WORK_STAGES, type WorkStage } from "../lib/local-work.ts";
 import { handedLabel, STAGE_FILL, STAGE_INK, stageLabel } from "../lib/stage.ts";
 import { formatClock, formatDay, formatDuration, formatSpan, ms, type Scale } from "../lib/time.ts";
-import { workingOn } from "../lib/tools.ts";
+import { TOOL_NAME, workingOn } from "../lib/tools.ts";
 import { agentColor, agentFamily } from "../lib/agents.ts";
 import type { Marker, Pr, PrKey, Span } from "../model.ts";
 import { Hint } from "./Text.tsx";
@@ -163,7 +163,7 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
   });
   const waitDone = wait ? Math.max(3, scale.x(now) - scale.x(wait.start)) : 0;
   const waitBar = wait ? { left: scale.x(wait.start), width: waitDone + (waitContinues ? restWidth : 0) } : null;
-  const gaps = gapStates(pr, now, status).map((gap) => ({ ...gap, left: scale.x(gap.start), width: scale.x(gap.end) - scale.x(gap.start) }));
+  const gaps = gapStates(pr, now, status, row.sessions).map((gap) => ({ ...gap, left: scale.x(gap.start), width: scale.x(gap.end) - scale.x(gap.start) }));
   const projected = projEnd !== null && projEnd > projFrom ? parts.flatMap((part, index) =>
     index === 0 && (liveContinues || waitContinues) ? [] : [{
       part, index, left: scale.x(part.start), width: Math.max(3, scale.x(part.end) - scale.x(part.start)),
@@ -193,15 +193,16 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
           style={{ left: barLeft, width: Math.max(4, scale.x(end) - barLeft) }}
         />
       )}
-      {gaps.map(({ start, end, label, why, kind, left, width }) => {
+      {gaps.map(({ start, end, label, why, kind, tool, left, width }) => {
         // The open gap is the state the PR is in now: it says how long it has lasted and ends in the status icon, like a forecast does.
         const live = pr.state === "open" && end >= now && projEnd === null;
-        const fitted = fit(live ? [t("track.soFarNamed", { name: label, d: formatSpan(end - start) }), label] : [label], width);
+        const sofar = tool ? t("track.workedNamed", { name: TOOL_NAME[tool], d: formatSpan(end - start) }) : t("track.soFarNamed", { name: label, d: formatSpan(end - start) });
+        const fitted = fit(live ? [sofar, label] : [label], width);
         return (
           <Fragment key={start}>
             <Hint
               content={<Tip title={label} lead={why} facts={[[t("tip.took"), formatSpan(end - start)]]} />}
-              className={`seg seg-gap${kind ? ` seg-gap-${kind}` : ""}`}
+              className={kind === "agent" ? "seg agent-span" : `seg seg-gap${kind ? ` seg-gap-${kind}` : ""}`}
               style={{ left, width, zIndex: 0, transition: "none", "--branch-hue": branchHue(pr.branchKey) } as CSSProperties}
               tabIndex={0}
               aria-label={label}
@@ -235,7 +236,7 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
           <Hint
             data-stage-fill={pr.branchOnly && latest && stage !== null ? stageIndex : undefined}
             content={<Tip title={run.task} state={runLabel(run.state)} facts={facts} />}
-            className={`seg codex-span${running ? " seg-pill" : ""}${run.state === "failed" || run.state === "ended" ? " codex-span-dim" : ""}`}
+            className={`seg agent-span${running ? " seg-pill" : ""}${run.state === "failed" || run.state === "ended" ? " agent-span-dim" : ""}`}
             style={{ left, width, "--branch-hue": branchHue(pr.branchKey) } as CSSProperties}
             tabIndex={0}
             aria-label={`${run.task} · ${runLabel(run.state)}`}
