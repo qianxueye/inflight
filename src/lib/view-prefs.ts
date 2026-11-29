@@ -8,10 +8,12 @@ export interface ViewPrefs {
   scrollTop: number;
   group: GroupBy;
   order: OrderBy;
+  /** "all", or the one repository id shown; absent in layouts saved before there was a choice. */
+  project?: string;
 }
 
-const KEY = "inflight:view:v1";
-const GROUPS: GroupBy[] = ["stage", "conversation", "none"];
+const KEY = "inflight:view:v3";
+const GROUPS: GroupBy[] = ["stage", "conversation", "repo", "none"];
 const ORDERS: OrderBy[] = ["merge", "activity", "created", "number"];
 
 const isPrefs = (v: unknown): v is ViewPrefs => {
@@ -22,7 +24,8 @@ const isPrefs = (v: unknown): v is ViewPrefs => {
     typeof p.leftBeforeNowMs === "number" &&
     typeof p.scrollTop === "number" &&
     GROUPS.includes(p.group as GroupBy) &&
-    ORDERS.includes(p.order as OrderBy)
+    ORDERS.includes(p.order as OrderBy) &&
+    (p.project === undefined || typeof p.project === "string")
   );
 };
 

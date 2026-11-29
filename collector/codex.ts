@@ -1,0 +1,161 @@
+import { execFile } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { promisify } from "node:util";
+import type { CodexRunState, Session } from "../src/model.ts";
+import { TRAIN_REPO, branchKey } from "../src/lib/pipeline.ts";
+import type { RepoMap } from "./local.ts";
+
+const run = promisify(execFile);
+/** Codex runs on this Mac and on the build nodes, as the dispatcher's own read-only status reports them. */
+const CODEX_LOCAL = join(homedir(), ".claude/tools/codex-local.py");
+/** The dispatcher's name for the train repository, for runs whose worktree is on another machine and resolves to nothing here. */
+const TRAIN_TASK_KEY = process.env.INFLIGHT_TRAIN_TASK_KEY ?? TRAIN_REPO.split("/").at(-1);
+const READ_EVERY_MS = 60_000;
+const TIMEOUT_MS = 45_000;
+const ETA_WINDOW_MS = 7 * 24 * 60 * 60_000;
+
+export interface CodexRun {
+  repo: string;
+  task: string;
+  state: string;
+  host: string | null;
+  host_state?: string;
+  host_fresh?: boolean;
+  pid: number | null;
+  base: string | null;
+  branch: string | null;
+  wt: string | null;
+  started: string;
+  elapsed_s: number | null;
+  changed_files: number | null;
+  updated?: string | null;
+  model: string | null;
+  effort: string | null;
+  last_kind?: string | null;
+  last_agent_message?: string | null;
+}
+
+export interface CodexRunView {
+  run: CodexRun;
+  worktree: string | null;
+  state: CodexRunState;
+  end: number;
+  etaSeconds?: number;
+}
+
+let runs: CodexRun[] | null = null;
+let readAt = 0;
+let error: string | null = null;
+let reading: Promise<void> | null = null;
+
+function refresh(): void {
+  if (reading || Date.now() - readAt < READ_EVERY_MS) return;
+  reading = run("/usr/bin/python3", [CODEX_LOCAL, "status", "--json"], { timeout: TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 })
+    .then(({ stdout }) => {
+      runs = (JSON.parse(stdout) as { runs: CodexRun[] }).runs;
+      error = null;
+    })
+    .catch((e: unknown) => {
+      error = String(e).slice(0, 300);
+    })
+    .finally(() => {
+      readAt = Date.now();
+      reading = null;
+    });
+}
+
+const MESSAGE_CHARS = 700;
+
+export function worktreePath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+function observedState(r: CodexRun, path: string | null): CodexRunState {
+  if (r.state === "running" && r.host && (r.host_state !== "ok" || r.host_fresh !== true)) return "unknown";
+  if (path && !existsSync(path)) return "gone";
+  if (r.state !== "running") return historicalRunState(r);
+  if (r.host) return "running";
+  if (r.pid === null || !Number.isInteger(r.pid) || r.pid <= 0) return "ended";
+  try {
+    process.kill(r.pid, 0);
+    return "running";
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM" ? "running" : "ended";
+  }
+}
+
+export function historicalRunState(run: CodexRun): "none" | "ended" | "failed" {
+  if (run.state === "done" || run.state === "setup") return "none";
+  return run.state === "running" ? "ended" : "failed";
+}
+
+export function codexRunViews(input: CodexRun[], sinceMs: number, now: number): CodexRunView[] {
+  const ordered = input
+    .map((run) => ({ run, start: Date.parse(run.started), worktree: run.wt ? worktreePath(run.wt) : null }))
+    .filter(({ start }) => Number.isFinite(start))
+    .sort((a, b) => b.start - a.start);
+  const seen = new Set<string>();
+  return ordered.flatMap(({ run, start, worktree }) => {
+    const state = worktree && seen.has(worktree) ? "superseded" : observedState(run, worktree);
+    if (worktree) seen.add(worktree);
+    const end = state === "running" ? now : Math.max(start + (run.elapsed_s ?? 0) * 1000, Date.parse(run.updated ?? "") || start);
+    if (end < sinceMs) return [];
+    const etaSeconds = state === "running" ? etaForRunning(input, run.model, run.effort, now) : null;
+    return [{ run, worktree, state, end, ...(etaSeconds === null ? {} : { etaSeconds }) }];
+  });
+}
+
+export function etaForRunning(finishedRuns: CodexRun[], model: string | null, effort: string | null, now: number): number | null {
+  const durations = finishedRuns.flatMap((r) => {
+    const start = Date.parse(r.started);
+    return (r.state === "done" || r.state === "failed") && r.model === model && r.effort === effort && start >= now - ETA_WINDOW_MS && start <= now &&
+      r.elapsed_s !== null && Number.isFinite(r.elapsed_s) ? [r.elapsed_s] : [];
+  }).sort((a, b) => a - b);
+  const n = durations.length;
+  return n < 5 ? null : (durations[Math.floor((n - 1) / 2)] + durations[Math.floor(n / 2)]) / 2;
+}
+
+export async function readCodexRuns(sinceMs: number): Promise<{ views: CodexRunView[]; error: string | null }> {
+  refresh();
+  // Without a first read every run would be missing from the scan, and the board would show no local work until the next one.
+  if (runs === null && reading) await reading;
+  return {
+    views: codexRunViews(runs ?? [], sinceMs, Date.now()),
+    error: error ?? (runs === null ? "no Codex status read yet" : null),
+  };
+}
+
+export function codexSessions(views: CodexRunView[], map: RepoMap): Session[] {
+  return views.map(({ run: r, state, end }): Session => {
+    const repo = (r.wt ? map.locate(r.wt)?.repo : undefined) ?? (TRAIN_TASK_KEY && r.repo === TRAIN_TASK_KEY && TRAIN_REPO ? TRAIN_REPO : undefined);
+    const branch = repo && r.branch ? branchKey(repo, r.branch) : null;
+    const span: [string, string] = [new Date(r.started).toISOString(), new Date(end).toISOString()];
+    const said = r.last_agent_message?.trim();
+    return {
+      id: `codex:${r.task}`,
+      tool: "codex",
+      title: r.state === "failed" ? `${r.task} · 失败` : r.task,
+      folder: [r.host ?? "本机", r.wt ? basename(r.wt) : null].filter(Boolean).join(" · "),
+      branch,
+      state: state === "running" || state === "ended" || state === "unknown" ? state : state === "gone" || state === "superseded" ? "ended" : "idle",
+      runState: state,
+      model: [r.model, r.effort].filter(Boolean).join(" ") || null,
+      start: span[0],
+      end: span[1],
+      activity: [span],
+      branchActivity: branch ? { [branch]: [span] } : {},
+      lastWords: said ? { text: said.length > MESSAGE_CHARS ? `${said.slice(0, MESSAGE_CHARS)}…` : said, at: r.updated ?? span[1] } : null,
+      recent: [],
+      activity_state: state === "running" ? (r.last_kind === "reasoning" ? "talking" : "tool") : null,
+      costUsd: null,
+      tokens: null,
+      contextPct: null,
+    };
+  });
+}

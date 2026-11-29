@@ -118,7 +118,7 @@
 }
 
 /* Sections are set apart by space alone, no rule. */
-.section + .section .section-heading {
+.section-heading ~ .section-heading {
   margin-top: 6px;
 }
 /* The lines run unbroken through every section; only the title itself sits on a solid backing, so no line crosses it. */
@@ -138,11 +138,7 @@
   height: 56px;
   padding-top: 8px;
   text-align: left;
-}
-/* HeroUI pads a disclosure's body; rows here run edge to edge so the left column never shows a gap. */
-.section [data-slot="disclosure-body"],
-.section-body {
-  padding: 0;
+  cursor: pointer;
 }
 .section-title {
   display: flex;
@@ -156,6 +152,9 @@
   flex: none;
   margin: 0 0 0 auto;
   color: var(--text-4);
+}
+.section-head[aria-expanded="false"] .chev {
+  transform: rotate(-90deg);
 }
 
 .section-head:hover .chev {
@@ -201,7 +200,10 @@
   height: var(--row);
   cursor: pointer;
 }
-.section.history .row {
+.row[hidden] {
+  display: none;
+}
+.row.row-history {
   height: var(--row-history);
 }
 .gutter {
@@ -224,6 +226,18 @@
 .row:hover .stack-node,
 .row.selected .stack-node {
   box-shadow: none;
+}
+
+[data-stage-fill] {
+  transform-origin: left center;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .row[data-motion="play"] {
+    transition: transform 240ms var(--ease), opacity 160ms var(--ease);
+  }
+  [data-stage-fill][data-motion="play"] {
+    transition: transform 200ms var(--ease);
+  }
 }
 
 /* Out-of-date data fades back so it never passes for live; the top bar says what is behind. */

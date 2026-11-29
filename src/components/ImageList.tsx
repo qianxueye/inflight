@@ -49,7 +49,7 @@ export function BuiltImages({ builds, registry }: { builds: ImageBuild[]; regist
             <span className="image-name">{b.label}</span>
             <span className="image-tag num">{shortTag(b.tag)}</span>
             <span className="image-meta num">
-              {b.createdAt ? `built ${formatClock(ms(b.createdAt))}` : ""}
+              {b.createdAt ? `${formatClock(ms(b.createdAt))} 构建` : ""}
               {b.sizeBytes ? ` · ${formatBytes(b.sizeBytes)}` : ""}
             </span>
             <span className={`image-state s-${state}`}>{IMAGE_STATE_LABEL[state]}</span>
@@ -61,7 +61,7 @@ export function BuiltImages({ builds, registry }: { builds: ImageBuild[]; regist
 }
 
 /** Where the board learned what an image runs: the service saying so, or the registry's last deployed tag. */
-const SOURCE_NOTE: Record<LiveImage["source"], string> = { health: "reported by the service", registry: "per the registry" };
+const SOURCE_NOTE: Record<LiveImage["source"], string> = { health: "服务自报", registry: "据镜像仓库", demo: "Demo 环境的 docker ps" };
 
 /** What production runs right now, image by image, and how the board knows. */
 export function LiveImages({ live }: { live: LiveImage[] }) {
@@ -71,14 +71,14 @@ export function LiveImages({ live }: { live: LiveImage[] }) {
         <div key={l.repo} className="image-row">
           <ImageIcon kind={l.kind} />
           <span className="image-name">{l.label}</span>
-          <span className="image-tag num">{l.tag ? shortTag(l.tag) : l.commit ? l.commit.slice(0, 7) : "built before the window"}</span>
+          <span className="image-tag num">{l.tag ? shortTag(l.tag) : l.commit ? l.commit.slice(0, 7) : "构建于时间窗口之前"}</span>
           <span className="image-meta">{SOURCE_NOTE[l.source]}</span>
           {l.healthy === false ? (
             <span className="image-state s-down">
               {l.status}
             </span>
           ) : (
-            <span className="image-state s-live">{l.source === "health" ? (l.status ?? "running") : "deployed"}</span>
+            <span className="image-state s-live">{l.source === "health" ? (l.status ?? "运行中") : "已部署"}</span>
           )}
         </div>
       ))}

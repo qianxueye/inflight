@@ -9,7 +9,8 @@ import {
 } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import { Button } from "@heroui/react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { buildFlow, type FlowNode, type NodeStatus } from "../lib/flow.ts";
+import { flowOf, type FlowNode, type NodeStatus } from "../lib/flow.ts";
+import { OUTCOME_LABEL } from "../lib/stage.ts";
 import { formatClock, formatDuration, ms } from "../lib/time.ts";
 import type { Pr, Snapshot, Span } from "../model.ts";
 import { Hint, PrLink, Truncate } from "./Text.tsx";
@@ -66,17 +67,17 @@ const Node = memo(function Node({ n, now, x, y, upstreamFailed, dim, onFocus }: 
   const failedNames = ownFailures.length ? ownFailures : upstreamFailed;
   const sub =
     n.status === "pending"
-      ? "not started"
+      ? "未开始"
       : n.failed.length
         ? ownFailures.length || !upstreamFailed.length
           ? failedNames.length
-            ? `failed: ${failedNames.join(", ")}`
-            : "failed here"
-          : `failed because ${upstreamFailed.join(", ")} failed`
+            ? `失败：${failedNames.join("、")}`
+            : "在此失败"
+          : `受上游 ${upstreamFailed.join("、")} 失败牵连`
         : n.jobs.length > 1
-          ? `${n.jobs.length} jobs`
+          ? `${n.jobs.length} 个作业`
           : usual
-            ? `usually ${formatDuration(usual)}`
+            ? `通常 ${formatDuration(usual)}`
             : "";
   return (
     <Hint
@@ -114,7 +115,7 @@ const Node = memo(function Node({ n, now, x, y, upstreamFailed, dim, onFocus }: 
 const FOCUS_SETTLE_MS = 120;
 
 export function RunSheet({ pr, span, snap, now, onClose }: Props) {
-  const flow = useMemo(() => buildFlow(span, snap.workflow, snap.jobDurations, now), [span, snap, now]);
+  const flow = useMemo(() => flowOf(span, snap, now), [span, snap, now]);
   const [focus, setFocus] = useState<string | null>(null);
   const settle = useRef<number | undefined>(undefined);
   const onFocus = useMemo(
@@ -159,37 +160,37 @@ export function RunSheet({ pr, span, snap, now, onClose }: Props) {
   const wall = (span.end ? ms(span.end) : now) - ms(span.start);
   const hold = flow.holdingUp;
   return (
-    <section className="sheet" aria-label="Run graph">
+    <section className="sheet" aria-label="运行图">
       <header className="sheet-head">
         <div className="sheet-title">
-          <PrLink n={pr.number} className="sheet-pr" />
+          <PrLink repo={pr.repo} n={pr.number} className="sheet-pr" />
           <span className="sheet-name">{span.label}</span>
-          <span className={`sheet-outcome o-${span.end ? span.outcome : "running"}`}>{span.end ? span.outcome : "running"}</span>
+          <span className={`sheet-outcome o-${span.end ? span.outcome : "running"}`}>{OUTCOME_LABEL[span.end ? span.outcome : "running"]}</span>
         </div>
         <div className="sheet-facts num">
           <span>
-            {formatClock(ms(span.start))}, {formatDuration(wall)} {span.end ? "wall clock" : "so far"}
+            {formatClock(ms(span.start))} 开始，{span.end ? "总耗时" : "已用"} {formatDuration(wall)}
           </span>
           <span>
-            {flow.ran === flow.total ? `${flow.ran} jobs` : `${flow.ran} of ${flow.total} jobs so far`}
+            {flow.ran === flow.total ? `${flow.ran} 个作业` : `已开始 ${flow.ran}/${flow.total} 个作业`}
           </span>
           {hold && (
             <span>
-              {span.end ? "slowest" : "waiting on"} <b>{hold.label}</b>
-              {nodeDuration(hold, now) !== null && ` at ${formatDuration(nodeDuration(hold, now)!)}`}
+              {span.end ? "最慢" : "在等"} <b>{hold.label}</b>
+              {nodeDuration(hold, now) !== null && `，${span.end ? "用时" : "已用"} ${formatDuration(nodeDuration(hold, now)!)}`}
             </span>
           )}
           <span className="sheet-key">
-            <i className="key-critical" /> Longest chain: each job waited on the one before, so together they set how long the run took
+            <i className="key-critical" /> 最长链：每个作业都在等前一个，合起来决定了这次运行的时长
           </span>
         </div>
         <div className="sheet-actions">
           {span.url && (
             <Button size="sm" variant="tertiary" onPress={() => window.open(span.url, "_blank", "noreferrer")}>
-              Open on GitHub <ArrowUpRight01Icon size={12} />
+              在 GitHub 上打开 <ArrowUpRight01Icon size={12} />
             </Button>
           )}
-          <Button size="sm" variant="ghost" isIconOnly aria-label="Close run graph" onPress={onClose}>
+          <Button size="sm" variant="ghost" isIconOnly aria-label="关闭运行图" onPress={onClose}>
             <Cancel01Icon size={16} />
           </Button>
         </div>

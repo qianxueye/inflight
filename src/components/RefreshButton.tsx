@@ -1,15 +1,17 @@
 import { Button, Tooltip } from "@heroui/react";
 import { AlertCircleIcon, CheckmarkCircle02Icon, Loading03Icon, RefreshIcon } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import { useEffect, useState } from "react";
+import { GITHUB_POLL_MS } from "../lib/freshness.ts";
+import { DEMO } from "../lib/live.ts";
 import { formatClock, formatDuration, ms } from "../lib/time.ts";
 import type { RefreshState, RefreshStep, RefreshTrigger } from "../model.ts";
 import "./RefreshButton.css";
 
 const TRIGGER: Record<RefreshTrigger, string> = {
-  startup: "the server starting",
-  poll: "the five-minute check",
-  webhook: "a GitHub webhook",
-  button: "the Refresh button",
+  startup: "服务器启动",
+  poll: `每 ${GITHUB_POLL_MS / 60_000} 分钟一次的定时检查`,
+  webhook: "GitHub webhook",
+  button: "刷新按钮",
 };
 
 function StepRow({ step, wall }: { step: RefreshStep; wall: number }) {
@@ -22,25 +24,26 @@ function StepRow({ step, wall }: { step: RefreshStep; wall: number }) {
       </span>
       <span className="refresh-name">{step.name}</span>
       <span className="refresh-detail num">{step.detail}</span>
-      <span className="refresh-time num">{step.cached ? "cached" : formatDuration(took)}</span>
+      <span className="refresh-time num">{step.cached ? "用缓存" : formatDuration(took)}</span>
     </div>
   );
 }
 
 function RefreshTip({ refresh, wall, error }: { refresh: RefreshState | null; wall: number; error: string | null }) {
-  if (!refresh) return <div className="tip">{error ?? "No GitHub refresh has run since this page opened."}</div>;
+  if (DEMO) return <div className="tip">{error ?? "切换演示快照"}</div>;
+  if (!refresh) return <div className="tip">{error ?? "打开此页后还没有刷新过 GitHub 数据。"}</div>;
   const running = refresh.endedAt === null;
   const took = (refresh.endedAt ? ms(refresh.endedAt) : wall) - ms(refresh.startedAt);
   return (
     <div className="tip tip-wide refresh-tip">
       <div className="tip-head">
         <span className={`tip-title${refresh.error ? " tone-danger" : ""}`}>
-          {running ? "Refreshing from GitHub" : refresh.error ? "Last refresh failed" : "Last refresh"}
+          {running ? "正在从 GitHub 刷新" : refresh.error ? "上次刷新失败" : "上次刷新"}
         </span>
-        <span className="tip-state num">{running ? `${formatDuration(took)} so far` : `${formatClock(ms(refresh.endedAt!))}, took ${formatDuration(took)}`}</span>
+        <span className="tip-state num">{running ? `已用 ${formatDuration(took)}` : `${formatClock(ms(refresh.endedAt!))}，用时 ${formatDuration(took)}`}</span>
       </div>
       <p className="tip-lead">
-        Started by {TRIGGER[refresh.trigger]}. Webhooks keep the board live; a refresh re-reads PRs, runs and jobs to catch anything they missed.
+        触发方式：{TRIGGER[refresh.trigger]}。刷新会重新读取 PR、运行和作业。
       </p>
       <div className="refresh-steps">
         {refresh.steps.map((s) => (
@@ -84,7 +87,7 @@ export function RefreshButton({ refresh, wall, onRefresh }: { refresh: RefreshSt
       {/* The button is the tooltip's trigger itself; wrapping it would nest one focusable button in another. */}
       <Button size="sm" variant="tertiary" isPending={pressed} onPress={press} className={error ? "tone-danger" : undefined}>
         {!pressed && <RefreshIcon size={15} />}
-        {pressed ? "Refreshing" : error ? "Refresh failed" : "Refresh"}
+        {pressed ? "正在刷新" : error ? "刷新失败" : "刷新"}
       </Button>
       <Tooltip.Content placement="bottom end" className="max-w-xl break-normal text-sm">
         <RefreshTip refresh={refresh} wall={clock} error={error} />

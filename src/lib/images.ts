@@ -2,7 +2,7 @@ import type { ImageBuild, Registry } from "../model.ts";
 
 export type ImageState = "live" | "waiting" | "replaced";
 
-export const IMAGE_STATE_LABEL: Record<ImageState, string> = { live: "live", waiting: "not live yet", replaced: "replaced" };
+export const IMAGE_STATE_LABEL: Record<ImageState, string> = { live: "已上线", waiting: "尚未上线", replaced: "已被替换" };
 
 /**
  * Where a built image stands: what production runs now, built after what it runs (so it has not gone out yet, or its

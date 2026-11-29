@@ -4,10 +4,13 @@ import { type Row, runningSpan } from "../lib/derive.ts";
 import type { Progress } from "../lib/flow.ts";
 import { useSnapshot } from "../lib/context.ts";
 import { agentAbsence, prStateLabel } from "../lib/explain.ts";
+import { isTrainRepo, pipelineOf, repoShort } from "../lib/pipeline.ts";
 import { stackColor } from "../lib/stage.ts";
 import type { Span } from "../model.ts";
-import { ms } from "../lib/time.ts";
+import { formatClock, ms } from "../lib/time.ts";
 import { agentOnBranch } from "../lib/tools.ts";
+import { agentColor, agentFamily } from "../lib/agents.ts";
+import { branchHue, localChip } from "../lib/local-work.ts";
 import { PrStateIcon, StatusIcon, ToolIcon } from "./icons.tsx";
 import { AgentFixingTip, AgentTip, EjectedTip, NoAgentTip, StackTip, StatusTip, ThreadsTip } from "./RowTips.tsx";
 import { Hint, Linked, PrLink, Truncate } from "./Text.tsx";
@@ -30,9 +33,9 @@ function RunTip({ p, span }: { p: Progress; span: Span }) {
   return (
     <Tip
       wide
-      title="Run progress"
-      state={`${p.done} of ${p.total} done`}
-      lead={`This run's job groups: ${p.done} done, ${p.running} running, ${p.left} not started yet${p.failed ? `, ${p.failed} failed` : ""}. The bar fills as they finish.`}
+      title="运行进度"
+      state={`完成 ${p.done}/${p.total}`}
+      lead={`这次运行的作业组：${p.done} 个完成，${p.running} 个运行中，${p.left} 个未开始${p.failed ? `，${p.failed} 个失败` : ""}。完成一组，进度条就前进一段。`}
       sections={runProgressSections(span, snap, ms(snap.generatedAt))}
     />
   );
@@ -40,10 +43,10 @@ function RunTip({ p, span }: { p: Progress; span: Span }) {
 
 /** What the bar's text says, in the same counts the tooltip lists: failed, running, and not started yet. */
 function runSummary(p: Progress): string {
-  if (p.failed) return `${p.failed} failed`;
-  const parts = [p.running && `${p.running} running`, p.left && `${p.left} next`].filter(Boolean);
+  if (p.failed) return `${p.failed} 个失败`;
+  const parts = [p.running && `${p.running} 个运行中`, p.left && `${p.left} 个待开始`].filter(Boolean);
   // Every group finished but the run is not closed yet: "done" would claim more than GitHub does.
-  return parts.length ? parts.join(", ") : "finishing";
+  return parts.length ? parts.join("，") : "即将结束";
 }
 
 /** One bar for the whole run, and where its job groups stand; the breakdown by kind of work is on hover. */
@@ -73,13 +76,13 @@ function StageDetail({ row, showState }: { row: Row; showState: boolean }) {
       </Hint>
     ) : (
       <Hint content={<AgentFixingTip />} className="detail-line num">
-        agent fixing
+        Agent 正在修复
       </Hint>
     );
   if ((status.kind === "queued" || showState) && status.fact)
     return (
       <Hint content={<StatusTip row={row} />} className="detail-line num truncate">
-        <Linked text={status.fact} />
+        <Linked text={status.fact} repo={row.pr.repo} />
       </Hint>
     );
   return null;
@@ -94,7 +97,15 @@ function StackLine({ above, below }: { above: boolean; below: boolean }) {
 export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Props) {
   const { pr, status, lead, stack } = row;
   const snap = useSnapshot();
-  const style = stack ? ({ "--stack": stackColor(stack.hue) } as CSSProperties) : undefined;
+  const work = localChip(pr);
+  const local = pr.branchOnly ? pr.local : null;
+  const localFacts = local ? [
+    (local.unpushed ?? 0) > 0 && `${local.unpushed} 个本地提交`,
+    local.lastCommitAt && `最近提交 ${formatClock(ms(local.lastCommitAt))}`,
+    (local.uncommitted ?? 0) > 0 && `未提交 ${local.uncommitted} 个文件`,
+  ].filter(Boolean).join(" · ") : "";
+  const marked = (pr.local?.runs?.length ?? 0) > 0;
+  const style = stack || marked ? ({ ...(stack ? { "--stack": stackColor(stack.hue) } : {}), ...(marked ? { "--branch-hue": branchHue(pr.branchKey) } : {}) } as unknown as CSSProperties) : undefined;
   const stackLine = stack && (stackAbove || stackBelow) ? <StackLine above={stackAbove} below={stackBelow} /> : null;
 
   if (history)
@@ -107,16 +118,18 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
         <Hint content={<StatusTip row={row} withTitle />} className="title truncate">
           {pr.title}
         </Hint>
-        <PrLink n={pr.number} className="pr-number" />
+        {pr.branchOnly ? <span className="pr-number">无开放 PR</span> : <PrLink repo={pr.repo} n={pr.number} className="pr-number" />}
+        {work && <span className="chip num">{work}</span>}
         <Hint content={<StatusTip row={row} />} className={`history-fact tone-${status.tone}`}>
           {status.fact ?? status.text}
         </Hint>
       </div>
     );
 
-  const agentHere = lead !== undefined && agentOnBranch(row.sessions, pr.branch, pr.local);
+  const agentHere = lead !== undefined && agentOnBranch(row.sessions, pr.branchKey, pr.local);
+  const batchPrefix = pipelineOf(pr.repo).batchPrefix;
   return (
-    <div className="row-label" style={style}>
+    <div className={`row-label${marked ? " has-runs" : ""}`} style={style}>
       {stackLine}
       <Hint content={<TextTip text={prStateLabel(pr)} />} className="pr-icon-hint">
         <PrStateIcon pr={pr} />
@@ -124,10 +137,17 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
       <div className="main">
         <Truncate text={pr.title} className="title" />
         <div className="meta">
-          <PrLink n={pr.number} className="pr-number" />
-          {!showState &&
+          {!isTrainRepo(pr.repo) && (
+            <Hint content={<TextTip text={pr.repo} />} className="chip">
+              <span>{repoShort(pr.repo)}</span>
+            </Hint>
+          )}
+          {!pr.branchOnly && <PrLink repo={pr.repo} n={pr.number} className="pr-number" bare />}
+          {work && <span className="chip num">{work}</span>}
+          {localFacts && <Truncate className="local-facts num" text={localFacts} />}
+          {!pr.branchOnly && !showState &&
             (lead ? (
-              <Hint content={<AgentTip session={lead} pr={pr} now={ms(snap.generatedAt)} />} className={`agent${agentHere ? " live" : ""}`}>
+              <Hint content={<AgentTip session={lead} pr={pr} now={ms(snap.generatedAt)} />} className={`agent${agentHere ? " live" : ""}`} style={{ "--agent": agentColor(agentFamily(lead)) } as CSSProperties}>
                 <ToolIcon tool={lead.tool} size={16} />
                 {/* An agent on the branch now has its title shimmer, so it reads apart from one that worked here before. */}
                 <span className={`truncate${agentHere ? " shimmer" : ""}`}>{lead.title}</span>
@@ -135,20 +155,25 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
               </Hint>
             ) : (
               <Hint content={<NoAgentTip row={row} />} className="agent none">
-                no local agent
+                无 Agent
               </Hint>
             ))}
           {row.ejections > 0 && (
             <Hint content={<EjectedTip pr={pr} />} className="chip danger">
               <AlertCircleIcon size={13} />
-              <span className="num">ejected {row.ejections}×</span>
+              <span className="num">被移出 {row.ejections} 次</span>
+            </Hint>
+          )}
+          {batchPrefix !== null && pr.branch.startsWith(batchPrefix) && (
+            <Hint content={<TextTip text="合并队列生成的批次 PR：合并后，其中各个 PR 随它一起并入 main。" />} className="chip">
+              <span>合并批次</span>
             </Hint>
           )}
           {stack && (
             <Hint content={<StackTip row={row} prs={snap.prs} />} className="chip stack">
               <Layers01Icon size={13} />
               <span className="num">
-                Stack {stack.index} · {stack.depth + 1}/{stack.size}
+                堆叠 {stack.index} · {stack.depth + 1}/{stack.size}
               </span>
             </Hint>
           )}
@@ -160,7 +185,7 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
           )}
         </div>
       </div>
-      <div className="side">
+      {!pr.branchOnly && <div className="side">
         {showState ? (
           <Hint content={<StatusTip row={row} />} className={`state tone-${status.tone}`}>
             <StatusIcon kind={status.kind} size={15} />
@@ -174,7 +199,7 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
           )
         )}
         <StageDetail row={row} showState={showState} />
-      </div>
+      </div>}
     </div>
   );
 }

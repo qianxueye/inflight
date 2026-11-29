@@ -19,12 +19,11 @@ import "./PanelCards.css";
 
 /** Above this share of its context window an agent is close to compacting and losing detail. */
 const CONTEXT_WARN_PCT = 80;
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 function agentState(s: Session, branch: string, now: number): { text: string; tone: string } {
-  if (workingOn(s, branch)) return { text: s.activity_state === "tool" ? "running a tool" : "working now", tone: "live" };
-  if (s.state === "running") return { text: "working on another branch", tone: "neutral" };
-  return { text: `idle ${formatDuration(now - ms(s.end))}`, tone: "muted" };
+  if (workingOn(s, branch)) return { text: s.activity_state === "tool" ? "正在运行工具" : "正在工作", tone: "live" };
+  if (s.state === "running") return { text: "在别的分支上工作", tone: "neutral" };
+  return { text: `空闲 ${formatDuration(now - ms(s.end))}`, tone: "muted" };
 }
 
 /** Who is on this PR, what it last said, and what it costs to keep it there. */
@@ -47,7 +46,7 @@ export function AgentCard({ session, branch, now }: { session: Session; branch: 
         session.lastWords && (
           <Hint content={<TextTip text={session.lastWords.text} />} className="quote">
             <span className="quote-text">{session.lastWords.text}</span>
-            <span className="quote-at num">said {formatDuration(now - ms(session.lastWords.at))} ago</span>
+            <span className="quote-at num">{formatDuration(now - ms(session.lastWords.at))}前说</span>
           </Hint>
         )
       )}
@@ -57,17 +56,17 @@ export function AgentCard({ session, branch, now }: { session: Session; branch: 
         {session.model && <span>{session.model}</span>}
         {session.costUsd !== null && <span>${session.costUsd.toFixed(2)}</span>}
         {ctx !== null && (
-          <Hint content={<TextTip text="Share of the model's context window in use; near 100% it compacts." />} className={`ctx${ctx >= CONTEXT_WARN_PCT ? " warn" : ""}`}>
+          <Hint content={<TextTip text="模型上下文窗口已用的比例；接近 100% 时，会话会压缩上下文。" />} className={`ctx${ctx >= CONTEXT_WARN_PCT ? " warn" : ""}`}>
             <span className="ctx-track">
               <span className="ctx-fill" style={{ width: `${Math.min(100, ctx)}%` }} />
             </span>
-            {Math.round(ctx)}% context
+            上下文 {Math.round(ctx)}%
           </Hint>
         )}
       </div>
       {session.url && (
         <Button size="sm" variant="tertiary" className="card-action" onPress={() => window.open(session.url, "_self")}>
-          Open in {TOOL_NAME[session.tool]} <ArrowUpRight01Icon size={12} />
+          在 {TOOL_NAME[session.tool]} 中打开 <ArrowUpRight01Icon size={12} />
         </Button>
       )}
     </div>
@@ -134,34 +133,35 @@ function Fact({ icon, tone, children, sub }: { icon: ReactNode; tone: string; ch
 export function LocalCard({ local }: { local: LocalBranch }) {
   const name = local.worktree.split("/").at(-1) ?? "";
   // Claude Code's isolated subagent worktrees are named agent-<id>; the id means nothing to a person.
-  const folder = name.startsWith("agent-") ? "subagent worktree" : name;
+  const folder = name.startsWith("agent-") ? "子 Agent 工作树" : name;
+  const base = local.defaultBranch ?? "默认分支";
   return (
     <div className="card">
       <div className="card-head">
-        <span className="card-title">On this Mac</span>
+        <span className="card-title">本机</span>
         <span className="pill tone-muted">{folder}</span>
       </div>
       <div className="local-facts">
         {local.unpushed === null ? (
           <Fact icon={<CloudUploadIcon size={16} />} tone="attention">
-            Never pushed
+            从未推送
           </Fact>
         ) : local.unpushed > 0 ? (
-          <Fact icon={<CloudUploadIcon size={16} />} tone="attention" sub="CI is testing older code than the agent has">
-            {plural(local.unpushed, "commit")} not pushed
+          <Fact icon={<CloudUploadIcon size={16} />} tone="attention" sub="CI 测试的不是本机最新的代码">
+            {local.unpushed} 个提交未推送
           </Fact>
         ) : (
           <Fact icon={<CheckmarkCircle02Icon size={16} />} tone="muted">
-            Everything committed is pushed
+            提交都已推送
           </Fact>
         )}
-        {local.uncommitted > 0 ? (
-          <Fact icon={<PencilEdit02Icon size={16} />} tone="attention" sub="Changes in the worktree that no commit holds yet">
-            {plural(local.uncommitted, "file")} changed, not committed
+        {local.uncommitted === null ? null : local.uncommitted > 0 ? (
+          <Fact icon={<PencilEdit02Icon size={16} />} tone="attention" sub="工作树里还没有提交的改动">
+            {local.uncommitted} 个文件有改动，未提交
           </Fact>
         ) : (
           <Fact icon={<CheckmarkCircle02Icon size={16} />} tone="muted">
-            Worktree clean
+            工作树干净
           </Fact>
         )}
         {!local.mergeChecked ? null : local.conflicts.length > 0 ? (
@@ -176,11 +176,11 @@ export function LocalCard({ local }: { local: LocalBranch }) {
               </span>
             }
           >
-            Conflicts with master in {plural(local.conflicts.length, "file")}
+            与 {base} 有 {local.conflicts.length} 个文件冲突
           </Fact>
         ) : (
-          <Fact icon={<GitBranchIcon size={16} />} tone="ready" sub={local.behindMaster ? `${plural(local.behindMaster, "commit")} behind master` : "up to date with master"}>
-            Merges cleanly into master
+          <Fact icon={<GitBranchIcon size={16} />} tone="ready" sub={local.behindMaster === null ? `未能读取与 ${base} 的差距` : local.behindMaster ? `落后 ${base} ${local.behindMaster} 个提交` : `与 ${base} 同步`}>
+            可干净合并到 {base}
           </Fact>
         )}
       </div>

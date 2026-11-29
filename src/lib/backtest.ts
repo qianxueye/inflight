@@ -14,6 +14,8 @@ export function asOf(span: Span, at: number): Span {
 }
 
 export interface Sample {
+  /** The span's history key: estimates are calibrated per repository and workflow. */
+  history: string;
   kind: CalibratedStage;
   cut: number;
   at: number;
@@ -36,25 +38,41 @@ function withoutRun(durations: Record<string, number[]>, span: Span): Record<str
 }
 
 /** Every finished green run replayed at each cut, with what the engine would have said and what happened. */
-export function samples(snap: Pick<Snapshot, "prs" | "workflow" | "jobDurations">): Sample[] {
+export function samples(snap: Pick<Snapshot, "prs" | "workflows" | "jobDurations">): Sample[] {
   const out: Sample[] = [];
   for (const pr of snap.prs)
     for (const s of pr.spans) {
-      if (!CALIBRATED_STAGES.includes(s.kind as CalibratedStage) || s.outcome !== "success" || !s.end || !s.lanes?.length) continue;
+      if (!CALIBRATED_STAGES.includes(s.kind as CalibratedStage) || s.outcome !== "success" || !s.end || !s.lanes?.length || s.history === undefined) continue;
       const start = Date.parse(s.start);
       const end = Date.parse(s.end);
-      const history = withoutRun(snap.jobDurations, s);
+      const history = withoutRun(snap.jobDurations[s.history] ?? {}, s);
       for (const cut of BACKTEST_CUTS) {
         const at = start + (end - start) * cut;
-        const estimated = estimateEnd(buildFlow(asOf(s, at), snap.workflow, history, at), at).end;
-        out.push({ kind: s.kind as CalibratedStage, cut, at, estimated, actual: end });
+        const estimated = estimateEnd(buildFlow(asOf(s, at), snap.workflows[s.history] ?? [], history, at), at).end;
+        out.push({ history: s.history, kind: s.kind as CalibratedStage, cut, at, estimated, actual: end });
       }
     }
   return out;
 }
 
+function byHistory(all: Sample[]): Map<string, Sample[]> {
+  const out = new Map<string, Sample[]>();
+  for (const s of all) out.set(s.history, [...(out.get(s.history) ?? []), s]);
+  return out;
+}
+
+/** Per history key, the factor that makes "time left" unbiased. */
+export function calibration(all: Sample[]): Record<string, Record<CalibratedStage, number>> {
+  return Object.fromEntries([...byHistory(all)].map(([h, list]) => [h, calibrationOf(list)]));
+}
+
+/** Per history key, the error nine runs in ten stayed within after calibration. */
+export function errorBand(all: Sample[], k: Record<string, Record<CalibratedStage, number>>): Record<string, Record<CalibratedStage, number>> {
+  return Object.fromEntries([...byHistory(all)].map(([h, list]) => [h, errorBandOf(list, k[h])]));
+}
+
 /** The factor that makes "time left" unbiased: median of actual over estimated remaining time, per stage. */
-export function calibration(all: Sample[]): Record<CalibratedStage, number> {
+export function calibrationOf(all: Sample[]): Record<CalibratedStage, number> {
   const factor = (kind: CalibratedStage) => {
     const ratios = all
       .flatMap((s) => (s.kind === kind && s.estimated - s.at > 60_000 ? [(s.actual - s.at) / (s.estimated - s.at)] : []))
@@ -65,7 +83,7 @@ export function calibration(all: Sample[]): Record<CalibratedStage, number> {
 }
 
 /** After calibration, the error nine runs in ten stayed within, so an ETA can say how sure it is. */
-export function errorBand(all: Sample[], k: Record<CalibratedStage, number>): Record<CalibratedStage, number> {
+export function errorBandOf(all: Sample[], k: Record<CalibratedStage, number>): Record<CalibratedStage, number> {
   const band = (kind: CalibratedStage) => {
     const abs = all
       .flatMap((s) => (s.kind === kind ? [Math.abs(s.at + (s.estimated - s.at) * k[kind] - s.actual) / 1000] : []))

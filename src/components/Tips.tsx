@@ -5,7 +5,8 @@ import type { FlowNode } from "../lib/flow.ts";
 import { runProgressSections } from "./run-progress.tsx";
 import { useSnapshot } from "../lib/context.ts";
 import { STAGE_PHRASE } from "../lib/explain.ts";
-import { MEDIAN_OF, OUTCOME_LABEL, STAGE_INK, STAGE_LABEL } from "../lib/stage.ts";
+import { COMMIT_LABEL, HANDED_LABEL, OUTCOME_LABEL, STAGE_INK, stageLabel, usualKey } from "../lib/stage.ts";
+import { CI_WORKFLOW_FILE, pipelineOf, prRef } from "../lib/pipeline.ts";
 import { formatClock, formatDuration, formatEta, ms } from "../lib/time.ts";
 import { TOOL_NAME } from "../lib/tools.ts";
 import type { Lane, Marker, Outcome, Pr, Session, Snapshot, Span } from "../model.ts";
@@ -84,99 +85,106 @@ function LaneRows({ lanes, now }: { lanes: Lane[]; now: number }): ReactNode[] {
       <span className="tip-lane-dur num">{formatDuration(l.dur)}</span>
     </div>
   ));
-  if (ranked.length > MAX_LIST) rows.push(<div key="more" className="tip-more">{ranked.length - MAX_LIST} more jobs</div>);
+  if (ranked.length > MAX_LIST) rows.push(<div key="more" className="tip-more">还有 {ranked.length - MAX_LIST} 个作业</div>);
   return rows;
 }
 
-export function SpanTip({ span, snap, now }: { span: Span; snap: Snapshot; now: number }) {
+export function SpanTip({ span, pr, snap, now }: { span: Span; pr: Pr; snap: Snapshot; now: number }) {
   const end = span.end ? ms(span.end) : now;
-  const key = MEDIAN_OF[span.kind];
+  const key = usualKey(span.kind, pipelineOf(pr.repo));
   const facts: Array<[string, ReactNode]> = [
-    ["When", `${formatClock(ms(span.start))} to ${span.end ? formatClock(end) : "now"}`],
-    ["Took", formatDuration(end - ms(span.start))],
+    ["时间", `${formatClock(ms(span.start))} 至 ${span.end ? formatClock(end) : "现在"}`],
+    ["用时", formatDuration(end - ms(span.start))],
   ];
-  if (key) facts.push(["Usually", `${formatDuration(snap.medians[key] * 1000)}, slow is ${formatDuration(snap.p90[key] * 1000)}`]);
-  if (span.behindPr !== undefined) facts.push(["Built on", `#${span.behindPr}'s queue entry`]);
+  if (key) facts.push(["通常", `${formatDuration(snap.medians[key] * 1000)}，慢时 ${formatDuration(snap.p90[key] * 1000)}`]);
+  if (span.behindPr !== undefined) facts.push(["基于", `${prRef(pr.repo, span.behindPr)} 的队列项`]);
   const failed = span.outcome === "failure";
   return (
     <Tip
-      mark={span.kind === "local" ? { kind: "local", failed } : { kind: "stage", stage: span.kind, outcome: span.outcome }}
+      mark={span.kind === "local" ? { kind: "local", failed } : { kind: "stage", stage: span.kind, outcome: span.outcome, plain: !pipelineOf(pr.repo).mergeTrain }}
       title={span.label}
       tone={failed ? "var(--danger)" : STAGE_INK[span.kind]}
-      state={OUTCOME_LABEL[span.outcome as Outcome]}
-      lead={span.kind === "local" ? LOCAL_MARK_LEAD[span.label.startsWith("commit") ? "commit" : "gate"] : undefined}
+      state={span.handed ? HANDED_LABEL[span.handed] : OUTCOME_LABEL[span.outcome as Outcome]}
+      lead={span.kind === "local" ? LOCAL_MARK_LEAD[span.label === COMMIT_LABEL ? "commit" : "gate"] : undefined}
       facts={facts}
       // A run in progress lists done, running and next, like every other progress tooltip; a finished one, its slowest jobs.
-      listTitle={!span.end ? undefined : span.lanes?.length ? (failed ? "Failed and slowest jobs" : "Slowest jobs") : undefined}
+      listTitle={!span.end ? undefined : span.lanes?.length ? (failed ? "失败和最慢的作业" : "最慢的作业") : undefined}
       list={!span.end ? undefined : span.lanes?.length ? LaneRows({ lanes: span.lanes, now }) : undefined}
       sections={!span.end && span.lanes?.length ? runProgressSections(span, snap, now) : undefined}
       wide={Boolean(span.lanes?.length)}
-      hint={span.lanes?.length ? "Click to open the run graph" : undefined}
+      hint={span.lanes?.length ? "点击打开运行图" : undefined}
     />
   );
 }
 
-const PROJECTED: Record<string, string> = { checks: "Checks finish", queue: "Merges", verify: "Master build done", deploy: "Live" };
+const PROJECTED: Record<string, string> = { checks: "检查完成", queue: "合并", verify: "main 分支构建完成", deploy: "上线" };
+
+/** The replay band for the running run's own repository and workflow; none before any run there was replayed. */
+function calibratedBand(snap: Snapshot, live: Span | undefined, kind: Span["kind"]): number | null {
+  if (kind !== "checks" && kind !== "queue") return null;
+  return snap.etaBand[live?.history ?? ""]?.[kind] ?? null;
+}
 
 /** The dashed part: what is running, whether it is slow, what it is waiting on, and when each step should land. */
 export function ForecastTip({ forecast, pr, snap, now }: { forecast: Forecast; pr: Pr; snap: Snapshot; now: number }) {
   const first = forecast.segments[0];
   const live = runningSpan(pr);
-  const key = live ? MEDIAN_OF[live.kind] : undefined;
-  const calibrated = first.kind === "checks" || first.kind === "queue" ? first.kind : null;
-  let lead: ReactNode = live ? null : "Waiting in the merge queue: it builds once a slot frees up, then merges in queue order.";
+  const pipeline = pipelineOf(pr.repo);
+  const key = live ? usualKey(live.kind, pipeline) : undefined;
+  const band = calibratedBand(snap, live, first.kind);
+  let lead: ReactNode = live ? null : "在合并队列中等待：有空闲名额时开始构建，然后按队列顺序合并。";
   if (live && key) {
     const took = formatDuration(now - ms(live.start));
     const usual = formatDuration(snap.medians[key] * 1000);
     const slow = formatDuration(snap.p90[key] * 1000);
     lead = first.overdue ? (
       <span className="tone-attention">
-        Running slow. {STAGE_PHRASE[live.kind]} has taken {took}; 9 in 10 finish within {slow}, and it usually takes {usual}.
+        运行偏慢。{STAGE_PHRASE[live.kind]}已用 {took}；九成在 {slow} 内完成，通常需要 {usual}。
       </span>
     ) : (
-      `${STAGE_PHRASE[live.kind]} has taken ${took} so far; it usually takes ${usual}.`
+      `${STAGE_PHRASE[live.kind]}到目前已用 ${took}，通常需要 ${usual}。`
     );
   }
   const progress = live?.lanes?.length ? runProgressSections(live, snap, now) : [];
   return (
     <Tip
       // On a running stage's own pill, the key says what that pill is; on the dashes, what the dashes are.
-      mark={live && !first.overdue ? { kind: "stage", stage: live.kind, outcome: "running" } : { kind: "projection", stage: first.kind, overdue: first.overdue }}
-      title={forecast.landsAt ? `Live ${formatEta(forecast.landsAt, now)}` : `Checks done ${formatEta(first.end, now)}`}
+      mark={live && !first.overdue ? { kind: "stage", stage: live.kind, outcome: "running", plain: !pipeline.mergeTrain } : { kind: "projection", stage: first.kind, overdue: first.overdue }}
+      title={forecast.landsAt ? `上线：${formatEta(forecast.landsAt, now)}` : `检查完成：${formatEta(first.end, now)}`}
       tone={first.overdue ? "var(--attention)" : forecast.landsAt ? "var(--ship)" : undefined}
-      state={first.overdue ? "slower than usual" : "estimate"}
+      state={first.overdue ? "比平常慢" : "估计"}
       lead={lead}
       facts={[
         // The title already says when it is live; the steps before it are what the list adds.
         ...forecast.segments.flatMap((s): Array<[string, ReactNode]> =>
-          forecast.landsAt && s.end === forecast.landsAt ? [] : [[PROJECTED[s.kind] ?? STAGE_LABEL[s.kind], formatEta(s.end, now)]],
+          forecast.landsAt && s.end === forecast.landsAt ? [] : [[PROJECTED[s.kind] ?? stageLabel(s.kind, pipeline), formatEta(s.end, now)]],
         ),
-        ...(calibrated ? ([["In replays", `9 in 10 past runs at this point landed within ${formatDuration(snap.etaBand[calibrated] * 1000)} of this kind of estimate`]] as Array<[string, ReactNode]>) : []),
+        ...(band !== null ? ([["回放检验", `过去的运行在同一进度时，九成的实际结束时间与这类估计相差不超过 ${formatDuration(band * 1000)}`]] as Array<[string, ReactNode]>) : []),
       ]}
       wide
       sections={progress}
-      hint="Worked out from each job's typical time in the order ci.yml runs them, after any queue entries ahead."
+      hint={`按 ${pipeline.mergeTrain ? CI_WORKFLOW_FILE : "工作流"} 中作业的运行顺序，用每个作业的典型用时推算；排在前面的队列项先算。`}
     />
   );
 }
 
 /** Marks an agent leaves on this Mac: what each one was, in plain words. */
 const LOCAL_MARK_LEAD: Partial<Record<Marker["kind"], string>> = {
-  commit: "A commit on this Mac, with the commit hooks it ran.",
-  push: "Pushed from this Mac, which started CI on GitHub.",
-  gate: "A local CI check run on this Mac before pushing.",
+  commit: "本机上的一次提交，以及它运行的提交钩子。",
+  push: "从本机推送，随后 GitHub 开始运行 CI。",
+  gate: "推送前在本机运行的一次本地 CI 检查。",
 };
 
 export function MarkerTip({ marker, pr }: { marker: Marker; pr?: Pr }) {
-  const facts: Array<[string, ReactNode]> = [["At", formatClock(ms(marker.at))]];
-  if (marker.durationMs !== undefined) facts.push(["Took", formatDuration(marker.durationMs)]);
-  if (LOCAL_MARK_LEAD[marker.kind] && pr?.local) facts.push(["Where", pr.local.worktree.split("/").slice(-2).join("/")]);
+  const facts: Array<[string, ReactNode]> = [["时间", formatClock(ms(marker.at))]];
+  if (marker.durationMs !== undefined) facts.push(["用时", formatDuration(marker.durationMs)]);
+  if (LOCAL_MARK_LEAD[marker.kind] && pr?.local) facts.push(["位置", pr.local.worktree.split("/").slice(-2).join("/")]);
   return (
     <Tip
-      mark={{ kind: "marker", marker: marker.kind, ok: marker.ok }}
+      mark={{ kind: "marker", marker: marker.kind, ok: marker.ok, plain: pr !== undefined && !pipelineOf(pr.repo).mergeTrain }}
       title={marker.label}
       tone={marker.ok ? undefined : "var(--danger)"}
-      state={marker.ok ? undefined : "failed"}
+      state={marker.ok ? undefined : "失败"}
       lead={LOCAL_MARK_LEAD[marker.kind]}
       facts={facts}
     />
@@ -208,15 +216,15 @@ export function ActivityTip({ session, burst, pr }: { session: Session; burst: [
       return runs;
     }, []);
   const said = session.recent.filter((m) => within(m.at)).slice(-SAID_SHOWN);
-  const now = session.state === "running" && session.branch === pr.branch && burst[1] === session.end;
+  const now = session.state === "running" && session.branch === pr.branchKey && burst[1] === session.end;
   const facts: Array<[string, ReactNode]> = [["Agent", `${TOOL_NAME[session.tool]} · ${session.folder}`]];
-  if (session.model) facts.push(["Model", session.model]);
-  if (session.costUsd !== null) facts.push(["Spent", `$${session.costUsd.toFixed(2)} in the session`]);
-  if (session.contextPct !== null) facts.push(["Context", `${Math.round(session.contextPct)}% full`]);
+  if (session.model) facts.push(["模型", session.model]);
+  if (session.costUsd !== null) facts.push(["花费", `本会话 $${session.costUsd.toFixed(2)}`]);
+  if (session.contextPct !== null) facts.push(["上下文", `已用 ${Math.round(session.contextPct)}%`]);
   const sections: Array<{ title: string; body: ReactNode }> = [];
   if (did.length)
     sections.push({
-      title: "What it did",
+      title: "做了什么",
       body: did.map(({ m, count, last, ok }) => (
         <div key={m.at + m.kind} className="tip-did">
           {ok ? <CheckmarkCircle02Icon size={13} className="tone-live" /> : <AlertCircleIcon size={13} className="tone-danger" />}
@@ -224,17 +232,17 @@ export function ActivityTip({ session, burst, pr }: { session: Session; burst: [
             {m.label}
             {count > 1 && <span className="tip-dim num"> × {count}</span>}
           </span>
-          <span className="num tip-dim">{count > 1 ? `${formatClock(ms(m.at))} to ${formatClock(ms(last))}` : formatClock(ms(m.at))}</span>
+          <span className="num tip-dim">{count > 1 ? `${formatClock(ms(m.at))} 至 ${formatClock(ms(last))}` : formatClock(ms(m.at))}</span>
         </div>
       )),
     });
   if (said.length)
     sections.push({
-      title: "What was said",
+      title: "说了什么",
       body: said.map((m) => (
         <div key={m.at} className="tip-said">
           <span className="tip-dim num">
-            {m.role === "user" ? "You" : "Agent"} · {formatClock(ms(m.at))}
+            {m.role === "user" ? "你" : "Agent"} · {formatClock(ms(m.at))}
           </span>
           <span className="tip-said-text">
             {m.text.slice(0, SAID_CHARS)}
@@ -247,23 +255,23 @@ export function ActivityTip({ session, burst, pr }: { session: Session; burst: [
     <Tip
       mark={{ kind: "activity" }}
       title={session.title}
-      state={now ? "working now" : session.state === "running" ? "on another branch now" : "idle now"}
+      state={now ? "正在工作" : session.state === "running" ? "现在在别的分支" : "现在空闲"}
       lead={
         now
-          ? `Working on this branch now, for ${formatDuration(to - from)} so far, since ${formatClock(from)}.`
-          : `Worked on this branch for ${formatDuration(to - from)}, from ${formatClock(from)} to ${formatClock(to)}.`
+          ? `正在这个分支上工作，从 ${formatClock(from)} 起已 ${formatDuration(to - from)}。`
+          : `在这个分支上工作了 ${formatDuration(to - from)}，${formatClock(from)} 至 ${formatClock(to)}。`
       }
       facts={facts}
       sections={sections}
-      hint="Click the row for the whole conversation"
+      hint="点击这一行查看完整对话"
     />
   );
 }
 
 /** Which half of production a deploy job puts live. */
 const DEPLOY_TARGET: Array<[RegExp, string]> = [
-  [/^deploy-web/, "Web app on Cloudflare"],
-  [/trigger-deploy/, "Backend on the Swarm host"],
+  [/^deploy-web/, "Cloudflare 上的网页应用"],
+  [/trigger-deploy/, "Swarm 主机上的后端"],
 ];
 
 export function DeployTip({ deploy }: { deploy: Deploy }) {
@@ -271,34 +279,34 @@ export function DeployTip({ deploy }: { deploy: Deploy }) {
   const builds = snap.registry.builds[deploy.sha] ?? [];
   const targets = deploy.jobs.flatMap((j): Array<[string, ReactNode]> => {
     const target = DEPLOY_TARGET.find(([re]) => re.test(j.name))?.[1];
-    return target && j.end ? [[target, `${OUTCOME_LABEL[j.outcome]} in ${formatDuration(ms(j.end) - ms(j.start))}`]] : [];
+    return target && j.end ? [[target, `${OUTCOME_LABEL[j.outcome]}，用时 ${formatDuration(ms(j.end) - ms(j.start))}`]] : [];
   });
   return (
     <Tip
       wide
       mark={{ kind: "deploy" }}
-      title="Deployed to production"
+      title="已部署到生产环境"
       tone="var(--ship)"
       state={formatClock(deploy.at)}
-      facts={[["Deploy took", formatDuration(deploy.at - deploy.start)], ["Commit", deploy.sha.slice(0, 7)], ...targets]}
+      facts={[["部署用时", formatDuration(deploy.at - deploy.start)], ["提交", deploy.sha.slice(0, 7)], ...targets]}
       sections={[
         {
-          title: builds.length ? "Images it built" : "Images",
+          title: builds.length ? "构建的镜像" : "镜像",
           body: builds.length ? (
             <BuiltImages builds={builds} registry={snap.registry} />
           ) : (
-            <div className="tip-dim">No backend image was rebuilt for this commit; production kept the ones it was running.</div>
+            <div className="tip-dim">这个提交没有重新构建后端镜像，生产环境继续运行原来的镜像。</div>
           ),
         },
       ]}
-      listTitle={`${deploy.prs.length} ${deploy.prs.length === 1 ? "PR" : "PRs"} in this deploy`}
+      listTitle={`本次部署包含 ${deploy.prs.length} 个 PR`}
       list={deploy.prs.map((p) => (
-        <div key={p.number} className="tip-pr">
-          <span className="num tip-dim">#{p.number}</span>
+        <div key={p.key} className="tip-pr">
+          <span className="num tip-dim">{prRef(p.repo, p.number)}</span>
           <span>{p.title}</span>
         </div>
       ))}
-      hint="Click to open the deploy run on GitHub"
+      hint="点击在 GitHub 上打开部署运行"
     />
   );
 }
@@ -307,22 +315,22 @@ export function NodeTip({ node, upstreamFailed, now }: { node: FlowNode; upstrea
   const usual = node.usual !== null ? node.usual * 1000 : null;
   const facts: Array<[string, ReactNode]> = [];
   if (node.start !== null) {
-    facts.push(["When", `${formatClock(node.start)} to ${node.end ? formatClock(node.end) : "now"}`]);
-    facts.push(["Took", formatDuration((node.end ?? now) - node.start)]);
+    facts.push(["时间", `${formatClock(node.start)} 至 ${node.end ? formatClock(node.end) : "现在"}`]);
+    facts.push(["用时", formatDuration((node.end ?? now) - node.start)]);
   }
-  if (usual) facts.push(["Typically", formatDuration(usual)]);
-  if (node.critical) facts.push(["Pace", "on the longest chain: this run could not finish before it"]);
+  if (usual) facts.push(["通常", formatDuration(usual)]);
+  if (node.critical) facts.push(["最长链", "它不结束，这次运行就不会结束"]);
   const blamed = node.status === "failure" && upstreamFailed.length > 0 && node.failed.every((j) => j.name === node.label);
-  if (blamed) facts.push(["Why", `failed because ${upstreamFailed.join(", ")} failed`]);
+  if (blamed) facts.push(["原因", `受上游 ${upstreamFailed.join("、")} 失败牵连`]);
   return (
     <Tip
       title={node.label}
       tone={node.status === "failure" ? "var(--danger)" : undefined}
-      state={node.status === "pending" ? "not started" : node.status}
+      state={node.status === "pending" ? "未开始" : OUTCOME_LABEL[node.status]}
       facts={facts}
-      listTitle={node.jobs.length > 1 ? "Jobs" : undefined}
+      listTitle={node.jobs.length > 1 ? "作业" : undefined}
       list={node.jobs.length > 1 ? LaneRows({ lanes: node.jobs, now }) : undefined}
-      hint={node.jobs.length ? "Click to open the job log" : "Starts when the jobs before it finish"}
+      hint={node.jobs.length ? "点击打开作业日志" : "前面的作业完成后开始"}
     />
   );
 }

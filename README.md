@@ -8,15 +8,7 @@ One timeline of every pull request on its way to production: which agent is on i
 
 Each row is a PR. The rail is the PR's life; stages sit on it, dashed parts are forecasts, and the thin line underneath shows when a local agent (Conductor, Claude Code, OpenCode) was working that branch.
 
-![The board: every open PR grouped by where it is, from shipping to quiet](docs/board.png)
-
-Click a row for its path to production and the agent conversation behind it:
-
-![A PR's panel: queue position, the agent's last messages, and each stage with its timing](docs/panel.png)
-
-Click a run on the rail for its job graph, with the longest chain highlighted:
-
-![A merge-queue run as a job graph](docs/run-graph.png)
+Click a row to see its path to production and the agent conversation. Click a run on the rail to see its job graph and longest dependency chain.
 
 ## What it shows
 
@@ -45,9 +37,8 @@ Hover anything: an agent's activity line (when it worked, what it committed, pus
 
 ### Deploys and images
 
-- The deploy hover lists the commit, where it deployed (web on Cloudflare, backend on the Swarm host), its PRs, and every image it built with tag, build time, size, and whether it is live, not live yet, or replaced.
-- **What is live comes from production itself**: the API and each bot report the commit they run on their health endpoints. The voice agent and Grafana report none, so for them it is the registry's `:latest`, labelled as such. A failed health check shows as failed, never as "not live".
-- Images and tags are read from GHCR anonymously (the packages are public), with immutable lookups cached.
+- Deploy details include the commit, associated PRs and any image information reported by the collector.
+- For a configured Demo host, the uploader reads running containers over SSH and associates their images with releases.
 
 ### Estimates
 
@@ -69,12 +60,11 @@ GitHub ── webhooks ──▶ cloudflared quick tunnel ──▶ webhook list
                                                          │
 Mac uploader ── POST /api/local every 10s ──▶  Vite dev server + live plugin  ── SSE /api/stream ──▶ browser
                                                          │
-                         GitHub API, GHCR, prod health endpoints (on refresh)
+                         GitHub API (on refresh)
 ```
 
 - **Server** (`collector/live-plugin.ts`, attached to `vp preview` serving the production build, and to `vp dev` while developing): job and run webhooks patch the board at once; PR, queue and review events trigger a debounced re-read; a five-minute poll catches anything missed. Clients hear about changes at most once a second, with a heartbeat so the board can tell a quiet stream from a dead one. State (GitHub data, the Mac's data, the estimate log) is saved to disk atomically so a restart picks up where it left off.
 - **Mac uploader** (`collector/push.ts`): reads Conductor's database, Claude Code transcripts (subagents included), OpenCode's database, each open PR's worktree (unpushed and uncommitted changes, behind master, conflicts with master) and agent commands running in those worktrees, and posts them to the server.
-- **Home server**: `deploy/systemd/` runs the board (it builds on every start, then serves the bundle), the tunnel and Caddy as user services (`deploy/install.sh`; root steps in `deploy/root.sh`). Caddy serves `https://inflight.aryanranderiya.com:5199` with a Cloudflare DNS certificate on the tailnet only, via `tailscale serve --tcp`; it is on :5199 because the box's tailnet :443 already belongs to Rex.
 - **Mac**: `deploy/launchd/com.inflight.push.plist` keeps the uploader running; fill in `__NODE__`, `__HOME__` and `__SERVER__`, copy it to `~/Library/LaunchAgents/` and `launchctl load` it.
 
 ### Configuration
@@ -85,12 +75,26 @@ Mac uploader ── POST /api/local every 10s ──▶  Vite dev server + live 
 | `INFLIGHT_WEBHOOK_PORT` | server, tunnel | webhook listener port (default 5198) |
 | `INFLIGHT_STATE` | server | saved state file (default `~/.cache/inflight/state.json`) |
 | `GITHUB_TOKEN` | server, CLI | GitHub token; defaults to `gh auth token` |
+| `INFLIGHT_APP_ID`, `INFLIGHT_APP_KEY_FILE` | server | GitHub App id and private key file; when both are set, each owner is read with its installation's token instead of `GITHUB_TOKEN` |
 | `CLOUDFLARED` | tunnel | path to `cloudflared` |
 | `INFLIGHT_SERVER` | uploader | the board's URL |
+| `INFLIGHT_UPLOAD_SECRET` | server, uploader | shared secret for `/api/local`; required by the uploader for remote uploads |
 | `INFLIGHT_PUSH_MS` | uploader | upload interval (default 10s) |
-| `INFLIGHT_REPO_ROOT` | uploader | the checkout whose worktrees agents use (default `~/Projects/gaia`) |
+| `INFLIGHT_REPO_ROOT` | uploader | path to the checkout whose worktrees agents use |
 
-The repository it watches is `REPO` in `collector/assemble.ts`.
+#### Repository and remote features
+
+Set these variables in the environment of the processes listed below. Use the same train repository when building and serving the live board.
+
+| Variable | Where | What |
+|---|---|---|
+| `INFLIGHT_TRAIN_REPO` | build, server, uploader, tunnel | `owner/repo` for the merge-train and release pipeline, such as `acme/engine`. Leave unset to disable that pipeline. |
+| `INFLIGHT_ORGS` | server, uploader | comma-separated GitHub organizations to watch, such as `acme,example-labs`. List the train repository's owner here if it is an organization. |
+| `INFLIGHT_DEMO_HOST` | uploader | SSH destination or alias for the Demo host. Configure its identity in SSH. Leave unset to disable the read. |
+| `INFLIGHT_TAILNET_SUFFIX` | uploader | DNS suffix for off-machine uploads, such as `.example.ts.net`. Remote uploads also require the upload secret. Leave unset for local uploads only. |
+| `INFLIGHT_TRAIN_TASK_KEY` | uploader | dispatcher repository alias for runs without a local checkout. Defaults to the train repository's short name. |
+| `INFLIGHT_OWNER_LEDGER` | uploader | optional record ID for the owner decisions reader. |
+| `INFLIGHT_HTTPS_HOST` | Caddy | hostname to use with the optional `deploy/Caddyfile`. |
 
 ## Run it locally
 
@@ -107,6 +111,6 @@ pnpm collect        # or: write a one-off public/snapshot.json
 
 ## Demo
 
-`/?demo` loads `public/demo-snapshot.json` instead of the live stream: made-up states (deploying, a slow build, queued, waiting for a slot, ejected, failing, stacked, drafts, shipped, images) on real merged PR titles. Rebuild it from a real snapshot with `pnpm demo <snapshot.json>`.
+`/?demo` loads `public/demo-snapshot.json` instead of the live stream: fictional PRs, agent activity and image builds. To regenerate the examples, run `pnpm demo public/demo-snapshot.json`.
 
 The public demo at [inflight-demo.heygaia.io](https://inflight-demo.heygaia.io) is the same snapshot as a static build: `vercel.json` builds with `VITE_INFLIGHT_DEMO=1`, which makes the demo the default and drops the live stream.

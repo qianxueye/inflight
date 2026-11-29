@@ -6,21 +6,25 @@ export const SPLIT_WINDOW_MS = 24 * 60 * 60_000;
 export type Bucket = "ready" | "checks" | "queue" | "red" | "shipping";
 
 export const BUCKET_LABEL: Record<Bucket, string> = {
-  ready: "ready, not queued",
-  checks: "checks",
-  queue: "merge queue",
-  red: "red, waiting on a fix",
-  shipping: "master build and deploy",
+  ready: "检查通过，待入合并队列",
+  checks: "检查",
+  queue: "合并队列",
+  red: "失败，等待修复",
+  shipping: "版本发布",
 };
+
+/** Labels for a board that shows no PR of the train's repository. */
+export const PLAIN_BUCKET_LABEL: Record<Bucket, string> = { ...BUCKET_LABEL, ready: "检查通过，待合并", queue: "GitHub 合并队列", shipping: "发布" };
 
 /** The same, short enough for the top bar. */
 export const BUCKET_SHORT: Record<Bucket, string> = {
-  ready: "ready, not queued",
-  checks: "in checks",
-  queue: "in the queue",
-  red: "red",
-  shipping: "shipping",
+  ready: "待入合并队列",
+  checks: "检查中",
+  queue: "队列中",
+  red: "失败",
+  shipping: "发布中",
 };
+export const PLAIN_BUCKET_SHORT: Record<Bucket, string> = { ...BUCKET_SHORT, ready: "待合并" };
 
 export const BUCKET_FILL: Record<Bucket, string> = {
   ready: "var(--pr-open)",
