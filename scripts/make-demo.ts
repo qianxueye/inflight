@@ -1,22 +1,20 @@
-// Builds two public demo snapshots from public demo run templates, including a branch that opens a PR on refresh.
-// Usage: node scripts/make-demo.ts <demo-template.json>
+// Builds public/demo-snapshot.json: every section of the board filled with a realistic state, using real merged PR
+// titles and a real snapshot's workflow, job timings and run templates so ETAs, progress and run graphs all work.
+// Usage: node scripts/make-demo.ts <real-snapshot.json>
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import type { CodexRunState, ImageBuild, ImageKind, Lane, LocalBranch, Marker, NeedsYou, Outcome, Pr, PrKey, Session, Snapshot, Span, StageKind } from "../src/model.ts";
-import { DEMO_TRAIN_REPO, branchKey, branchRowKey, prKey, prUrl } from "../src/lib/pipeline.ts";
+import type { ImageBuild, ImageKind, Lane, Marker, NeedsYou, Outcome, Pr, Session, Snapshot, Span, StageKind } from "../src/model.ts";
 
 const source = process.argv[2];
-if (!source) throw new Error("usage: pnpm demo <snapshot.json>  (use public/demo-snapshot.json)");
-const fixture = JSON.parse(readFileSync(source, "utf8")) as Snapshot;
-const NOW = Date.parse(fixture.generatedAt);
+if (!source) throw new Error("usage: pnpm demo <snapshot.json>  (a real snapshot from pnpm collect)");
+const real = JSON.parse(readFileSync(source, "utf8")) as Snapshot;
+const NOW = Date.parse(real.generatedAt);
 const MIN = 60_000;
 const at = (minAgo: number) => new Date(NOW - minAgo * MIN).toISOString();
 
-/** The longest successful run of a stage in the demo template, used as the shape of every demo run of that stage. */
+/** The longest successful run of a stage in the real snapshot, used as the shape of every demo run of that stage. */
 function template(kind: StageKind): Span {
-  const spans = fixture.prs
-    .filter((p) => p.repo === DEMO_TRAIN_REPO)
-    .flatMap((p) => p.spans.filter((s) => s.kind === kind && s.outcome === "success" && s.end && s.lanes?.length));
+  const spans = real.prs.flatMap((p) => p.spans.filter((s) => s.kind === kind && s.outcome === "success" && s.end && s.lanes?.length));
   const best = spans.toSorted((a, b) => (b.lanes?.length ?? 0) - (a.lanes?.length ?? 0))[0];
   if (!best) throw new Error(`no ${kind} run to copy`);
   return best;
@@ -31,7 +29,7 @@ interface RunOpts {
   behindPr?: number;
 }
 
-/** A run shaped like the demo template, started `startMinAgo`, finished or cut off at now. */
+/** A run shaped like the real template, started `startMinAgo`, finished or cut off at now. */
 function run(kind: StageKind, startMinAgo: number, o: RunOpts = {}): Span {
   const t = template(kind);
   const t0 = Date.parse(t.start);
@@ -47,8 +45,7 @@ function run(kind: StageKind, startMinAgo: number, o: RunOpts = {}): Span {
     const failed = o.failLane !== undefined && l.name.startsWith(o.failLane);
     return [
       {
-        name: l.name,
-        url: "",
+        ...l,
         start: new Date(s).toISOString(),
         end: running ? null : new Date(e!).toISOString(),
         outcome: running ? "running" : failed ? "failure" : l.outcome,
@@ -62,7 +59,7 @@ function run(kind: StageKind, startMinAgo: number, o: RunOpts = {}): Span {
     end,
     outcome: live ? "running" : (o.outcome ?? "success"),
     label: o.label ?? { checks: "PR checks", queue: "Merge queue", verify: "Master build", deploy: "Deploy" }[kind as "checks"],
-    history: DEMO_TRAIN_REPO,
+    url: t.url,
     lanes,
     skipped: t.skipped,
     ...(o.behindPr ? { behindPr: o.behindPr } : {}),
@@ -79,17 +76,9 @@ const ready = (startMinAgo: number, endMinAgo: number | null): Span => ({
 
 const mark = (kind: Marker["kind"], minAgo: number, label: string, ok = true): Marker => ({ kind, at: at(minAgo), label, ok });
 
-const titles = [
-  "Fix container startup checks", "Validate inputs before running CI", "Use a shared entry point for maintenance scripts",
-  "Handle calendar reminders across time zones", "Align local and CI build settings", "Pin the scanner version",
-  "Show failed tests in the summary", "Restore tag styles after the UI upgrade", "Load configuration before importing messages",
-  "Add context to API error logs", "Summarize open tasks in the daily report", "Use the selected reminder time",
-  "Speed up search suggestions", "Retry incomplete streaming responses", "Preserve image previews in messages",
-  "Expire stored previews", "Avoid port collisions between worktrees", "Refresh expired sign-in sessions",
-  "Preserve tool result ordering", "Update the integration sign-in flow", "Expire read notifications",
-  "Generate API types for the clients", "Cap cached responses", "Remove unused conversation fields",
-  "Isolate test services from development", "Refresh the board snapshot",
-];
+const merged = real.prs.filter((p) => p.state === "merged");
+let titleIndex = 0;
+const nextTitle = () => merged[titleIndex++ % merged.length];
 
 interface PrSpec {
   openedMinAgo: number;
@@ -102,33 +91,26 @@ interface PrSpec {
   needsYou?: NeedsYou[];
   threads?: number;
   sessions?: string[];
-  stackParent?: PrKey | null;
-  stackChildren?: PrKey[];
+  stackParent?: number | null;
+  stackChildren?: number[];
 }
 
 const prs: Pr[] = [];
 function pr(spec: PrSpec): Pr {
-  const number = 100 + prs.length;
-  const branch = `demo/${number}`;
-  const key = branchKey(DEMO_TRAIN_REPO, branch);
+  const src = nextTitle();
   const p: Pr = {
-    key: prKey(DEMO_TRAIN_REPO, number),
-    rowKey: key,
-    repo: DEMO_TRAIN_REPO,
-    number,
-    branchKey: key,
-    defaultBranch: "master",
-    title: titles[prs.length % titles.length],
-    url: prUrl(DEMO_TRAIN_REPO, number),
-    branch,
+    number: src.number,
+    title: src.title,
+    url: src.url,
+    branch: `demo/${src.number}`,
     base: "master",
     state: spec.state ?? "open",
     isDraft: spec.draft ?? false,
     createdAt: at(spec.openedMinAgo),
     mergedAt: spec.mergedMinAgo === undefined ? null : at(spec.mergedMinAgo),
-    additions: 15 + 3 * prs.length,
-    deletions: 3 + prs.length,
-    changedFiles: 1 + prs.length % 4,
+    additions: src.additions,
+    deletions: src.deletions,
+    changedFiles: src.changedFiles,
     stackParent: spec.stackParent ?? null,
     stackChildren: spec.stackChildren ?? [],
     mergeState: "CLEAN",
@@ -138,15 +120,6 @@ function pr(spec: PrSpec): Pr {
     markers: [mark("opened", spec.openedMinAgo, "PR opened"), ...(spec.markers ?? [])].toSorted((a, b) => a.at.localeCompare(b.at)),
     sessionIds: spec.sessions ?? [],
     needsYou: spec.needsYou ?? [],
-    train: null,
-    trainReview: null,
-    batchMembers: null,
-    checksRollup: null,
-    headRunsRead: true,
-    headSha: null,
-    branchOnly: false,
-    release: null,
-    demo: null,
     shippedBy: null,
     local: null,
   };
@@ -215,15 +188,15 @@ const child = pr({
   needsYou: ["ready-to-merge"],
   sessions: ["s-conductor-2"],
   spans: [run("checks", 110, { took: 18 }), ready(92, null)],
-  stackParent: base.key,
+  stackParent: base.number,
   threads: 1,
 });
-base.stackChildren.push(child.key);
+base.stackChildren.push(child.number);
 child.base = base.branch;
 pr({ openedMinAgo: 70, needsYou: ["ready-to-merge"], sessions: ["s-opencode-1"], spans: [run("checks", 60, { took: 14 }), ready(46, null)] });
 
 // Checks running: one on a PR, one on a draft.
-const checksPr = pr({ openedMinAgo: 40, sessions: ["s-claude-1"], spans: [run("checks", 9)] });
+pr({ openedMinAgo: 40, sessions: ["s-claude-1"], spans: [run("checks", 9)] });
 pr({ openedMinAgo: 25, draft: true, sessions: ["s-opencode-1"], spans: [run("checks", 4)] });
 
 // Failing: nobody on it, and an ejection an agent is already fixing.
@@ -261,15 +234,15 @@ const tagOf = (sha: string, minAgo: number) => {
   return `${String(d.getUTCFullYear()).slice(2)}${String(d.getUTCMonth() + 1).padStart(2, "0")}.${d.getUTCDate()}.${sha.slice(0, 7)}`;
 };
 const IMAGE_SET: Array<[ImageBuild["repo"], ImageKind, string, number]> = [
-  ["sample", "api", "API", 1_930e6],
-  ["sample-voice-agent", "voice", "Voice agent", 742e6],
-  ["sample-bot-discord", "discord", "Discord bot", 310e6],
-  ["sample-bot-slack", "slack", "Slack bot", 305e6],
-  ["sample-bot-telegram", "telegram", "Telegram bot", 298e6],
-  ["sample-grafana", "grafana", "Grafana", 133e6],
+  ["gaia", "api", "API", 1_930e6],
+  ["gaia-voice-agent", "voice", "Voice agent", 742e6],
+  ["gaia-bot-discord", "discord", "Discord bot", 310e6],
+  ["gaia-bot-slack", "slack", "Slack bot", 305e6],
+  ["gaia-bot-telegram", "telegram", "Telegram bot", 298e6],
+  ["gaia-grafana", "grafana", "Grafana", 133e6],
 ];
 /** Which images each demo deploy rebuilt: the newest rebuilt the API, an older one the bots too. */
-const REBUILT: Record<number, string[]> = { 20: ["sample", "sample-voice-agent", "sample-grafana"], 40: ["sample-bot-discord", "sample-bot-slack", "sample-bot-telegram"], 75: ["sample", "sample-voice-agent"] };
+const REBUILT: Record<number, string[]> = { 20: ["gaia", "gaia-voice-agent", "gaia-grafana"], 40: ["gaia-bot-discord", "gaia-bot-slack", "gaia-bot-telegram"], 75: ["gaia", "gaia-voice-agent"] };
 
 // Shipped: five merges, two of them in one deploy.
 for (const [i, minAgo] of [20, 40, 40, 60, 75].entries()) {
@@ -280,60 +253,14 @@ for (const [i, minAgo] of [20, 40, 40, 60, 75].entries()) {
     spans: [run("checks", minAgo + 75, { took: 15 }), ready(minAgo + 60, minAgo + 35), run("queue", minAgo + 35, { took: 21 }), run("verify", minAgo + 14, { took: 9 }), run("deploy", minAgo + 5, { took: 5 })],
     markers: [mark("enqueued", minAgo + 35, "added to merge queue"), mark("merged", minAgo + 14, "merged"), mark("deployed", minAgo, "live in production")],
   });
-  p.shippedBy = { runId: 9000 + (minAgo === 40 ? 95 : i), sha: demoSha(minAgo), url: "", withPrs: [], outcome: "success" };
+  p.shippedBy = { runId: 9000 + (minAgo === 40 ? 95 : i), sha: demoSha(minAgo), url: real.prs[0].url, withPrs: [], outcome: "success" };
 }
 const pairs = prs.filter((p) => p.shippedBy?.runId === 9095);
-for (const p of pairs) p.shippedBy!.withPrs = pairs.filter((q) => q !== p).map((q) => q.key);
+for (const p of pairs) p.shippedBy!.withPrs = pairs.filter((q) => q !== p).map((q) => q.number);
 
 // Quiet: open and idle.
 pr({ openedMinAgo: 900, spans: [run("checks", 880, { took: 15 })] });
-const joining = pr({ openedMinAgo: 600, spans: [run("checks", 590, { took: 14 })] });
-
-function worktree(branch: string, state: CodexRunState, task: string, since: number, git: Partial<LocalBranch> = {}): LocalBranch {
-  const runs: NonNullable<LocalBranch["runs"]> = [
-    { task: "Map the change", model: "gpt-6.1-terra", effort: "medium", start: at(since + 46), end: at(since + 16), state: "none" },
-    { task, model: state === "failed" ? "gpt-6-luna" : "gpt-6.2-sol", effort: "medium", start: at(since), end: state === "running" ? null : at(Math.max(0, since - 12)), state },
-  ];
-  if (state === "running" || state === "committed") {
-    runs.splice(1, 0, {
-      task: "Check edge cases", model: "gpt-6.2-astra", effort: "high", start: at(since + 14), end: at(since + 2),
-      state: state === "running" ? "ended" : "failed",
-    });
-  }
-  return {
-    repo: DEMO_TRAIN_REPO, branch, defaultBranch: "master", worktree: `/tmp/inflight-demo/${branch}`, agentCommands: [],
-    unpushed: null, uncommitted: 0, aheadMain: 0, behindMaster: 0, lastCommitAt: null,
-    conflicts: [], mergeChecked: true, run: { state, task, since: at(since) }, runs, ...git,
-  };
-}
-
-function card(local: LocalBranch): Pr {
-  const { repo, branch, run: work } = local;
-  const key = branchKey(repo, branch);
-  return {
-    ...joining, key: branchRowKey(repo, branch), rowKey: key, branchKey: key, branch, branchOnly: true,
-    number: 0, title: work?.task ?? branch, url: "", createdAt: work?.since ?? at(0),
-    additions: 0, deletions: 0, changedFiles: 0, mergeState: "UNKNOWN", headRunsRead: false,
-    spans: [], markers: [], local,
-  };
-}
-
-const localStates: Record<CodexRunState, [string, number, Partial<LocalBranch>?]> = {
-  running: ["Fix snapshot refresh", 6, { run: { state: "running", task: "Fix snapshot refresh", since: at(6), etaSeconds: 900 } }],
-  awaiting: ["Update merge queue tests", 25, { unpushed: 2, uncommitted: 3, lastCommitAt: at(30) }],
-  committed: ["Fix timeline scrolling", 18, { unpushed: 2, aheadMain: 2, lastCommitAt: at(4) }],
-  unknown: ["Check worktree state", 12],
-  ended: ["Update the repository filter", 29],
-  none: ["Merge main locally", 35, { uncommitted: 2 }],
-  failed: ["Fix task list refresh", 37, { uncommitted: 1 }],
-  gone: ["Update deploy records", 42],
-  "output-not-in-worktree": ["Fix keyboard navigation", 45],
-  superseded: ["Adjust session grouping", 48],
-};
-const cards = Object.entries(localStates).map(([state, [task, since, git]]) => card(worktree(`demo/local-${state}`, state as CodexRunState, task, since, git)));
-cards.push(card(worktree("demo/local-running-no-eta", "running", "Check cache reads", 7)));
-const joinCard = card(worktree(joining.branch, "committed", "Fix board snapshot switching", 18, { unpushed: 0, aheadMain: 1, lastCommitAt: at(3) }));
-checksPr.local = worktree(checksPr.branch, "awaiting", "Add check cases", 16, { unpushed: 2, uncommitted: 3, aheadMain: 2 });
+pr({ openedMinAgo: 600, spans: [run("checks", 590, { took: 14 })] });
 
 const burst = (fromMinAgo: number, toMinAgo: number): [string, string] => [at(fromMinAgo), at(toMinAgo)];
 const prsOf = (id: string) => prs.filter((p) => p.sessionIds.includes(id));
@@ -351,9 +278,9 @@ const session = (id: string, s: Omit<Session, "id" | "branchActivity" | "activit
   return {
     id,
     ...s,
-    branch: mine[0]?.branchKey ?? null,
+    branch: mine[0]?.branch ?? null,
     activity: mine.flatMap((p, i) => bursts(opened(p), running && i === 0)),
-    branchActivity: Object.fromEntries(mine.map((p, i) => [p.branchKey, bursts(opened(p), running && i === 0)])),
+    branchActivity: Object.fromEntries(mine.map((p, i) => [p.branch, bursts(opened(p), running && i === 0)])),
   };
 };
 const recent = (pairsOfText: Array<[Session["recent"][number]["role"], string, number]>) => pairsOfText.map(([role, text, minAgo]) => ({ role, text, at: at(minAgo) }));
@@ -362,7 +289,7 @@ const sessions: Session[] = [
   session("s-conductor-1", {
     tool: "conductor",
     title: "Bot images and deploy fixes",
-    folder: "engine",
+    folder: "tripoli",
     state: "running",
     model: "opus-5-5",
     start: at(200),
@@ -382,7 +309,7 @@ const sessions: Session[] = [
   session("s-conductor-2", {
     tool: "conductor",
     title: "MCP token refresh",
-    folder: "web",
+    folder: "minnetonka",
     state: "idle",
     model: "opus-5-5",
     start: at(300),
@@ -398,7 +325,7 @@ const sessions: Session[] = [
   session("s-claude-1", {
     tool: "claude-code",
     title: "Stream stall fallback",
-    folder: "engine",
+    folder: "gaia",
     state: "running",
     model: "opus-5-5",
     start: at(160),
@@ -413,7 +340,7 @@ const sessions: Session[] = [
   session("s-opencode-2", {
     tool: "opencode",
     title: "Briefing edition layout",
-    folder: "engine",
+    folder: "gaia",
     state: "running",
     model: "muse-spark-1.3",
     start: at(30),
@@ -428,7 +355,7 @@ const sessions: Session[] = [
   session("s-claude-2", {
     tool: "claude-code",
     title: "Calendar trigger window",
-    folder: "engine",
+    folder: "gaia",
     state: "running",
     model: "opus-5-5",
     start: at(18),
@@ -443,7 +370,7 @@ const sessions: Session[] = [
   session("s-opencode-1", {
     tool: "opencode",
     title: "Chip styling after HeroUI v3",
-    folder: "engine",
+    folder: "gaia",
     state: "idle",
     model: "muse-spark-1.3",
     start: at(70),
@@ -464,7 +391,7 @@ for (const [minAgo, repos] of Object.entries(REBUILT)) {
     repo,
     kind,
     label,
-    tag: repo === "sample-grafana" ? sha : tagOf(sha, Number(minAgo)),
+    tag: repo === "gaia-grafana" ? sha : tagOf(sha, Number(minAgo)),
     digest: `sha256:${createHash("sha256").update(repo + sha).digest("hex")}`,
     createdAt: at(Number(minAgo) + 8),
     sizeBytes: size,
@@ -489,20 +416,9 @@ const live = IMAGE_SET.map(([repo, kind, label]) => {
 });
 
 const demo: Snapshot = {
-  generatedAt: at(0),
-  medians: fixture.medians,
-  p90: fixture.p90,
-  workflows: { [DEMO_TRAIN_REPO]: fixture.workflows[DEMO_TRAIN_REPO] ?? [] },
-  jobDurations: { [DEMO_TRAIN_REPO]: fixture.jobDurations[DEMO_TRAIN_REPO] ?? {} },
-  etaFactor: { [DEMO_TRAIN_REPO]: fixture.etaFactor[DEMO_TRAIN_REPO] },
-  etaBand: { [DEMO_TRAIN_REPO]: fixture.etaBand[DEMO_TRAIN_REPO] },
-  owner: null,
-  wheelhouse: null,
-  train: null,
-  demo: null,
-  releaseError: null,
+  ...real,
   windowStart: at(30 * 60),
-  prs: [...prs.map((p) => p === joining ? joinCard : p), ...cards],
+  prs,
   sessions,
   sources: { githubAt: at(0), localAt: at(0), githubError: null },
   registry: { builds, live, readAt: at(0) },
@@ -511,15 +427,5 @@ const demo: Snapshot = {
     checks: { estimates: 61, prs: 12, medianAbsSec: 70, p90AbsSec: 210, biasSec: -20 },
   },
 };
-const nextAt = at(-2);
-const opened: Pr = {
-  ...joining, title: joinCard.title, local: joinCard.local,
-  createdAt: at(-0.5), markers: [mark("opened", -0.5, "PR opened")], spans: [run("checks", -1)],
-};
-const after: Snapshot = {
-  ...demo, generatedAt: nextAt, sources: { githubAt: nextAt, localAt: nextAt, githubError: null },
-  prs: demo.prs.map((p) => p === joinCard ? opened : p),
-};
 writeFileSync(new URL("../public/demo-snapshot.json", import.meta.url), JSON.stringify(demo));
-writeFileSync(new URL("../public/demo-snapshot-next.json", import.meta.url), JSON.stringify(after));
-console.log(`${demo.prs.length} demo rows, ${sessions.length} sessions, 2 snapshots`);
+console.log(`${prs.length} demo PRs, ${sessions.length} sessions`);

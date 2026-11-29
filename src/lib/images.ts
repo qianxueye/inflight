@@ -1,9 +1,8 @@
 import type { ImageBuild, Registry } from "../model.ts";
-import { t } from "./i18n.ts";
 
 export type ImageState = "live" | "waiting" | "replaced";
 
-export const imageStateLabel = (state: ImageState): string => t(`image.${state}`);
+export const IMAGE_STATE_LABEL: Record<ImageState, string> = { live: "live", waiting: "not live yet", replaced: "replaced" };
 
 /**
  * Where a built image stands: what production runs now, built after what it runs (so it has not gone out yet, or its

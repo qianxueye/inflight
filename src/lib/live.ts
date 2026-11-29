@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { RefreshState, Snapshot } from "../model.ts";
 import type { StreamHealth } from "./freshness.ts";
-import { t } from "./i18n.ts";
 
 /**
  * `?demo`, or a build with VITE_INFLIGHT_DEMO=1 (the public demo site), shows the bundled demo snapshot with no live
@@ -9,7 +8,6 @@ import { t } from "./i18n.ts";
  */
 export const DEMO = import.meta.env.VITE_INFLIGHT_DEMO === "1" || new URLSearchParams(location.search).has("demo");
 const SNAPSHOT_URL = DEMO ? "/demo-snapshot.json" : "/snapshot.json";
-const DEMO_NEXT_URL = "/demo-snapshot-next.json";
 const STREAM_URL = "/api/stream";
 const REFRESH_URL = "/api/refresh";
 
@@ -23,22 +21,17 @@ export type LiveState = { snap: Snapshot | null; error: string | null; stream: S
 let state: LiveState = { snap: null, error: null, stream: DEMO ? null : { connected: false, lastHeardAt: null }, refresh: null };
 const listeners = new Set<() => void>();
 let stream: EventSource | null = null;
-let demoNext = true;
 
 function set(next: Partial<LiveState>): void {
   state = { ...state, ...next };
   for (const l of listeners) l();
 }
 
-async function readSnapshot(url: string): Promise<Snapshot> {
-  const r = await fetch(url, { cache: "no-store" });
-  if (!r.ok) throw new Error(t("live.snapshotFailed", { status: r.status }));
-  return (await r.json()) as Snapshot;
-}
-
 async function load(): Promise<void> {
   try {
-    set({ snap: await readSnapshot(SNAPSHOT_URL), error: null });
+    const r = await fetch(SNAPSHOT_URL, { cache: "no-store" });
+    if (!r.ok) throw new Error(`snapshot request failed: ${r.status}`);
+    set({ snap: (await r.json()) as Snapshot, error: null });
   } catch (e) {
     set({ error: String(e) });
   }
@@ -78,15 +71,8 @@ export const useLive = (): LiveState => useSyncExternalStore(subscribe, () => st
 
 /** Ask the server to re-read GitHub now; the new snapshot arrives through the stream like any other. */
 export async function refreshNow(): Promise<void> {
-  if (DEMO) {
-    const snap = await readSnapshot(demoNext ? DEMO_NEXT_URL : SNAPSHOT_URL);
-    demoNext = !demoNext;
-    set({ snap, error: null });
-    return;
-  }
   const r = await fetch(REFRESH_URL, { method: "POST" });
-  // 429: a refresh ran moments ago, so the board is already current.
-  if (!r.ok && r.status !== 429) throw new Error(t("live.refreshFailed", { status: r.status }));
+  if (!r.ok) throw new Error(`refresh failed: ${r.status}`);
   await load();
 }
 

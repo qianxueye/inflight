@@ -5,8 +5,9 @@
 	auto_https disable_redirects
 }
 
-# Forward raw TCP from the tailnet's :5199 to this listener. Caddy terminates TLS.
-{$INFLIGHT_HTTPS_HOST}:5443 {
+# Only tailscaled-handled ports receive tailnet traffic on this box, so tailscaled forwards raw TCP from the tailnet's
+# :5199 here (tailscale serve --tcp=5199 tcp://127.0.0.1:5443), the way :443 reaches Rex. Caddy terminates TLS.
+inflight.aryanranderiya.com:5443 {
 	bind 127.0.0.1
 	tls {
 		dns cloudflare {env.CLOUDFLARE_API_TOKEN}

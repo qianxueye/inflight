@@ -42,18 +42,12 @@
   /* Master's build: turquoise, so it reads apart from the blue deploy that follows it. */
   --build: #2dd4bf;
   --pr-open: #5fc88f;
-  /* Agents by model family: Claude orange, Codex green, Gemini red, DeepSeek blue, any other grey. */
-  --agent-claude: #d97757;
-  --agent-codex: #3fb984;
-  --agent-gemini: #e5484d;
-  --agent-deepseek: #4d6bfe;
-  --agent-other: #8b8b95;
   --pr-merged: #d27bff;
   --now: #ededf0;
 
   /* Local checks: a warm grey, so they never read as the agent's activity line. */
   --stage-local: #3d342b;
-  --stage-checks: #4b4f5e;
+  --stage-checks: #30323a;
   /* Solid fills, each stage's colour mixed into the bar's own surface: a see-through fill let the bar's outline show
      around every stage as if each had a border of its own. */
   --stage-ready: color-mix(in srgb, var(--pr-open) 13%, var(--rail));

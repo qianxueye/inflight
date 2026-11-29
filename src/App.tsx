@@ -3,18 +3,14 @@ import { DetailPanel } from "./components/DetailPanel.tsx";
 import { RunSheet } from "./components/RunSheet.tsx";
 import { Timeline } from "./components/Timeline.tsx";
 import { TopBar } from "./components/TopBar.tsx";
-import { buildRows, deploys, fitWindow, type GroupBy, groupRows, type OrderBy, type Row, summarize } from "./lib/derive.ts";
+import { buildRows, deploys, fitWindow, type GroupBy, groupRows, type OrderBy, summarize } from "./lib/derive.ts";
 import { SnapshotContext } from "./lib/context.ts";
 import { freshness, type StreamHealth } from "./lib/freshness.ts";
 import { DEMO, refreshNow, useLive, useWallClock } from "./lib/live.ts";
 import { timeSplit } from "./lib/time-split.ts";
-import { t } from "./lib/i18n.ts";
-import { localize } from "./lib/snapshot-text.ts";
-import { useLocale } from "./lib/use-locale.ts";
 import { loadViewPrefs, saveViewPrefs } from "./lib/view-prefs.ts";
 import { HOUR, makeScale, MINUTE, ms } from "./lib/time.ts";
-import { TRAIN_REPO, repoId } from "./lib/pipeline.ts";
-import type { PrKey, RefreshState, Snapshot } from "./model.ts";
+import type { RefreshState, Snapshot } from "./model.ts";
 
 /** On load the board shows this much history, so a second display needs no scrolling. */
 const MIN_PX_PER_MIN = 0.3;
@@ -31,17 +27,8 @@ const SAVED_VIEW = DEMO ? null : loadViewPrefs();
 const gutterWidth = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--gutter"));
 const clampZoom = (z: number) => Math.min(MAX_PX_PER_MIN, Math.max(MIN_PX_PER_MIN, z));
 
-const ALL = "all";
-
-/** "All", then every repository that has a row: the train repository first, then by name. */
-function projectChoices(rows: Row[]): Record<string, string> {
-  const repos = new Map(rows.map((r) => [repoId(r.pr.repo), r.pr.repo]));
-  const ids = [...repos.keys()].sort((a, b) => Number(b === repoId(TRAIN_REPO)) - Number(a === repoId(TRAIN_REPO)) || a.localeCompare(b));
-  return Object.fromEntries([[ALL, t("app.all")], ...ids.map((id) => [id, repos.get(id)!])]);
-}
-
 interface OpenRun {
-  pr: PrKey;
+  pr: number;
   spanStart: string;
 }
 
@@ -50,22 +37,17 @@ function Board({ snap, stream, refresh, loadError, onRefresh }: { snap: Snapshot
   const clock = useWallClock();
   // A demo snapshot is frozen at the moment it was made; judge its freshness by that moment, not today.
   const fresh = freshness(snap, stream, DEMO ? now : clock, loadError);
-  const [project, setProject] = useState<string>(SAVED_VIEW?.project ?? ALL);
+  const split = useMemo(() => timeSplit(snap.prs, now), [snap, now]);
   const [pxPerMin, setPxPerMin] = useState<number | null>(SAVED_VIEW ? clampZoom(SAVED_VIEW.pxPerMin) : null);
   const [group, setGroup] = useState<GroupBy>(SAVED_VIEW?.group ?? "stage");
   const [order, setOrder] = useState<OrderBy>(SAVED_VIEW?.order ?? "merge");
-  const [selected, setSelected] = useState<PrKey | null>(null);
+  const [selected, setSelected] = useState<number | null>(null);
   const [run, setRun] = useState<OpenRun | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   // A saved view reopens at the same distance before now; otherwise the first fit below places it.
   const anchor = useRef<{ t: number; offset: number } | null>(SAVED_VIEW ? { t: now - SAVED_VIEW.leftBeforeNowMs, offset: 0 } : null);
 
-  const allRows = useMemo(() => buildRows(snap, now), [snap, now]);
-  const projects = useMemo(() => projectChoices(allRows), [allRows]);
-  // A saved project with no rows now shows everything rather than an empty board.
-  const shown = projects[project] ? project : ALL;
-  const rows = useMemo(() => (shown === ALL ? allRows : allRows.filter((r) => repoId(r.pr.repo) === shown)), [allRows, shown]);
-  const split = useMemo(() => timeSplit(rows.map((r) => r.pr), now), [rows, now]);
+  const rows = useMemo(() => buildRows(snap, now), [snap, now]);
   const groups = useMemo(() => groupRows(rows, now, group, order), [rows, now, group, order]);
   const summary = useMemo(() => summarize(rows), [rows]);
   const deployMarks = useMemo(() => deploys(rows), [rows]);
@@ -100,7 +82,7 @@ function Board({ snap, stream, refresh, loadError, onRefresh }: { snap: Snapshot
     const el = scrollRef.current;
     if (!el || pxPerMin === null || DEMO) return;
     const left = scale.start + (el.scrollLeft / pxPerMin) * MINUTE;
-    saveViewPrefs({ pxPerMin, leftBeforeNowMs: now - left, scrollTop: el.scrollTop, group, order, project });
+    saveViewPrefs({ pxPerMin, leftBeforeNowMs: now - left, scrollTop: el.scrollTop, group, order });
   });
   useEffect(() => {
     const el = scrollRef.current;
@@ -117,7 +99,7 @@ function Board({ snap, stream, refresh, loadError, onRefresh }: { snap: Snapshot
     };
   }, []);
   // Grouping and ordering change no scroll position, so they save on their own.
-  useEffect(() => saveView(), [group, order, project]);
+  useEffect(() => saveView(), [group, order]);
 
   const zoomAt = useCallback(
     (factor: number, clientX?: number) => {
@@ -151,19 +133,18 @@ function Board({ snap, stream, refresh, loadError, onRefresh }: { snap: Snapshot
     if (el) el.scrollLeft = scale.x(now) - (el.clientWidth - gutterWidth() - END_LABEL_PX) * nowAt;
   }, [now, scale, nowAt]);
 
-  const jump = useCallback((pr: PrKey | null) => {
-    const key = rows.find((r) => r.pr.key === pr)?.pr.rowKey ?? null;
-    setSelected(key);
-    if (key !== null) scrollRef.current?.querySelector(`[data-pr="${CSS.escape(key)}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [rows]);
-  const toggle = useCallback((pr: PrKey) => setSelected((cur) => (cur === pr ? null : pr)), []);
-  const openRun = useCallback((pr: PrKey, spanStart: string) => setRun({ pr, spanStart }), []);
+  const jump = useCallback((pr: number | null) => {
+    setSelected(pr);
+    if (pr !== null) scrollRef.current?.querySelector(`[data-pr="${pr}"]`)?.scrollIntoView({ block: "nearest" });
+  }, []);
+  const toggle = useCallback((pr: number) => setSelected((cur) => (cur === pr ? null : pr)), []);
+  const openRun = useCallback((pr: number, spanStart: string) => setRun({ pr, spanStart }), []);
 
   const onKey = useEffectEvent((e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || !ordered.length) return;
-      const i = ordered.findIndex((r) => r.pr.rowKey === selected);
-      if (e.key === "j" || e.key === "ArrowDown") jump(ordered[Math.min(ordered.length - 1, i + 1)].pr.key);
-      else if (e.key === "k" || e.key === "ArrowUp") jump(ordered[Math.max(0, i - 1)].pr.key);
+      const i = ordered.findIndex((r) => r.pr.number === selected);
+      if (e.key === "j" || e.key === "ArrowDown") jump(ordered[Math.min(ordered.length - 1, i + 1)].pr.number);
+      else if (e.key === "k" || e.key === "ArrowUp") jump(ordered[Math.max(0, i - 1)].pr.number);
       else if (e.key === "Escape") {
         if (run) setRun(null);
         else jump(null);
@@ -180,8 +161,8 @@ function Board({ snap, stream, refresh, loadError, onRefresh }: { snap: Snapshot
     return () => window.removeEventListener("keydown", listener);
   }, []);
 
-  const selectedRow = rows.find((r) => r.pr.rowKey === selected);
-  const runPr = run ? rows.find((r) => r.pr.key === run.pr)?.pr : undefined;
+  const selectedRow = rows.find((r) => r.pr.number === selected);
+  const runPr = run ? rows.find((r) => r.pr.number === run.pr)?.pr : undefined;
   const runSpan = runPr?.spans.find((s) => s.start === run?.spanStart);
   return (
     <SnapshotContext.Provider value={snap}>
@@ -191,11 +172,6 @@ function Board({ snap, stream, refresh, loadError, onRefresh }: { snap: Snapshot
         wall={clock}
         refresh={refresh}
         registry={snap.registry}
-        owner={snap.owner}
-        wheelhouse={snap.wheelhouse ?? null}
-        demoNote={snap.demo?.error ?? null}
-        trainPaused={snap.train?.paused ?? false}
-        boardIssue={snap.train?.boardIssue ?? null}
         split={split}
         accuracy={snap.accuracy}
         fresh={fresh}
@@ -206,10 +182,6 @@ function Board({ snap, stream, refresh, loadError, onRefresh }: { snap: Snapshot
         onZoom={zoomAt}
         onNow={toNow}
         onJump={jump}
-        project={shown}
-        train={shown === ALL || shown === repoId(TRAIN_REPO)}
-        projects={projects}
-        onProject={setProject}
         onRefresh={onRefresh}
       />
       <Timeline
@@ -232,10 +204,7 @@ function Board({ snap, stream, refresh, loadError, onRefresh }: { snap: Snapshot
 
 export default function App() {
   const { snap, error, stream, refresh } = useLive();
-  const locale = useLocale();
-  // A new language gives a new snapshot object, so every view derived from it is worded again.
-  const worded = useMemo(() => snap && { locale, snap: localize(snap) }, [snap, locale]);
-  if (error && !worded) return <div className="boot tone-danger">{error}</div>;
-  if (!worded) return <div className="boot">{t("app.loading")}</div>;
-  return <Board snap={worded.snap} stream={stream} refresh={refresh} loadError={error} onRefresh={refreshNow} />;
+  if (error && !snap) return <div className="boot tone-danger">{error}</div>;
+  if (!snap) return <div className="boot">Loading</div>;
+  return <Board snap={snap} stream={stream} refresh={refresh} loadError={error} onRefresh={refreshNow} />;
 }

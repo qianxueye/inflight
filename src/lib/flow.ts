@@ -1,4 +1,4 @@
-import type { Lane, Outcome, Snapshot, Span, WorkflowJob } from "../model.ts";
+import type { Lane, Outcome, Span, WorkflowJob } from "../model.ts";
 import { ms } from "./time.ts";
 
 export type NodeStatus = Outcome | "pending";
@@ -44,8 +44,6 @@ function matchScore(name: string, bases: string[]): number {
     if (name === base) return 100;
     if (name.startsWith(`${base} / `)) best = Math.max(best, 96);
     else if (name.startsWith(`${base} (`)) best = Math.max(best, 88);
-    // A name that ends in an expression ("pytest shard ${{ matrix.shard }}") keeps only its literal start as the base.
-    else if (name.startsWith(`${base} `)) best = Math.max(best, 80);
   }
   return best;
 }
@@ -108,10 +106,6 @@ export function remainingFor(history: number[], elapsedMs: number): number {
   return Math.max(MIN_REMAINING_MS, elapsedMs * BEYOND_HISTORY_SHARE);
 }
 
-/** A run's flow from the job graph and job history of its own repository and workflow. */
-export const flowOf = (span: Span, snap: Pick<Snapshot, "workflows" | "jobDurations">, now: number): Flow =>
-  buildFlow(span, snap.workflows[span.history ?? ""] ?? [], snap.jobDurations[span.history ?? ""] ?? {}, now);
-
 export function buildFlow(span: Span, workflow: WorkflowJob[], jobDurations: Record<string, number[]>, now: number): Flow {
   const running = span.end === null;
   const groups: Group[] = [];
@@ -134,12 +128,7 @@ export function buildFlow(span: Span, workflow: WorkflowJob[], jobDurations: Rec
       if (s > score) [best, score] = [g, s];
     }
     if (best) best.jobs.push(lane);
-    else {
-      // A job the workflow does not declare gets a group of its own, which later lanes are matched against too.
-      const id = `job:${lane.name}`;
-      groups.push({ id, label: lane.name, needs: [], gated: false, jobs: [lane] });
-      basesOf.set(id, [lane.name]);
-    }
+    else groups.push({ id: `job:${lane.name}`, label: lane.name, needs: [], gated: false, jobs: [lane] });
   }
 
   // A finished run shows what ran; a live one also shows what is still to come, unless it never runs on this event

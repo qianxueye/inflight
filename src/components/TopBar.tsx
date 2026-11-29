@@ -1,46 +1,19 @@
 import { Button, Dropdown, Label, Popover, Tooltip } from "@heroui/react";
 import { AlertCircleIcon, MinusSignIcon, PlusSignIcon, Globe02Icon, SlidersHorizontalIcon } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import type { Key } from "react";
-import { groupLabels, type GroupBy, orderLabels, type OrderBy, type NeedYou, type Summary } from "../lib/derive.ts";
+import { GROUP_LABEL, type GroupBy, ORDER_LABEL, type OrderBy, type Summary } from "../lib/derive.ts";
 import type { Freshness } from "../lib/freshness.ts";
-import { getLocale, type Locale, setLocale, t } from "../lib/i18n.ts";
 import type { TimeSplit } from "../lib/time-split.ts";
-import { BOARD_PIPELINE, TRAIN_REPO, repoId } from "../lib/pipeline.ts";
 import { formatClock, formatEta, formatIn } from "../lib/time.ts";
-import type { Accuracy, BoardIssue, OwnerDecisions, PrKey, RefreshState, Registry, WheelhouseState } from "../model.ts";
+import type { Accuracy, RefreshState, Registry } from "../model.ts";
 import { LiveImages } from "./ImageList.tsx";
 import { RefreshButton } from "./RefreshButton.tsx";
 import { Hint } from "./Text.tsx";
 import { Tip } from "./Tips.tsx";
-import { AccuracyChip, FreshnessStamp, OwnerChip, PrList, TimeSplitChip, WheelhouseChip } from "./TopBarStats.tsx";
+import { AccuracyChip, FreshnessStamp, PrList, TimeSplitChip } from "./TopBarStats.tsx";
 import "./TopBar.css";
 
 const NEXT_SHOWN = 3;
-const TRAIN_ID = repoId(TRAIN_REPO);
-/** Each language named in itself, so the switch reads the same whichever is on. */
-const LANGUAGE_NAME: Record<Locale, string> = { en: "EN", "zh-CN": "中文" };
-
-const boardIssueText = (i: BoardIssue): string =>
-  i.kind === "missing" ? t("topbar.boardMissing") : i.kind === "stale" ? t("topbar.boardStale", { minutes: i.minutes }) : t("topbar.boardUnreadable", { detail: i.detail });
-
-/** One chip of the PRs that wait on a person, with the reasons behind the count. */
-function NeedsChip({ needs, label, title, none, lead, hideAtZero = false }: { needs: NeedYou; label: string; title: (n: number) => string; none: string; lead: string; hideAtZero?: boolean }) {
-  const { ready, failing, review, held } = needs;
-  const n = ready + failing + review + held;
-  if (!n && hideAtZero) return null;
-  const parts = [held && t("topbar.needs.held", { n: held }), ready && t("topbar.needs.ready", { n: ready }), failing && t("topbar.needs.failing", { n: failing }), review && t("topbar.needs.review", { n: review })].filter(Boolean);
-  return (
-    <Hint
-      className={`tb-block tb-needs${n ? "" : " calm"}`}
-      content={<Tip wide title={n ? title(n) : none} lead={lead} list={needs.prs.length ? [<PrList key="prs" prs={needs.prs} />] : undefined} />}
-    >
-      <AlertCircleIcon size={16} />
-      <span className="tb-n num">{n}</span>
-      <span className="tb-label">{label}</span>
-      {parts.length > 0 && <span className="tb-sub">{parts.join(" · ")}</span>}
-    </Hint>
-  );
-}
 
 interface Props {
   summary: Summary;
@@ -49,13 +22,6 @@ interface Props {
   wall: number;
   refresh: RefreshState | null;
   registry: Registry;
-  owner: OwnerDecisions | null;
-  wheelhouse: WheelhouseState | null;
-  /** Why the Demo host could not be read, when it could not. */
-  demoNote: string | null;
-  trainPaused: boolean;
-  /** Why the merge queue's state file is not in use, when it is not. */
-  boardIssue: BoardIssue | null;
   split: TimeSplit;
   accuracy: Accuracy;
   fresh: Freshness;
@@ -65,18 +31,14 @@ interface Props {
   onOrder: (o: OrderBy) => void;
   onZoom: (factor: number) => void;
   onNow: () => void;
-  onJump: (pr: PrKey) => void;
-  /** "all", or the repository id shown alone; `projects` names each choice. */
-  project: string;
-  projects: Record<string, string>;
-  /** The board shows the train repository's PRs, so the train, the Demo and the Owner's ledger have a place in the bar. */
-  train: boolean;
-  onProject: (p: string) => void;
+  onJump: (pr: number) => void;
   onRefresh: () => Promise<void>;
 }
 
-function Choice<T extends string>({ label, value, options, onChange, bare = false }: { label: string; value: T; options: Record<T, string>; onChange: (v: T) => void; bare?: boolean }) {
-  const menu = (
+function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: Record<T, string>; onChange: (v: T) => void }) {
+  return (
+    <div className="display-row">
+      <Label>{label}</Label>
       <Dropdown>
         <Button size="sm" variant="tertiary">
           {options[value]}
@@ -97,62 +59,46 @@ function Choice<T extends string>({ label, value, options, onChange, bare = fals
           </Dropdown.Menu>
         </Dropdown.Popover>
       </Dropdown>
-  );
-  if (bare) return menu;
-  return (
-    <div className="display-row">
-      <Label>{label}</Label>
-      {menu}
     </div>
   );
 }
 
-export function TopBar({ summary, now, wall, refresh, registry, owner, wheelhouse, demoNote, trainPaused, boardIssue, split, accuracy, fresh, group, order, onGroup, onOrder, onZoom, onNow, onJump, project, projects, onProject, train, onRefresh }: Props) {
+export function TopBar({ summary, now, wall, refresh, registry, split, accuracy, fresh, group, order, onGroup, onOrder, onZoom, onNow, onJump, onRefresh }: Props) {
+  const { ready, failing, review } = summary.needYou;
+  const needs = ready + failing + review;
+  const parts = [ready && `${ready} to queue`, failing && `${failing} failing, nobody fixing`, review && `${review} in review`].filter(Boolean);
   return (
     <header className="topbar">
-      {train && <NeedsChip needs={summary.needYou} label={t("topbar.coordinator")} title={(n) => t("topbar.coordinatorTitle", { n })} none={t("topbar.coordinatorNone")} lead={t("topbar.coordinatorLead")} />}
-      {project !== TRAIN_ID && (
-        <NeedsChip
-          needs={summary.otherNeedYou}
-          label={train ? t("topbar.otherNeeds") : t("topbar.needs")}
-          title={(n) => (train ? t("topbar.otherNeedsTitle", { n }) : t("topbar.needsTitle", { n }))}
-          none={train ? t("topbar.otherNeedsNone") : t("topbar.needsNone")}
-          lead={t("topbar.personLead")}
-          hideAtZero={train}
-        />
-      )}
-
-      {/* Without a deploy after merge nothing is ever on its way live; only the checks estimates' score is left. */}
-      {train && <OwnerChip owner={owner} />}
-      <WheelhouseChip wheelhouse={wheelhouse} />
-
-      {train && boardIssue && (
-        <Hint className="tb-block tb-needs" content={<Tip title={t("topbar.boardUnavailable")} lead={t("topbar.boardUnavailableLead")} />}>
-          <AlertCircleIcon size={16} />
-          <span className="tb-label">{boardIssueText(boardIssue)}</span>
-        </Hint>
-      )}
-
-      {train && trainPaused && (
-        <Hint className="tb-block tb-needs" content={<Tip title={t("status.queuePaused")} lead={t("topbar.pausedLead")} />}>
-          <AlertCircleIcon size={16} />
-          <span className="tb-label">{t("status.queuePaused")}</span>
-        </Hint>
-      )}
+      <Hint
+        className={`tb-block tb-needs${needs ? "" : " calm"}`}
+        content={
+          <Tip
+            wide
+            title={needs ? `${needs} ${needs === 1 ? "PR needs" : "PRs need"} you` : "Nothing needs you"}
+            lead="PRs only a person can move: green but not in the merge queue, failing with no agent on them, or holding unresolved review threads."
+            list={summary.needYou.prs.length ? [<PrList key="prs" prs={summary.needYou.prs} />] : undefined}
+          />
+        }
+      >
+        <AlertCircleIcon size={16} />
+        <span className="tb-n num">{needs}</span>
+        <span className="tb-label">{needs === 1 ? "needs you" : "need you"}</span>
+        {parts.length > 0 && <span className="tb-sub">{parts.join(" · ")}</span>}
+      </Hint>
 
       <div className="tb-block tb-next">
         <Globe02Icon size={16} />
-        <span className="tb-label">{t(BOARD_PIPELINE.deployAfterMerge ? "topbar.nextLive" : "topbar.nextMerge")}</span>
+        <span className="tb-label">Next live</span>
         <AccuracyChip accuracy={accuracy} />
-          {summary.next.length === 0 && <span className="tb-sub">{t("topbar.nothingNext")}</span>}
+          {summary.next.length === 0 && <span className="tb-sub">nothing on its way</span>}
         {summary.next.slice(0, NEXT_SHOWN).map((n) => (
           <Tooltip key={n.pr} delay={200} closeDelay={0}>
             <Button size="sm" variant="ghost" className="tb-next-item" onPress={() => onJump(n.pr)}>
-              <span className="num">{n.ref}</span>
+              <span className="num">#{n.pr}</span>
               <span className="num tb-at">{formatIn(n.at, now)}</span>
             </Button>
             <Tooltip.Content placement="bottom" className="max-w-xl break-normal text-sm">
-              <Tip title={n.title} state={n.stage} facts={[[t(BOARD_PIPELINE.deployAfterMerge ? "topbar.live" : "topbar.merge"), formatEta(n.at, now)]]} hint={t("topbar.jumpHint")} />
+              <Tip title={n.title} state={n.stage} facts={[["Live", formatEta(n.at, now)]]} hint="Click to jump to the row" />
             </Tooltip.Content>
           </Tooltip>
         ))}
@@ -163,50 +109,44 @@ export function TopBar({ summary, now, wall, refresh, registry, owner, wheelhous
         content={
           <Tip
             wide
-            title={t("topbar.landedTitle", { n: summary.landed })}
-            lead={t(BOARD_PIPELINE.deployAfterMerge ? "topbar.landedLead.deploy" : train ? "topbar.landedLead.train" : "topbar.landedLead.plain")}
+            title={`${summary.landed} landed`}
+            lead="PRs merged in the window, newest first: live in production, or merged with nothing to deploy where it says so."
             list={[<PrList key="prs" prs={summary.landedPrs} />]}
-            sections={!train ? undefined : [
-              registry.live.length
-                ? { title: t(BOARD_PIPELINE.deployAfterMerge ? "topbar.productionRuns" : "topbar.demoRuns"), body: <LiveImages live={registry.live} /> }
-                : { title: "Demo", body: <div className="tip-dim">{demoNote ?? t("topbar.notRead")}</div> },
-            ]}
+            sections={registry.live.length ? [{ title: "Production runs now", body: <LiveImages live={registry.live} /> }] : undefined}
           />
         }
       >
         <span className="tb-n num">{summary.landed}</span>
-        <span className="tb-label">{t("topbar.landed")}</span>
-        {summary.lastDeploy && <span className="tb-sub num">{t("summary.lastDeploy", { at: formatClock(summary.lastDeploy) })}</span>}
+        <span className="tb-label">landed</span>
+        {summary.lastDeploy && <span className="tb-sub num">last deploy {formatClock(summary.lastDeploy)}</span>}
       </Hint>
 
-      <TimeSplitChip split={split} train={train} />
+      <TimeSplitChip split={split} />
 
       <div className="tb-controls">
-        <Choice label={t("topbar.project")} value={project} options={projects} onChange={onProject} bare />
         <Popover>
           <Button size="sm" variant="tertiary">
             <SlidersHorizontalIcon size={15} />
-            {t("topbar.display")}
+            Display
           </Button>
           <Popover.Content placement="bottom end" className="display-pop">
             <Popover.Dialog>
-              <Choice label={t("topbar.grouping")} value={group} options={groupLabels()} onChange={onGroup} />
-              <Choice label={t("topbar.ordering")} value={order} options={orderLabels()} onChange={onOrder} />
+              <Choice label="Grouping" value={group} options={GROUP_LABEL} onChange={onGroup} />
+              <Choice label="Ordering" value={order} options={ORDER_LABEL} onChange={onOrder} />
             </Popover.Dialog>
           </Popover.Content>
         </Popover>
-        <Button size="sm" variant="tertiary" isIconOnly aria-label={t("topbar.zoomOut")} onPress={() => onZoom(1 / 1.4)}>
+        <Button size="sm" variant="tertiary" isIconOnly aria-label="Zoom out" onPress={() => onZoom(1 / 1.4)}>
           <MinusSignIcon size={15} />
         </Button>
-        <Button size="sm" variant="tertiary" isIconOnly aria-label={t("topbar.zoomIn")} onPress={() => onZoom(1.4)}>
+        <Button size="sm" variant="tertiary" isIconOnly aria-label="Zoom in" onPress={() => onZoom(1.4)}>
           <PlusSignIcon size={15} />
         </Button>
         <Button size="sm" variant="tertiary" onPress={onNow}>
-          {t("topbar.now")}
+          Now
         </Button>
         <RefreshButton refresh={refresh} wall={wall} onRefresh={onRefresh} />
         <FreshnessStamp fresh={fresh} now={now} />
-        <Choice label={t("topbar.language")} value={getLocale()} options={LANGUAGE_NAME} onChange={setLocale} bare />
       </div>
     </header>
   );

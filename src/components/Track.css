@@ -37,28 +37,6 @@
 .seg:hover {
   filter: brightness(1.3);
 }
-/* A Codex round: the branch's own hue with diagonal stripes, so one branch keeps one colour from card to PR. */
-.codex-span {
-  --branch: oklch(0.74 0.12 var(--branch-hue, 150));
-  --stripes: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--branch) 40%, transparent) 4px 6px);
-  --pill-fill: color-mix(in srgb, var(--branch) 24%, var(--rail)) !important;
-  background-color: var(--pill-fill) !important;
-  background-image: var(--stripes);
-  color: var(--text) !important;
-}
-.codex-span.seg-pill {
-  background-color: transparent !important;
-  background-image: none;
-}
-.codex-span .pill-done {
-  background-image: var(--stripes);
-}
-.codex-span-dim {
-  opacity: 0.65;
-}
-.codex-span .seg-label {
-  font-weight: 500;
-}
 /* A run you can open: on hover it brightens with a ring in its own colour, so it reads as clickable without a white
    frame around it. */
 .seg.openable {
@@ -79,12 +57,6 @@
   box-shadow: inset 0 0 0 1px var(--hairline-strong);
   color: var(--text-4) !important;
 }
-/* Cancelled by the train on purpose: the run was handed over, so it takes the queue stage's fill, not a failure's or a cancel's grey. */
-.seg-handed {
-  background: var(--stage-queue) !important;
-  box-shadow: none;
-  color: var(--text-3) !important;
-}
 /* A stage still in progress is one pill: ProgressPill draws its solid and dithered halves inside, so the pill itself
    carries no fill, sheen or ring of its own. */
 .seg.seg-pill {
@@ -97,20 +69,12 @@
   font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
-  /* A bar that starts before the visible range keeps its label at the range's left edge. */
-  position: sticky;
-  left: var(--gutter);
 }
 .history .seg-label {
   font-size: 12px;
 }
 
 /* Sitting in the merge queue with nothing building it: the queue's colour, faint, so the wait itself is visible. */
-.seg-gap {
-  background: color-mix(in srgb, var(--text-3) 16%, var(--rail));
-  color: var(--text-2);
-  justify-content: center;
-}
 .seg-wait {
   background: var(--stage-wait);
   color: color-mix(in srgb, var(--queue) 80%, var(--text-3));
@@ -122,7 +86,6 @@
   position: absolute;
   top: var(--rail-top);
   height: var(--rail-h);
-  pointer-events: none;
 }
 .proj-part {
   position: absolute;
@@ -131,7 +94,6 @@
   display: flex;
   align-items: center;
   overflow: hidden;
-  pointer-events: auto;
   border: 1.5px dashed color-mix(in srgb, currentColor 65%, transparent);
   border-radius: 6px;
   background: color-mix(in srgb, currentColor 12%, transparent);
@@ -246,7 +208,7 @@
   top: calc(var(--rail-top) + var(--rail-h) + 7px);
   height: 3px;
   border-radius: 2px;
-  background: color-mix(in srgb, var(--agent, var(--text-3)) 55%, transparent);
+  background: var(--text-3);
 }
 .activity::before {
   content: "";
@@ -254,7 +216,7 @@
   inset: -5px 0;
 }
 .activity-live {
-  background: var(--agent, var(--text));
+  background: var(--text);
 }
 .local-run {
   position: absolute;
@@ -303,37 +265,4 @@
 /* A pill already has its outline; the clickable ring would draw a second one around it. */
 .seg.openable.seg-pill:hover {
   box-shadow: none;
-}
-
-/* Held or dropped by the merge train: the wait for the coordinator, in the held section's amber. */
-.seg-held {
-  background: color-mix(in srgb, var(--attention) 12%, var(--rail));
-  color: color-mix(in srgb, var(--attention) 85%, var(--text-3));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--attention) 26%, transparent);
-}
-
-/* A row with local work: PR stages on the upper half of the rail, Codex rounds on the lower half; the row keeps its height. */
-.track-split .seg:not(.codex-span),
-.track-split .proj-part {
-  height: calc(var(--rail-h) / 2 - 1px);
-  align-items: flex-start;
-}
-.track-split .projection {
-  height: calc(var(--rail-h) / 2 - 1px);
-}
-.track-split .codex-span {
-  top: calc(var(--rail-top) + var(--rail-h) / 2 + 1px);
-  height: calc(var(--rail-h) / 2 - 1px);
-  border-radius: 5px;
-}
-.track-split .seg .seg-label,
-.track-split .pill-rest-label,
-.track-split .proj-label {
-  font-size: 9px;
-  line-height: calc(var(--rail-h) / 2 - 1px);
-}
-.track-split .pill-label {
-  position: absolute;
-  bottom: auto;
-  height: 100%;
 }

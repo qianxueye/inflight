@@ -1,35 +1,22 @@
-import { getLocale, type Locale, t } from "./i18n.ts";
-
 export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
 
 export const ms = (iso: string): number => Date.parse(iso);
 
-const formats = new Map<Locale, { clock: Intl.DateTimeFormat; day: Intl.DateTimeFormat }>();
-function formatsOf(locale: Locale) {
-  let f = formats.get(locale);
-  if (!f) {
-    f = {
-      clock: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
-      day: new Intl.DateTimeFormat(locale, locale === "zh-CN" ? { month: "long", day: "numeric", weekday: "short" } : { weekday: "short", day: "numeric", month: "short" }),
-    };
-    formats.set(locale, f);
-  }
-  return f;
-}
+const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const day = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short" });
 
-export const formatClock = (at: number): string => formatsOf(getLocale()).clock.format(at);
-export const formatDay = (at: number): string => formatsOf(getLocale()).day.format(at);
+export const formatClock = (t: number): string => clock.format(t);
+export const formatDay = (t: number): string => day.format(t);
 
 /** "45s", "14m", "1h 05m": durations read at a glance, never with decimals. */
 export function formatDuration(msValue: number): string {
   const s = Math.max(0, Math.round(msValue / 1000));
-  if (s < 60) return t("time.seconds", { n: s });
+  if (s < 60) return `${s}s`;
   const m = Math.round(s / 60);
-  if (m < 60) return t("time.minutes", { n: m });
+  if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
-  if (h >= 48) return t("time.days", { d: Math.floor(h / 24), h: h % 24 });
-  return t("time.hours", { h, m: String(m % 60).padStart(2, "0") });
+  return `${h}h ${String(m % 60).padStart(2, "0")}m`;
 }
 
 export interface Scale {
@@ -51,18 +38,11 @@ export function tickStep(pxPerMin: number): number {
   return 240 * MINUTE;
 }
 
-/** A duration inside a timeline bar, where width is short: whole minutes take the short unit. */
-export function formatSpan(msValue: number): string {
-  const s = Math.max(0, Math.round(msValue / 1000));
-  const m = Math.round(s / 60);
-  return s >= 60 && m < 60 ? t("time.minutesShort", { n: m }) : formatDuration(msValue);
-}
-
 /** "in 4m", "in 1h 05m": how far away an estimate is, which a glance needs more than the clock time. */
 export function formatIn(at: number, now: number): string {
   const d = at - now;
-  if (d < 60_000) return t("time.soon");
-  return t("time.in", { d: formatDuration(d) });
+  if (d < 60_000) return "any minute";
+  return `in ${formatDuration(d)}`;
 }
 
 /** Every estimate on the board reads the same way: how long from now, then the clock time. */

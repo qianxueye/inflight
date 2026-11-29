@@ -1,9 +1,7 @@
-import { ArrowDown01Icon, Globe02Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
-import { memo, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { Disclosure } from "@heroui/react";
+import { Globe02Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
+import { memo, type RefObject, useState } from "react";
 import type { Deploy, Group, Row } from "../lib/derive.ts";
-import { WORK_STAGES, workStage } from "../lib/local-work.ts";
-import type { PrKey } from "../model.ts";
-import { t } from "../lib/i18n.ts";
 import { formatClock, formatDay, HOUR, type Scale, tickStep } from "../lib/time.ts";
 import { StatusIcon, ToolIcon } from "./icons.tsx";
 import { Hint } from "./Text.tsx";
@@ -17,10 +15,10 @@ interface Props {
   deploys: Deploy[];
   scale: Scale;
   now: number;
-  selected: PrKey | null;
+  selected: number | null;
   showState: boolean;
-  onSelect: (pr: PrKey) => void;
-  onOpenRun: (pr: PrKey, spanStart: string) => void;
+  onSelect: (pr: number) => void;
+  onOpenRun: (pr: number, spanStart: string) => void;
   scrollRef: RefObject<HTMLDivElement | null>;
   /** The data is out of date; the board dims so it never passes for live. */
   stale: boolean;
@@ -46,7 +44,7 @@ function Axis({ scale, now, deploys }: { scale: Scale; now: number; deploys: Dep
           key={d.at}
           content={<DeployTip deploy={d} />}
           className="deploy-mark"
-          aria-label={t("timeline.deployAt", { at: formatClock(d.at) })}
+          aria-label={`Deploy at ${formatClock(d.at)}`}
           style={{ left: scale.x(d.at) }}
           onClick={() => window.open(d.url, "_blank", "noreferrer")}
         >
@@ -97,7 +95,7 @@ function SectionTitle({ group }: { group: Group }) {
         </Hint>
       )}
       {/* Icon and title read from the left edge; the fold control sits at the column's right end, out of their way. */}
-      <ArrowDown01Icon className="chev" size={16} aria-hidden="true" />
+      <Disclosure.Indicator className="chev" />
     </span>
   );
 }
@@ -105,105 +103,43 @@ function SectionTitle({ group }: { group: Group }) {
 interface RowProps {
   row: Row;
   history: boolean;
-  hidden: boolean;
   selected: boolean;
   showState: boolean;
   stackAbove: boolean;
   stackBelow: boolean;
   scale: Scale;
   now: number;
-  onSelect: (pr: PrKey) => void;
-  onOpenRun: (pr: PrKey, spanStart: string) => void;
+  onSelect: (pr: number) => void;
+  onOpenRun: (pr: number, spanStart: string) => void;
 }
 
-const rowId = (key: string) => `timeline-row-${encodeURIComponent(key)}`;
-
-const BoardRow = memo(function BoardRow({ row, history, hidden, selected, showState, stackAbove, stackBelow, scale, now, onSelect, onOpenRun }: RowProps) {
-  const { pr } = row;
-  const stage = workStage(row);
+const BoardRow = memo(function BoardRow({ row, history, selected, showState, stackAbove, stackBelow, scale, now, onSelect, onOpenRun }: RowProps) {
   return (
     <div
-      id={rowId(pr.rowKey)}
-      data-pr={pr.rowKey}
-      data-local={pr.branchOnly ? "" : undefined}
-      data-stage={stage === null ? -1 : WORK_STAGES.indexOf(stage)}
-      className={`row${history ? " row-history" : ""}${selected ? " selected" : ""}`}
-      hidden={hidden}
+      data-pr={row.pr.number}
+      className={`row${selected ? " selected" : ""}`}
       role="button"
       tabIndex={0}
       aria-pressed={selected}
-      onClick={() => onSelect(pr.rowKey)}
+      onClick={() => onSelect(row.pr.number)}
       onKeyDown={(e) => {
-        if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+        if (e.key !== "Enter" && e.key !== " ") return;
         e.preventDefault();
-        onSelect(pr.rowKey);
+        onSelect(row.pr.number);
       }}
     >
       <div className="gutter">
         <RowLabel row={row} history={history} showState={showState} stackAbove={stackAbove} stackBelow={stackBelow} />
       </div>
-      <Track row={row} stage={stage} scale={scale} now={now} history={history} onOpenRun={onOpenRun} />
+      <Track row={row} scale={scale} now={now} history={history} onOpenRun={onOpenRun} />
     </div>
   );
 });
 
 const sameStack = (a: Row | undefined, b: Row | undefined) => Boolean(a?.stack && b?.stack && a.stack.root === b.stack.root);
 
-interface RowPosition {
-  top: number | null;
-  local: boolean;
-  stage: number;
-}
-
-function advanceRows(body: HTMLDivElement, previous: Map<string, RowPosition>): Map<string, RowPosition> {
-  const positions = new Map<string, RowPosition>();
-  const rows = [...body.querySelectorAll<HTMLDivElement>(":scope > [data-pr]")].map((node) => {
-    const key = node.dataset.pr!;
-    const next = { top: node.hidden ? null : node.offsetTop, local: node.hasAttribute("data-local"), stage: Number(node.dataset.stage) };
-    positions.set(key, next);
-    const old = previous.get(key);
-    const joined = old?.local === true && !next.local;
-    return { node, old, next, joined, advanced: old !== undefined && next.stage > old.stage };
-  });
-  if (!rows.some((r) => r.joined || r.advanced) || matchMedia("(prefers-reduced-motion: reduce)").matches) return positions;
-
-  const motions = new Map<HTMLElement, { transform?: string; opacity?: string }>();
-  for (const { node, old, next, joined, advanced } of rows) {
-    if (!old || old.top === null || next.top === null) continue;
-    if (old.top !== next.top) {
-      const transform = getComputedStyle(node).transform;
-      const offset = transform === "none" ? 0 : new DOMMatrixReadOnly(transform).m42;
-      motions.set(node, { transform: `translateY(${old.top - next.top + offset}px)` });
-    }
-    if (joined) motions.set(node, { ...motions.get(node), opacity: "0.55" });
-    if (advanced) {
-      for (const fill of node.querySelectorAll<HTMLElement>("[data-stage-fill]")) {
-        if (Number(fill.dataset.stageFill) > old.stage) motions.set(fill, { transform: "scaleX(0.15)" });
-      }
-    }
-  }
-  if (!motions.size) return positions;
-
-  // Commit the inverted positions before transitioning to the new layout.
-  for (const [node, style] of motions) {
-    node.dataset.motion = "prepare";
-    Object.assign(node.style, style);
-  }
-  body.getBoundingClientRect();
-  for (const [node, style] of motions) {
-    node.dataset.motion = "play";
-    for (const property of Object.keys(style)) node.style.removeProperty(property);
-  }
-  return positions;
-}
-
 export const Timeline = memo(function Timeline({ groups, deploys, scale, now, selected, showState, onSelect, onOpenRun, scrollRef, stale }: Props) {
   const [toggled, setToggled] = useState<Set<string>>(new Set());
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const positions = useRef(new Map<string, RowPosition>());
-  useLayoutEffect(() => {
-    if (bodyRef.current) positions.current = advanceRows(bodyRef.current, positions.current);
-  }, [groups, toggled]);
   const isCollapsed = (g: Group) => g.history !== toggled.has(g.key);
   const toggle = (key: string) =>
     setToggled((prev) => {
@@ -220,40 +156,43 @@ export const Timeline = memo(function Timeline({ groups, deploys, scale, now, se
             <div className="corner" />
             <Axis scale={scale} now={now} deploys={deploys} />
           </div>
-          <div className="body" ref={bodyRef}>
+          <div className="body">
             <Grid scale={scale} now={now} />
-            {groups.flatMap((g) => {
+            {groups.map((g) => {
               const collapsed = isCollapsed(g);
-              // Rows share a parent so a group change preserves their DOM identity.
-              return [
-                <h2 key={`section:${g.key}`} className="section-heading">
-                  <button
-                    type="button"
-                    className="section-head"
-                    aria-expanded={!collapsed}
-                    aria-controls={g.rows.map((r) => rowId(r.pr.rowKey)).join(" ") || undefined}
-                    onClick={() => toggle(g.key)}
-                  >
-                    <SectionTitle group={g} />
-                  </button>
-                </h2>,
-                ...g.rows.map((row, i) => (
-                  <BoardRow
-                    key={row.pr.rowKey}
-                    row={row}
-                    history={g.history}
-                    hidden={collapsed}
-                    selected={selected === row.pr.rowKey}
-                    showState={showState}
-                    stackAbove={sameStack(g.rows[i - 1], row)}
-                    stackBelow={sameStack(row, g.rows[i + 1])}
-                    scale={scale}
-                    now={now}
-                    onSelect={onSelect}
-                    onOpenRun={onOpenRun}
-                  />
-                )),
-              ];
+              return (
+                <Disclosure
+                  key={g.key}
+                  className={`section${g.history ? " history" : ""}${collapsed ? " collapsed" : ""}`}
+                  isExpanded={!collapsed}
+                  onExpandedChange={() => toggle(g.key)}
+                >
+                  <Disclosure.Heading className="section-heading">
+                    <Disclosure.Trigger className="section-head">
+                      <SectionTitle group={g} />
+                    </Disclosure.Trigger>
+                  </Disclosure.Heading>
+                  <Disclosure.Content>
+                    <Disclosure.Body className="section-body">
+                  {g.rows.map((row, i) => (
+                      <BoardRow
+                        key={row.pr.number}
+                        row={row}
+                        history={g.history}
+                        selected={selected === row.pr.number}
+                        showState={showState}
+                        stackAbove={sameStack(g.rows[i - 1], row)}
+                        stackBelow={sameStack(row, g.rows[i + 1])}
+                        scale={scale}
+                        now={now}
+                        onSelect={onSelect}
+                        onOpenRun={onOpenRun}
+                      />
+                    ))}
+                    </Disclosure.Body>
+                  </Disclosure.Content>
+                </Disclosure>
+              );
             })}
           </div>
         </div>

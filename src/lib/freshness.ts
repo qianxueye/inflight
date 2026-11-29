@@ -1,5 +1,4 @@
 import type { Snapshot } from "../model.ts";
-import { t } from "./i18n.ts";
 import { formatDuration } from "./time.ts";
 
 /** How often each source refreshes; the server and the board both read these, so "behind" means the same thing on both. */
@@ -9,7 +8,7 @@ export const HEARTBEAT_MS = 20_000;
 
 /** A source is behind once it has missed about two refreshes. */
 const GITHUB_STALE_MS = 2 * GITHUB_POLL_MS + 60_000;
-export const LOCAL_STALE_MS = 6 * LOCAL_PUSH_MS;
+const LOCAL_STALE_MS = 6 * LOCAL_PUSH_MS;
 const STREAM_STALE_MS = 2.5 * HEARTBEAT_MS;
 
 /** GitHub data recent enough to act on, by the snapshot's own clock. */
@@ -35,9 +34,9 @@ export interface Freshness {
 /** The epoch stands for "never reported" (a fresh server, or state saved before the field existed). */
 const known = (t: number) => t > 0;
 const JUST_NOW_MS = 10_000;
-const ago = (at: number, wall: number) => {
-  if (!known(at)) return t("fresh.notYet");
-  return wall - at < JUST_NOW_MS ? t("fresh.justNow") : t("fresh.ago", { d: formatDuration(wall - at) });
+const ago = (t: number, wall: number) => {
+  if (!known(t)) return "not yet";
+  return wall - t < JUST_NOW_MS ? "just now" : `${formatDuration(wall - t)} ago`;
 };
 
 export function freshness(snap: Snapshot, stream: StreamHealth | null, wall: number, loadError: string | null): Freshness {
@@ -46,35 +45,35 @@ export function freshness(snap: Snapshot, stream: StreamHealth | null, wall: num
   const problems: string[] = [];
   let stale = false;
   if (loadError) {
-    problems.push(t("fresh.loadFailed", { error: loadError }));
+    problems.push(`The latest board did not load: ${loadError}`);
     stale = true;
   }
   if (stream && !stream.connected) {
-    problems.push(t("fresh.disconnected"));
+    problems.push("Disconnected from the server, reconnecting");
     stale = true;
   } else if (stream?.lastHeardAt && wall - stream.lastHeardAt > STREAM_STALE_MS) {
-    problems.push(t("fresh.silent", { d: formatDuration(wall - stream.lastHeardAt) }));
+    problems.push(`Nothing from the server for ${formatDuration(wall - stream.lastHeardAt)}`);
     stale = true;
   }
   if (snap.sources.githubError) {
-    problems.push(t("fresh.githubFailing", { error: snap.sources.githubError }));
+    problems.push(`GitHub refresh failing: ${snap.sources.githubError}`);
     stale ||= wall - githubAt > GITHUB_STALE_MS;
   } else if (!known(githubAt)) {
-    problems.push(t("fresh.githubFirst"));
+    problems.push("Waiting for the first GitHub read");
     stale = true;
   } else if (wall - githubAt > GITHUB_STALE_MS) {
-    problems.push(t("fresh.githubBehind", { d: formatDuration(wall - githubAt) }));
+    problems.push(`GitHub ${formatDuration(wall - githubAt)} behind`);
     stale = true;
   }
-  if (!known(localAt)) problems.push(t("fresh.noAgents"));
-  else if (wall - localAt > LOCAL_STALE_MS) problems.push(t("fresh.agentsBehind", { d: formatDuration(wall - localAt) }));
+  if (!known(localAt)) problems.push("No agent data from the Mac yet");
+  else if (wall - localAt > LOCAL_STALE_MS) problems.push(`Agents ${formatDuration(wall - localAt)} behind: the Mac uploader stopped`);
   return {
     stale,
     problems,
     sources: [
       ["GitHub", ago(githubAt, wall)],
-      [t("fresh.source.agents"), ago(localAt, wall)],
-      [t("fresh.source.server"), stream ? (stream.connected ? (stream.lastHeardAt ? ago(stream.lastHeardAt, wall) : t("fresh.connected")) : t("fresh.reconnecting")) : t("fresh.demo")],
+      ["Agents on the Mac", ago(localAt, wall)],
+      ["Server connection", stream ? (stream.connected ? (stream.lastHeardAt ? ago(stream.lastHeardAt, wall) : "connected") : "reconnecting") : "demo, not live"],
     ],
   };
 }

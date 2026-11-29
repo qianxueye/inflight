@@ -4,14 +4,10 @@ import { type Row, runningSpan } from "../lib/derive.ts";
 import type { Progress } from "../lib/flow.ts";
 import { useSnapshot } from "../lib/context.ts";
 import { agentAbsence, prStateLabel } from "../lib/explain.ts";
-import { t } from "../lib/i18n.ts";
-import { isTrainRepo, pipelineOf, repoShort } from "../lib/pipeline.ts";
 import { stackColor } from "../lib/stage.ts";
 import type { Span } from "../model.ts";
-import { formatClock, ms } from "../lib/time.ts";
+import { ms } from "../lib/time.ts";
 import { agentOnBranch } from "../lib/tools.ts";
-import { agentColor, agentFamily } from "../lib/agents.ts";
-import { branchHue, localChip } from "../lib/local-work.ts";
 import { PrStateIcon, StatusIcon, ToolIcon } from "./icons.tsx";
 import { AgentFixingTip, AgentTip, EjectedTip, NoAgentTip, StackTip, StatusTip, ThreadsTip } from "./RowTips.tsx";
 import { Hint, Linked, PrLink, Truncate } from "./Text.tsx";
@@ -34,9 +30,9 @@ function RunTip({ p, span }: { p: Progress; span: Span }) {
   return (
     <Tip
       wide
-      title={t("rowlabel.runProgress")}
-      state={t("rowlabel.doneOf", { done: p.done, total: p.total })}
-      lead={t("rowlabel.runLead", { done: p.done, running: p.running, left: p.left, failed: p.failed })}
+      title="Run progress"
+      state={`${p.done} of ${p.total} done`}
+      lead={`This run's job groups: ${p.done} done, ${p.running} running, ${p.left} not started yet${p.failed ? `, ${p.failed} failed` : ""}. The bar fills as they finish.`}
       sections={runProgressSections(span, snap, ms(snap.generatedAt))}
     />
   );
@@ -44,10 +40,10 @@ function RunTip({ p, span }: { p: Progress; span: Span }) {
 
 /** What the bar's text says, in the same counts the tooltip lists: failed, running, and not started yet. */
 function runSummary(p: Progress): string {
-  if (p.failed) return t("rowlabel.failed", { n: p.failed });
-  const parts = [p.running && t("rowlabel.running", { n: p.running }), p.left && t("rowlabel.next", { n: p.left })].filter(Boolean);
+  if (p.failed) return `${p.failed} failed`;
+  const parts = [p.running && `${p.running} running`, p.left && `${p.left} next`].filter(Boolean);
   // Every group finished but the run is not closed yet: "done" would claim more than GitHub does.
-  return parts.length ? parts.join(t("join.list")) : t("rowlabel.ending");
+  return parts.length ? parts.join(", ") : "finishing";
 }
 
 /** One bar for the whole run, and where its job groups stand; the breakdown by kind of work is on hover. */
@@ -77,13 +73,13 @@ function StageDetail({ row, showState }: { row: Row; showState: boolean }) {
       </Hint>
     ) : (
       <Hint content={<AgentFixingTip />} className="detail-line num">
-        {t("next.agentFixing")}
+        agent fixing
       </Hint>
     );
   if ((status.kind === "queued" || showState) && status.fact)
     return (
       <Hint content={<StatusTip row={row} />} className="detail-line num truncate">
-        <Linked text={status.fact} repo={row.pr.repo} />
+        <Linked text={status.fact} />
       </Hint>
     );
   return null;
@@ -98,15 +94,7 @@ function StackLine({ above, below }: { above: boolean; below: boolean }) {
 export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Props) {
   const { pr, status, lead, stack } = row;
   const snap = useSnapshot();
-  const work = localChip(pr);
-  const local = pr.branchOnly ? pr.local : null;
-  const localFacts = local ? [
-    (local.unpushed ?? 0) > 0 && t("rowlabel.localCommits", { n: local.unpushed! }),
-    local.lastCommitAt && t("rowlabel.lastCommit", { at: formatClock(ms(local.lastCommitAt)) }),
-    (local.uncommitted ?? 0) > 0 && t("local.uncommittedChip", { n: local.uncommitted! }),
-  ].filter(Boolean).join(" · ") : "";
-  const marked = (pr.local?.runs?.length ?? 0) > 0;
-  const style = stack || marked ? ({ ...(stack ? { "--stack": stackColor(stack.hue) } : {}), ...(marked ? { "--branch-hue": branchHue(pr.branchKey) } : {}) } as unknown as CSSProperties) : undefined;
+  const style = stack ? ({ "--stack": stackColor(stack.hue) } as CSSProperties) : undefined;
   const stackLine = stack && (stackAbove || stackBelow) ? <StackLine above={stackAbove} below={stackBelow} /> : null;
 
   if (history)
@@ -119,18 +107,16 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
         <Hint content={<StatusTip row={row} withTitle />} className="title truncate">
           {pr.title}
         </Hint>
-        {pr.branchOnly ? <span className="pr-number">{t("status.noOpenPr")}</span> : <PrLink repo={pr.repo} n={pr.number} className="pr-number" />}
-        {work && <span className="chip num">{work}</span>}
+        <PrLink n={pr.number} className="pr-number" />
         <Hint content={<StatusTip row={row} />} className={`history-fact tone-${status.tone}`}>
           {status.fact ?? status.text}
         </Hint>
       </div>
     );
 
-  const agentHere = lead !== undefined && agentOnBranch(row.sessions, pr.branchKey, pr.local);
-  const batchPrefix = pipelineOf(pr.repo).batchPrefix;
+  const agentHere = lead !== undefined && agentOnBranch(row.sessions, pr.branch, pr.local);
   return (
-    <div className={`row-label${marked ? " has-runs" : ""}`} style={style}>
+    <div className="row-label" style={style}>
       {stackLine}
       <Hint content={<TextTip text={prStateLabel(pr)} />} className="pr-icon-hint">
         <PrStateIcon pr={pr} />
@@ -138,17 +124,10 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
       <div className="main">
         <Truncate text={pr.title} className="title" />
         <div className="meta">
-          {!isTrainRepo(pr.repo) && (
-            <Hint content={<TextTip text={pr.repo} />} className="chip">
-              <span>{repoShort(pr.repo)}</span>
-            </Hint>
-          )}
-          {!pr.branchOnly && <PrLink repo={pr.repo} n={pr.number} className="pr-number" bare />}
-          {work && <span className="chip num">{work}</span>}
-          {localFacts && <Truncate className="local-facts num" text={localFacts} />}
-          {!pr.branchOnly && !showState &&
+          <PrLink n={pr.number} className="pr-number" />
+          {!showState &&
             (lead ? (
-              <Hint content={<AgentTip session={lead} pr={pr} now={ms(snap.generatedAt)} />} className={`agent${agentHere ? " live" : ""}`} style={{ "--agent": agentColor(agentFamily(lead)) } as CSSProperties}>
+              <Hint content={<AgentTip session={lead} pr={pr} now={ms(snap.generatedAt)} />} className={`agent${agentHere ? " live" : ""}`}>
                 <ToolIcon tool={lead.tool} size={16} />
                 {/* An agent on the branch now has its title shimmer, so it reads apart from one that worked here before. */}
                 <span className={`truncate${agentHere ? " shimmer" : ""}`}>{lead.title}</span>
@@ -156,25 +135,20 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
               </Hint>
             ) : (
               <Hint content={<NoAgentTip row={row} />} className="agent none">
-                {t("explain.absent.none")}
+                no local agent
               </Hint>
             ))}
           {row.ejections > 0 && (
             <Hint content={<EjectedTip pr={pr} />} className="chip danger">
               <AlertCircleIcon size={13} />
-              <span className="num">{t("rowlabel.ejected", { n: row.ejections })}</span>
-            </Hint>
-          )}
-          {batchPrefix !== null && pr.branch.startsWith(batchPrefix) && (
-            <Hint content={<TextTip text={t("rowlabel.batchPrTip")} />} className="chip">
-              <span>{t("rowlabel.batchPr")}</span>
+              <span className="num">ejected {row.ejections}×</span>
             </Hint>
           )}
           {stack && (
             <Hint content={<StackTip row={row} prs={snap.prs} />} className="chip stack">
               <Layers01Icon size={13} />
               <span className="num">
-                {t("rowtip.stack", { n: stack.index })} · {stack.depth + 1}/{stack.size}
+                Stack {stack.index} · {stack.depth + 1}/{stack.size}
               </span>
             </Hint>
           )}
@@ -186,7 +160,7 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
           )}
         </div>
       </div>
-      {!pr.branchOnly && <div className="side">
+      <div className="side">
         {showState ? (
           <Hint content={<StatusTip row={row} />} className={`state tone-${status.tone}`}>
             <StatusIcon kind={status.kind} size={15} />
@@ -200,7 +174,7 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
           )
         )}
         <StageDetail row={row} showState={showState} />
-      </div>}
+      </div>
     </div>
   );
 }

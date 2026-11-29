@@ -1,13 +1,13 @@
 import type { Outcome, StageKind, StageMedians } from "../model.ts";
-import { t } from "./i18n.ts";
-import type { Pipeline } from "./pipeline.ts";
 
-/** A stage's name in the PR's own repository: only the train's repository has batches, releases and the Demo. */
-export const stageLabel = (kind: StageKind, pipeline: Pipeline): string => t(`stage.${pipeline.mergeTrain ? "train" : "plain"}.${kind}`);
-
-/** Status texts other code tells apart, so the wording lives in one place. */
-export const merged = (): string => t("status.merged");
-export const landsWith = (): string => t("status.landsWith");
+export const STAGE_LABEL: Record<StageKind, string> = {
+  local: "Local",
+  checks: "Checks",
+  ready: "Ready, not queued",
+  queue: "Queue",
+  verify: "Build",
+  deploy: "Deploy",
+};
 
 export const STAGE_FILL: Record<StageKind, string> = {
   local: "var(--stage-local)",
@@ -27,10 +27,13 @@ export const STAGE_INK: Record<StageKind, string> = {
   deploy: "var(--ship)",
 };
 
-/** What the merge train's own cancellation of a run is called. */
-export const handedLabel = (why: "batch active" | "held"): string => t(why === "held" ? "handed.held" : "handed.batchActive");
-
-export const outcomeLabel = (outcome: Outcome): string => t(`outcome.${outcome}`);
+export const OUTCOME_LABEL: Record<Outcome, string> = {
+  success: "passed",
+  failure: "failed",
+  cancelled: "cancelled",
+  running: "running",
+  queued: "waiting for a runner",
+};
 
 export const MEDIAN_OF: Partial<Record<StageKind, keyof StageMedians>> = {
   checks: "checks",
@@ -39,8 +42,7 @@ export const MEDIAN_OF: Partial<Record<StageKind, keyof StageMedians>> = {
   deploy: "deploy",
 };
 
-/** The stage's run-level usual time, where one means anything for this repository. */
-export const usualKey = (kind: StageKind, pipeline: Pipeline): keyof StageMedians | undefined =>
-  !pipeline.stageStats || (kind === "checks" && !pipeline.checksRunUsual) ? undefined : MEDIAN_OF[kind];
-
 export const stackColor = (hue: number): string => `hsl(${hue} 70% 68%)`;
+
+/** The required check that only reports the other jobs' verdicts; it never says where a run broke. */
+export const GATE_JOB = "quality-gate";

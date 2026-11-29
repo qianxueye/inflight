@@ -1,39 +1,34 @@
 import { execFileSync } from "node:child_process";
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, join } from "node:path";
+import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
-import type { BranchKey, MarkerKind, PrKey, Session, TextRef, Tool } from "../src/model.ts";
-import { TRAIN_REPO, branchKey, prKey } from "../src/lib/pipeline.ts";
-import { english, textRef } from "../src/lib/i18n.ts";
-import type { RepoMap } from "./local.ts";
+import type { MarkerKind, Session, Tool } from "../src/model.ts";
 
 const HOME = homedir();
 const CLAUDE_PROJECTS = join(HOME, ".claude/projects");
-const CLAUDE_DESKTOP_SESSIONS = join(HOME, "Library/Application Support/Claude/claude-code-sessions");
 const CONDUCTOR_DB = join(HOME, "Library/Application Support/com.conductor.app/conductor.db");
 const OPENCODE_DB = join(HOME, ".local/share/opencode/opencode.db");
-const ANTIGRAVITY_DIR = join(HOME, ".gemini/antigravity");
 const ACTIVITY_GAP_MS = 10 * 60 * 1000;
 
 /** A command an agent ran locally that matters to a PR's path to master. */
 export interface LocalEvent {
   sessionId: string;
-  branch: BranchKey | null;
+  branch: string | null;
   kind: Extract<MarkerKind, "commit" | "push" | "gate">;
   at: string;
   durationMs: number;
   ok: boolean;
   label: string;
-  text?: TextRef;
 }
 
 export interface SessionData {
   sessions: Session[];
   /** Every branch each session was on while it worked, for linking to PRs. */
-  branchesBySession: Map<string, Set<BranchKey>>;
+  branchesBySession: Map<string, Set<string>>;
   /** Conductor's own workspace-to-PR links. */
-  prsBySession: Map<string, Set<PrKey>>;
+  prsBySession: Map<string, Set<number>>;
   localEvents: LocalEvent[];
 }
 
@@ -45,15 +40,9 @@ const GATE_PATTERNS: Array<[RegExp, string]> = [
   [/mise (?:run )?pre-commit\b/, "pre-commit"],
 ];
 
-const COMMIT = textRef("snap.commit");
-const UNTITLED = textRef("snap.untitled");
-/** A session's title, or the coded "Untitled" when it has none. */
-const titled = (title: unknown): { title: string; titleText?: TextRef } => (title === null || title === undefined ? { title: english(UNTITLED), titleText: UNTITLED } : { title: String(title) });
-const PUSH = textRef("snap.push");
-
-function classify(command: string): { kind: LocalEvent["kind"]; label: string; text?: TextRef } | null {
-  if (/\bgit commit\b/.test(command)) return { kind: "commit", label: english(COMMIT), text: COMMIT };
-  if (/\bgit push\b/.test(command)) return { kind: "push", label: english(PUSH), text: PUSH };
+function classify(command: string): { kind: LocalEvent["kind"]; label: string } | null {
+  if (/\bgit commit\b/.test(command)) return { kind: "commit", label: "commit + hooks" };
+  if (/\bgit push\b/.test(command)) return { kind: "push", label: "push" };
   for (const [re, name] of GATE_PATTERNS) {
     const m = command.match(re);
     if (m) return { kind: "gate", label: m[1] ? `${name} ${m[1]}` : name };
@@ -61,25 +50,8 @@ function classify(command: string): { kind: LocalEvent["kind"]; label: string; t
   return null;
 }
 
-/**
- * A branch as a transcript met it, before its repository is known: "g" where git named it in the folder the agent was in,
- * "c" where a command named it, with the folder the command reached (or none) and the agent's own folder.
- */
-type BranchRef = string;
-const gitRef = (cwd: string, branch: string): BranchRef => ["g", cwd, cwd, branch].join("\t");
-const commandRef = (dir: string, cwd: string, branch: string): BranchRef => ["c", dir, cwd, branch].join("\t");
-
-/**
- * The branch keys a reference stands for. Git's own name belongs to the folder's repository only; a command's falls back
- * to the agent's folder, then every repository with a worktree on that branch, then the train repository, the coordinator's main repository.
- */
-function qualify(ref: BranchRef, map: RepoMap): BranchKey[] {
-  const [kind, dir, cwd, branch] = ref.split("\t");
-  const repo = map.locate(dir)?.repo ?? (kind === "c" ? map.locate(cwd)?.repo : undefined);
-  if (repo) return [branchKey(repo, branch)];
-  if (kind === "g") return [];
-  const named = map.named(branch);
-  return named.length || !TRAIN_REPO ? named : [branchKey(TRAIN_REPO, branch)];
+function isGaiaPath(path: string): boolean {
+  return path.split("/").some((seg) => seg === "gaia" || seg.startsWith("gaia."));
 }
 
 function bursts(times: number[]): Array<[string, string]> {
@@ -113,9 +85,8 @@ interface ConductorSession {
   prs: number[];
 }
 
-function readConductor(file: string | null): Map<string, ConductorSession> {
-  if (!file || !existsSync(file)) return new Map();
-  const db = new DatabaseSync(file, { readOnly: true });
+function readConductor(): Map<string, ConductorSession> {
+  const db = new DatabaseSync(CONDUCTOR_DB, { readOnly: true });
   const links = new Map<string, number[]>();
   for (const row of db
     .prepare("select workspace_id, number from workspace_pull_requests where unlinked_at is null")
@@ -152,72 +123,14 @@ function readConductor(file: string | null): Map<string, ConductorSession> {
   return byClaudeId;
 }
 
-interface DesktopSession {
-  cliSessionId: string;
-  cwd: string;
-  originCwd?: string;
-  title?: string;
-  createdAt: number;
-  lastActivityAt: number;
-}
-
-const desktopCache = new Map<string, { modified: number; session: DesktopSession }>();
-
-function directoryEntries(root: string) {
-  try {
-    return readdirSync(root, { withFileTypes: true });
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw e;
-  }
-}
-
-const directories = (root: string) => directoryEntries(root).flatMap((d) => d.isDirectory() ? [join(root, d.name)] : []);
-
-function readDesktop(root: string): { sessions: Map<string, DesktopSession>; deleted: Map<string, number> } {
-  const sessions = new Map<string, DesktopSession>();
-  const deleted = new Map<string, number>();
-  for (const dir of directories(root).flatMap(directories)) {
-    for (const entry of directoryEntries(dir)) {
-      if (!entry.isFile()) continue;
-      const { name } = entry;
-      const file = join(dir, name);
-      try {
-        if (name.startsWith("deleted_")) {
-          const at = Number(readFileSync(file, "utf8")) || statSync(file).mtimeMs;
-          const id = name.slice("deleted_".length);
-          if (at > (deleted.get(id) ?? 0)) deleted.set(id, at);
-        } else if (name.startsWith("local_") && name.endsWith(".json")) {
-          const modified = statSync(file).mtimeMs;
-          const cached = desktopCache.get(file);
-          const raw = cached?.modified === modified ? cached.session : JSON.parse(readFileSync(file, "utf8")) as DesktopSession;
-          if (!raw) continue;
-          const { cliSessionId, cwd, originCwd, title, createdAt, lastActivityAt } = raw;
-          const s = { cliSessionId, cwd, originCwd, title, createdAt, lastActivityAt };
-          if (typeof s.cliSessionId !== "string" || typeof s.cwd !== "string" || !Number.isFinite(s.lastActivityAt)) continue;
-          desktopCache.set(file, { modified, session: s });
-          if (s.lastActivityAt > (sessions.get(s.cliSessionId)?.lastActivityAt ?? 0)) sessions.set(s.cliSessionId, s);
-        }
-      } catch (e) {
-        if (!(e instanceof SyntaxError) && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-      }
-    }
-  }
-  return { sessions, deleted };
-}
-
 interface TranscriptRead {
   cwd: string;
   title: string | null;
   firstPrompt: string | null;
   times: number[];
-  timesByBranch: Map<BranchRef, number[]>;
-  branches: Set<BranchRef>;
-  /** Paths its commands reached with `git -C` or `cd`, and files it edited. */
-  paths: Set<string>;
-  /** When it worked at each of those paths: a coordinator at the workspace root works a branch through its worktree. */
-  timesByPath: Map<string, number[]>;
-  lastBranch: BranchRef | null;
+  timesByBranch: Map<string, number[]>;
+  branches: Set<string>;
+  lastBranch: string | null;
   events: LocalEvent[];
   lastWords: { text: string; at: string } | null;
   midTool: boolean;
@@ -231,15 +144,8 @@ const BRANCH_IN_COMMAND = [
   /git\s+push\s+(?:-u\s+|--set-upstream\s+|-f\s+|--force-with-lease\s+)*origin\s+(?:HEAD:)?([^\s;&|'"]+)/g,
 ];
 
-/** Coordinator sessions sit at the workspace root and reach a worktree by path: `git -C <wt>` or `cd <wt>`. */
-const PATH_IN_COMMAND = /(?:git\s+-C|\bcd)\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|'"]+))/g;
-
 function branchesIn(command: string): string[] {
   return BRANCH_IN_COMMAND.flatMap((re) => [...command.matchAll(re)].map((m) => m[1].replace(/^refs\/heads\//, "")));
-}
-
-function pathsIn(command: string): string[] {
-  return [...command.matchAll(PATH_IN_COMMAND)].map((m) => (m[1] ?? m[2] ?? m[3]).replace(/\/+$/, ""));
 }
 
 /** How much conversation the panel shows, and how long one message may run before it is cut. */
@@ -260,14 +166,6 @@ function spokenText(type: unknown, content: unknown): string[] {
       }) : [];
 }
 
-/** Tools that change a file: the file's worktree is a branch the agent worked on. */
-const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
-
-function workedAt(out: TranscriptRead, path: string, ts: number): void {
-  out.paths.add(path);
-  out.timesByPath.set(path, [...(out.timesByPath.get(path) ?? []), ts]);
-}
-
 function remember(out: TranscriptRead, role: "user" | "agent", text: string, at: string): void {
   out.recent.push({ role, text: text.length > MESSAGE_CHARS ? `${text.slice(0, MESSAGE_CHARS)}…` : text, at });
   if (out.recent.length > RECENT_MESSAGES) out.recent.shift();
@@ -280,8 +178,6 @@ const emptyRead = (): TranscriptRead => ({
   times: [],
   timesByBranch: new Map(),
   branches: new Set(),
-  paths: new Set(),
-  timesByPath: new Map(),
   lastBranch: null,
   events: [],
   lastWords: null,
@@ -290,11 +186,10 @@ const emptyRead = (): TranscriptRead => ({
 });
 
 /** Reads one transcript into `out`; a subagent's file adds its branches and work to the session that spawned it. */
-type Pending = Map<string, { at: string; branch: string | null; kind: LocalEvent["kind"]; label: string; text?: TextRef }>;
-
-/** Folds lines of one transcript into `out`; `pending` carries commands still waiting for their result to the next lines. */
-function readTranscript(lines: string[], sessionId: string, sinceMs: number, out: TranscriptRead, subagent: boolean, pending: Pending): void {
-  for (const line of lines) {
+async function readTranscript(path: string, sessionId: string, sinceMs: number, out: TranscriptRead, subagent: boolean): Promise<void> {
+  const pending = new Map<string, { at: string; branch: string | null; kind: LocalEvent["kind"]; label: string }>();
+  const lines = createInterface({ input: createReadStream(path), crlfDelay: Infinity });
+  for await (const line of lines) {
     if (!line) continue;
     let d: Record<string, unknown>;
     try {
@@ -307,9 +202,8 @@ function readTranscript(lines: string[], sessionId: string, sinceMs: number, out
     if (d.type !== "user" && d.type !== "assistant") continue;
     if (d.isSidechain && !subagent) continue;
     if (typeof d.cwd === "string" && !subagent) out.cwd = d.cwd;
-    const cwd = typeof d.cwd === "string" ? d.cwd : out.cwd;
     const ts = typeof d.timestamp === "string" ? Date.parse(d.timestamp) : NaN;
-    const branch = typeof d.gitBranch === "string" && d.gitBranch !== "HEAD" ? gitRef(cwd, d.gitBranch) : null;
+    const branch = typeof d.gitBranch === "string" && d.gitBranch !== "HEAD" ? d.gitBranch : null;
     if (Number.isNaN(ts) || ts < sinceMs) continue;
     out.times.push(ts);
     if (branch) {
@@ -328,20 +222,9 @@ function readTranscript(lines: string[], sessionId: string, sinceMs: number, out
         out.lastWords = { text: block.text.trim(), at: d.timestamp as string };
       if (!subagent && d.type === "assistant") out.midTool = block.type === "tool_use";
       if (!subagent && d.type === "user" && block.type === "tool_result") out.midTool = false;
-      if (block.type === "tool_use" && EDIT_TOOLS.has(String(block.name))) {
-        const input = block.input as { file_path?: unknown; notebook_path?: unknown } | undefined;
-        const file = typeof input?.file_path === "string" ? input.file_path : typeof input?.notebook_path === "string" ? input.notebook_path : null;
-        if (file) workedAt(out, file, ts);
-      }
       if (block.type === "tool_use" && block.name === "Bash") {
         const command = String((block.input as { command?: string })?.command ?? "");
-        const paths = pathsIn(command);
-        for (const b of branchesIn(command)) {
-          const ref = commandRef(paths[0] ?? "", cwd, b);
-          out.branches.add(ref);
-          out.timesByBranch.set(ref, [...(out.timesByBranch.get(ref) ?? []), ts]);
-        }
-        for (const p of paths) workedAt(out, p, ts);
+        for (const b of branchesIn(command)) out.branches.add(b);
         const c = classify(command);
         if (c) pending.set(block.id as string, { at: d.timestamp as string, branch, ...c });
       }
@@ -357,52 +240,23 @@ function readTranscript(lines: string[], sessionId: string, sinceMs: number, out
           durationMs: ts - Date.parse(p.at),
           ok: block.is_error !== true,
           label: p.label,
-          ...(p.text && { text: p.text }),
         });
       }
     }
   }
 }
 
-/** Transcripts are append-only: each is read once, then only the complete lines appended since. */
-const parsed = new Map<string, { ino: number; size: number; modified: number; since: number; offset: number; read: TranscriptRead; pending: Pending }>();
-const TRANSCRIPT_CHUNK_BYTES = 1024 * 1024;
+/** Parsed transcripts by path, reused until the file changes: the uploader re-reads only what an agent appended to. */
+const parsed = new Map<string, { mtimeMs: number; size: number; read: TranscriptRead }>();
 
 async function readFile(path: string, sessionId: string, sinceMs: number, subagent: boolean): Promise<TranscriptRead> {
-  const { ino, size, mtimeMs: modified } = statSync(path);
-  let state = parsed.get(path);
-  if (!state || state.ino !== ino || size < state.size || (size === state.size && modified !== state.modified) || sinceMs < state.since) {
-    state = { ino, size, modified, since: sinceMs, offset: 0, read: emptyRead(), pending: new Map() };
-  }
-  if (size > state.offset) {
-    const fd = openSync(path, "r");
-    try {
-      const buf = Buffer.alloc(Math.min(size - state.offset, TRANSCRIPT_CHUNK_BYTES));
-      let position = state.offset;
-      let tail: Buffer = Buffer.alloc(0);
-      while (position < size) {
-        const count = readSync(fd, buf, 0, Math.min(buf.length, size - position), position);
-        if (!count) break;
-        const chunk = buf.subarray(0, count);
-        const end = chunk.lastIndexOf(0x0a);
-        if (end < 0) tail = Buffer.concat([tail, chunk]);
-        else {
-          const complete = chunk.subarray(0, end);
-          const lines = tail.length ? Buffer.concat([tail, complete]) : complete;
-          readTranscript(lines.toString("utf8").split("\n"), sessionId, sinceMs, state.read, subagent, state.pending);
-          state.offset = position + end + 1;
-          tail = Buffer.from(chunk.subarray(end + 1));
-        }
-        position += count;
-      }
-    } finally {
-      closeSync(fd);
-    }
-  }
-  state.size = size;
-  state.modified = modified;
-  parsed.set(path, state);
-  return state.read;
+  const { mtimeMs, size } = statSync(path);
+  const hit = parsed.get(path);
+  if (hit && hit.mtimeMs === mtimeMs && hit.size === size) return hit.read;
+  const read = emptyRead();
+  await readTranscript(path, sessionId, sinceMs, read, subagent);
+  parsed.set(path, { mtimeMs, size, read });
+  return read;
 }
 
 /** A session's own transcript, with its subagents' branches, work and local checks folded in. */
@@ -413,31 +267,19 @@ async function readSession(file: string, sessionId: string, sinceMs: number): Pr
     times: [...main.times],
     timesByBranch: new Map([...main.timesByBranch].map(([b, t]) => [b, [...t]])),
     branches: new Set(main.branches),
-    paths: new Set(main.paths),
-    timesByPath: new Map([...main.timesByPath].map(([p, t]) => [p, [...t]])),
     events: [...main.events],
   };
   const subagents = join(file.replace(/\.jsonl$/, ""), "subagents");
-  // Agents a session started, and the agents of its workflows one folder further down.
-  const workflows = join(subagents, "workflows");
-  const files = [
-    ...(existsSync(subagents) ? readdirSync(subagents).filter((x) => x.endsWith(".jsonl")).map((f) => join(subagents, f)) : []),
-    ...(existsSync(workflows)
-      ? readdirSync(workflows, { withFileTypes: true }).flatMap((d) =>
-          d.isDirectory() ? readdirSync(join(workflows, d.name)).filter((x) => x.endsWith(".jsonl")).map((f) => join(workflows, d.name, f)) : [],
-        )
-      : []),
-  ];
-  for (const path of files) {
-    if (statSync(path).mtimeMs < sinceMs) continue;
-    const sub = await readFile(path, sessionId, sinceMs, true);
-    out.times.push(...sub.times);
-    for (const [b, t] of sub.timesByBranch) out.timesByBranch.set(b, [...(out.timesByBranch.get(b) ?? []), ...t]);
-    for (const b of sub.branches) out.branches.add(b);
-    for (const p of sub.paths) out.paths.add(p);
-    for (const [p, t] of sub.timesByPath) out.timesByPath.set(p, [...(out.timesByPath.get(p) ?? []), ...t]);
-    out.events.push(...sub.events);
-  }
+  if (existsSync(subagents))
+    for (const f of readdirSync(subagents).filter((x) => x.endsWith(".jsonl"))) {
+      const path = join(subagents, f);
+      if (statSync(path).mtimeMs < sinceMs) continue;
+      const sub = await readFile(path, sessionId, sinceMs, true);
+      out.times.push(...sub.times);
+      for (const [b, t] of sub.timesByBranch) out.timesByBranch.set(b, [...(out.timesByBranch.get(b) ?? []), ...t]);
+      for (const b of sub.branches) out.branches.add(b);
+      out.events.push(...sub.events);
+    }
   return out.times.length ? out : null;
 }
 
@@ -461,32 +303,18 @@ function modelId(raw: unknown): string | null {
   }
 }
 
-let openCodeSkipped: true | undefined;
-/** An OpenCode session updated this recently counts as working; its database records no busy flag. Plain configuration. */
-const OPENCODE_RUNNING_MS = 2 * 60_000;
-
-function readOpenCode(sinceMs: number, map: RepoMap): Session[] {
+function readOpenCode(sinceMs: number): Session[] {
   if (!existsSync(OPENCODE_DB)) return [];
   const db = new DatabaseSync(OPENCODE_DB, { readOnly: true });
-  let rows: Array<Record<string, string | number | null>>;
-  try {
-    rows = db
-      .prepare(
-        `select id, title, directory, model, time_created, time_updated, cost, tokens_input, tokens_output
-           from session_v2 where time_updated >= ? and parent_id is null and time_archived is null and tokens_input > 0`,
-      )
-      .all(sinceMs) as Array<Record<string, string | number | null>>;
-  } catch (e) {
-    // Another OpenCode version keeps a different schema: its sessions are left out rather than failing every upload.
-    openCodeSkipped ??= (console.warn(`[inflight push] OpenCode sessions left out: ${String(e)}`), true);
-    return [];
-  } finally {
-    db.close();
-  }
+  const rows = db
+    .prepare(
+      `select id, title, directory, model, time_created, time_updated, time_busy, cost, tokens_input, tokens_output
+         from session_v2 where time_updated >= ? and parent_id is null and time_archived is null and tokens_input > 0`,
+    )
+    .all(sinceMs) as Array<Record<string, string | number | null>>;
+  db.close();
   return rows.flatMap((r) => {
-    const repo = map.locate(String(r.directory))?.repo;
-    if (!repo) return [];
-    const branch = currentBranch(String(r.directory));
+    if (!isGaiaPath(String(r.directory))) return [];
     const start = new Date(Number(r.time_created)).toISOString();
     const end = new Date(Number(r.time_updated)).toISOString();
     const model = modelId(r.model);
@@ -494,10 +322,10 @@ function readOpenCode(sinceMs: number, map: RepoMap): Session[] {
       {
         id: String(r.id),
         tool: "opencode" as const,
-        ...titled(r.title || null),
+        title: String(r.title || "Untitled"),
         folder: basename(String(r.directory)),
-        branch: branch ? branchKey(repo, branch) : null,
-        state: Date.now() - Number(r.time_updated) < OPENCODE_RUNNING_MS ? ("running" as const) : ("idle" as const),
+        branch: currentBranch(String(r.directory)),
+        state: r.time_busy ? ("running" as const) : ("idle" as const),
         model,
         start,
         end,
@@ -514,250 +342,60 @@ function readOpenCode(sinceMs: number, map: RepoMap): Session[] {
   });
 }
 
-let antigravitySkipped: true | undefined;
-
-/** The model an Antigravity conversation ran, from the flags in its newest generation record; Gemini unless they say otherwise. */
-function antigravityModel(id: string): string {
-  const file = join(ANTIGRAVITY_DIR, "conversations", `${id}.db`);
-  if (!existsSync(file)) return "gemini (Antigravity)";
-  const db = new DatabaseSync(file, { readOnly: true });
-  try {
-    const row = db.prepare("select data from gen_metadata order by idx desc limit 1").get() as { data?: Uint8Array } | undefined;
-    const text = row?.data ? Buffer.from(row.data).toString("latin1") : "";
-    if (/used_claude\W{1,4}true/.test(text)) return "claude (Antigravity)";
-    if (/used_non_gemini_model\W{1,4}true/.test(text)) return "non-gemini (Antigravity)";
-    return "gemini (Antigravity)";
-  } finally {
-    db.close();
-  }
-}
-
-/** Antigravity's times read like "2026-11-28 11:58:55.851648+00:00". */
-const agTime = (v: unknown): string | null => {
-  const t = Date.parse(String(v ?? "").replace(" ", "T").replace(/(\.\d{3})\d+/, "$1"));
-  return Number.isFinite(t) ? new Date(t).toISOString() : null;
-};
-
-function readAntigravity(sinceMs: number, map: RepoMap): Session[] {
-  const summaries = join(ANTIGRAVITY_DIR, "conversation_summaries.db");
-  if (!existsSync(summaries)) return [];
-  let rows: Array<Record<string, string | number | null>>;
-  try {
-    const db = new DatabaseSync(summaries, { readOnly: true });
-    try {
-      rows = db
-        .prepare("select conversation_id, title, last_modified_time, last_user_input_time, workspace_uris, status, not_fully_idle from conversation_summaries where killed = 0")
-        .all() as Array<Record<string, string | number | null>>;
-    } finally {
-      db.close();
-    }
-  } catch (e) {
-    // Another Antigravity version keeps a different schema: its conversations are left out rather than failing every upload.
-    antigravitySkipped ??= (console.warn(`[inflight push] Antigravity conversations left out: ${String(e)}`), true);
-    return [];
-  }
-  return rows.flatMap((r) => {
-    const end = agTime(r.last_modified_time);
-    if (!end || Date.parse(end) < sinceMs) return [];
-    let uris: string[] = [];
-    try {
-      uris = JSON.parse(String(r.workspace_uris || "[]")) as string[];
-    } catch {
-      uris = [];
-    }
-    const dir = uris.map((u) => (u.startsWith("file://") ? decodeURIComponent(new URL(u).pathname) : "")).find((d) => d && map.locate(d));
-    const repo = dir ? map.locate(dir)?.repo : undefined;
-    if (!dir || !repo) return [];
-    const id = String(r.conversation_id);
-    const branch = currentBranch(dir);
-    const file = join(ANTIGRAVITY_DIR, "conversations", `${id}.db`);
-    const start = existsSync(file) ? statSync(file).birthtime.toISOString() : end;
-    const lastInput = agTime(r.last_user_input_time) ?? start;
-    const running = String(r.status) !== "CASCADE_RUN_STATUS_IDLE" || Number(r.not_fully_idle) === 1;
-    return [
-      {
-        id,
-        tool: "antigravity" as const,
-        ...titled(r.title || null),
-        folder: basename(dir),
-        branch: branch ? branchKey(repo, branch) : null,
-        state: running ? ("running" as const) : ("idle" as const),
-        model: antigravityModel(id),
-        start,
-        end,
-        activity: [[lastInput < end ? lastInput : start, end]] as Array<[string, string]>,
-        branchActivity: {} as Record<string, Array<[string, string]>>,
-        lastWords: null,
-        recent: [],
-        activity_state: null,
-        costUsd: null,
-        tokens: null,
-        contextPct: null,
-      },
-    ];
-  });
-}
-
 function conductorState(status: string): Session["state"] {
   if (status === "working") return "running";
   if (status === "needs_user" || status === "waiting_for_user") return "waiting";
   return "idle";
 }
 
-interface ClaudeSources {
-  workspace?: string;
-  projectsDir?: string;
-  desktopDir?: string;
-  conductorDb?: string | null;
-}
-
-interface RecentClaudeSession {
-  session: Session;
-  branches: Set<BranchKey>;
-  prs?: Set<PrKey>;
-}
-
-const recentClaude = new Map<string, Map<string, RecentClaudeSession>>();
-
-/** Claude sessions associated with a watched repository or launched from the board's workspace in Desktop. */
-export async function collectClaudeSessions(
-  sinceMs: number,
-  map: RepoMap,
-  { workspace, projectsDir = CLAUDE_PROJECTS, desktopDir = CLAUDE_DESKTOP_SESSIONS, conductorDb = CONDUCTOR_DB }: ClaudeSources = {},
-): Promise<SessionData> {
-  const ownBranch = (k: BranchKey) => {
-    const wt = map.byBranch.get(k);
-    return wt !== undefined && wt.branch !== (wt.defaultBranch ?? "main");
-  };
-  const atWorkspace = (path?: string) => Boolean(path && workspace && resolve(path) === resolve(workspace));
-  const inWorkspace = (s?: DesktopSession) => atWorkspace(s?.cwd) || atWorkspace(s?.originCwd);
-  const conductor = readConductor(conductorDb);
-  const desktop = readDesktop(desktopDir);
-  const remembered = recentClaude.get(projectsDir) ?? new Map<string, RecentClaudeSession>();
-  recentClaude.set(projectsDir, remembered);
+export async function collectSessions(sinceMs: number): Promise<SessionData> {
+  const conductor = readConductor();
   const data: SessionData = {
     sessions: [],
     branchesBySession: new Map(),
     prsBySession: new Map(),
     localEvents: [],
   };
-  const transcripts = new Map<string, { file: string; modified: number }>();
-  for (const dir of directories(projectsDir)) {
-    for (const entry of directoryEntries(dir)) {
-      const { name } = entry;
-      if (!entry.isFile() || !name.endsWith(".jsonl")) continue;
-      const file = join(dir, name);
-      const stat = statSync(file, { throwIfNoEntry: false });
-      const id = basename(name, ".jsonl");
-      if (stat?.isFile() && stat.mtimeMs > (transcripts.get(id)?.modified ?? 0)) transcripts.set(id, { file, modified: stat.mtimeMs });
-    }
-  }
-  for (const [claudeId, { file, modified }] of transcripts) {
-    const metadata = desktop.sessions.get(claudeId);
-    if (modified < sinceMs && (metadata?.lastActivityAt ?? 0) < sinceMs) continue;
-    let t: TranscriptRead | null;
-    try {
-      t = await readSession(file, claudeId, sinceMs);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-      if (!existsSync(file)) transcripts.delete(claudeId);
-      continue;
-    }
-    if (!t) continue;
-    const times = t.times.filter((time) => time >= sinceMs);
-    if (!times.length) continue;
-    const deletedAt = desktop.deleted.get(claudeId);
-    const ended = deletedAt !== undefined && deletedAt >= (metadata?.lastActivityAt ?? 0);
-    const keysOf = (ref: BranchRef) => qualify(ref, map);
-    const branches = new Set([...t.branches].flatMap(keysOf));
-    // A path its commands reached in a worktree puts that worktree's branch among the session's.
-    const reached = [...t.paths].flatMap((p) => {
-      const wt = map.locate(p);
-      return wt ? [wt] : [];
+  const files = readdirSync(CLAUDE_PROJECTS, { withFileTypes: true })
+    .flatMap((d) => {
+      if (!d.isDirectory()) return [];
+      const full = join(CLAUDE_PROJECTS, d.name);
+      return readdirSync(full).flatMap((f) => (f.endsWith(".jsonl") ? [join(full, f)] : []));
     });
-    for (const wt of reached) if (wt.branch) branches.add(branchKey(wt.repo, wt.branch));
-    const home = map.locate(t.cwd);
-    if (!(home || reached.length || [...branches].some(ownBranch) || inWorkspace(metadata) || (ended && atWorkspace(t.cwd)))) continue;
+  for (const file of files) {
+    if (statSync(file).mtimeMs < sinceMs) continue;
+    const claudeId = basename(file, ".jsonl");
+    const t = await readSession(file, claudeId, sinceMs);
+    if (!t || !isGaiaPath(t.cwd)) continue;
     const c = conductor.get(claudeId);
     const tool: Tool = c ? "conductor" : t.cwd.includes("/.bb-plugins/") ? "bb" : "claude-code";
     const id = c?.id ?? claudeId;
-    const byBranch = new Map<BranchKey, number[]>();
-    for (const [ref, ts] of t.timesByBranch) for (const k of keysOf(ref)) byBranch.set(k, [...(byBranch.get(k) ?? []), ...ts]);
-    for (const [p, ts] of t.timesByPath) {
-      const wt = map.locate(p);
-      if (wt?.branch) byBranch.set(branchKey(wt.repo, wt.branch), [...(byBranch.get(branchKey(wt.repo, wt.branch)) ?? []), ...ts]);
-    }
-    const homeRepo = home?.repo ?? TRAIN_REPO;
-    const session: Session = {
+    const times = t.times;
+    data.sessions.push({
       id,
       tool,
-      ...titled(c?.title ?? metadata?.title ?? t.title ?? t.firstPrompt),
+      title: c?.title ?? t.title ?? t.firstPrompt ?? "Untitled",
       folder: c?.folder ?? basename(t.cwd),
-      branch: (t.lastBranch ? keysOf(t.lastBranch)[0] : undefined) ?? (c?.branch && homeRepo ? branchKey(homeRepo, c.branch) : null),
-      state: ended ? "ended" : c ? conductorState(c.status) : Date.now() - Math.max(...times) < 2 * 60 * 1000 ? "running" : "idle",
+      branch: t.lastBranch ?? c?.branch ?? null,
+      state: c ? conductorState(c.status) : Date.now() - Math.max(...times) < 2 * 60 * 1000 ? "running" : "idle",
       model: c?.model ?? null,
       start: new Date(Math.min(...times)).toISOString(),
       end: new Date(Math.max(...times)).toISOString(),
       activity: bursts(times),
-      branchActivity: Object.fromEntries([...byBranch].map(([b, ts]) => [b, bursts(ts)])),
+      branchActivity: Object.fromEntries([...t.timesByBranch].map(([b, ts]) => [b, bursts(ts)])),
       url: c ? `conductor://workspace?id=${c.workspaceId}&session=${c.id}` : undefined,
       lastWords: t.lastWords,
       recent: t.recent,
-      activity_state: ended ? null : t.midTool ? "tool" : t.lastWords ? "talking" : null,
+      activity_state: t.midTool ? "tool" : t.lastWords ? "talking" : null,
       costUsd: c?.costUsd ?? null,
       tokens: c?.tokens ?? null,
       contextPct: c?.contextPct ?? null,
-    };
-    data.sessions.push(session);
-    data.branchesBySession.set(id, branches);
-    const prs = c && homeRepo ? new Set(c.prs.map((n) => prKey(homeRepo, n))) : undefined;
-    if (prs) data.prsBySession.set(id, prs);
-    remembered.set(claudeId, { session, branches, prs });
-    data.localEvents.push(...t.events.flatMap((e) => (e.branch ? keysOf(e.branch) : [null]).map((branch) => ({ ...e, branch, sessionId: id }))));
-  }
-  const since = new Date(sinceMs).toISOString();
-  for (const [id, previous] of remembered) {
-    if (previous.session.end < since) remembered.delete(id);
-    else if (!transcripts.has(id)) {
-      data.sessions.push({ ...previous.session, state: "ended", activity_state: null });
-      data.branchesBySession.set(previous.session.id, previous.branches);
-      if (previous.prs) data.prsBySession.set(previous.session.id, previous.prs);
-    }
-  }
-  for (const [id, s] of desktop.sessions) {
-    if (transcripts.has(id) || remembered.has(id) || s.lastActivityAt < sinceMs) continue;
-    const home = map.locate(s.cwd);
-    if (!home && !inWorkspace(s)) continue;
-    const end = new Date(s.lastActivityAt).toISOString();
-    const branch = home?.branch ? branchKey(home.repo, home.branch) : null;
-    data.sessions.push({
-      id,
-      tool: "claude-code",
-      ...titled(s.title),
-      folder: basename(s.cwd),
-      branch,
-      state: "ended",
-      model: null,
-      start: new Date(Math.max(sinceMs, Number.isFinite(s.createdAt) ? s.createdAt : s.lastActivityAt)).toISOString(),
-      end,
-      activity: [],
-      branchActivity: {},
-      activity_state: null,
-      lastWords: null,
-      recent: [],
-      costUsd: null,
-      tokens: null,
-      contextPct: null,
     });
-    data.branchesBySession.set(id, new Set(branch ? [branch] : []));
+    data.branchesBySession.set(id, t.branches);
+    if (c) data.prsBySession.set(id, new Set(c.prs));
+    data.localEvents.push(...t.events.map((e) => ({ ...e, sessionId: id })));
   }
-  return data;
-}
-
-/** Local sessions associated with the board's repositories or workspace. */
-export async function collectSessions(sinceMs: number, map: RepoMap, workspace?: string): Promise<SessionData> {
-  const data = await collectClaudeSessions(sinceMs, map, { workspace });
-  for (const s of [...readOpenCode(sinceMs, map), ...readAntigravity(sinceMs, map)]) {
+  for (const s of readOpenCode(sinceMs)) {
     if (s.branch) s.branchActivity[s.branch] = s.activity;
     data.sessions.push(s);
     data.branchesBySession.set(s.id, new Set(s.branch ? [s.branch] : []));

@@ -4,19 +4,13 @@ export const TOOL_NAME: Record<Tool, string> = {
   conductor: "Conductor",
   "claude-code": "Claude Code",
   opencode: "OpenCode",
-  antigravity: "Antigravity",
   bb: "bb",
-  codex: "Codex",
 };
 
 /** The one session that best answers "who is on this": a live one, else the latest. */
 export function leadSession(sessions: Session[], branch: string): Session | undefined {
   return sessions.toSorted(
-    // A session on the branch itself comes before one linked only by commands it ran there, such as a coordinator's.
-    (a, b) =>
-      Number(workingOn(b, branch)) - Number(workingOn(a, branch)) ||
-      Number(b.branch === branch) - Number(a.branch === branch) ||
-      b.end.localeCompare(a.end),
+    (a, b) => Number(workingOn(b, branch)) - Number(workingOn(a, branch)) || b.end.localeCompare(a.end),
   )[0];
 }
 

@@ -1,8 +1,7 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { homedir, networkInterfaces } from "node:os";
-import { gzipSync } from "node:zlib";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Http2SecureServer } from "node:http2";
 import type { Connect, Plugin } from "vite";
@@ -12,9 +11,7 @@ import { emptyLog, type EstimateLog } from "./accuracy.ts";
 import { assemble, type GithubData, type LocalData } from "./assemble.ts";
 import type { GhJob, GhRun } from "./github.ts";
 import { collectGithub, emptyCache } from "./github-state.ts";
-import { appEnv, headerToken } from "./auth.ts";
 import { trackProgress } from "./refresh-progress.ts";
-import { CI_WORKFLOW_FILE } from "../src/lib/pipeline.ts";
 
 const WINDOW_HOURS = 30;
 /** PR, queue and review events need a re-read; one per burst keeps API use to a handful of calls. */
@@ -23,11 +20,8 @@ const WEBHOOK_DEBOUNCE_MS = 1_500;
 const BROADCAST_EVERY_MS = 1_000;
 /** Refresh progress moves once per run's jobs; a few updates a second is enough to watch it. */
 const PROGRESS_EVERY_MS = 250;
-/** A button refresh this soon after the last one is refused. Plain configuration. */
-const BUTTON_REFRESH_GAP_MS = 30_000;
 /** Only ci.yml's runs are on the board. */
-const CI_WORKFLOW_PATH = `.github/workflows/${CI_WORKFLOW_FILE}`;
-/** The largest upload or webhook body read. Plain configuration. */
+const CI_WORKFLOW_PATH = ".github/workflows/ci.yml";
 const MAX_BODY_BYTES = 25 * 1024 * 1024;
 /**
  * GitHub delivers to a listener of its own that answers nothing but signed webhook posts, so the public tunnel
@@ -74,7 +68,7 @@ function webhookListener(handler: Handler): void {
   shared.inflightHooks.handler = handler;
 }
 
-const EMPTY_LOCAL: LocalData = { collectedAt: new Date(0).toISOString(), sessions: [], branchesBySession: {}, prsBySession: {}, localEvents: [], branches: {}, train: null, owner: null, demo: null, images: null };
+const EMPTY_LOCAL: LocalData = { collectedAt: new Date(0).toISOString(), sessions: [], branchesBySession: {}, prsBySession: {}, localEvents: [], branches: {} };
 
 function readBody(req: IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -97,19 +91,6 @@ function signatureOk(secret: string, body: Buffer, header: string | undefined): 
   return expected.length === got.length && timingSafeEqual(expected, got);
 }
 
-/** The upload secret as a bearer header; both sides are hashed first so the comparison takes the same time at any length. */
-function bearerOk(secret: string, header: string | undefined): boolean {
-  const digest = (s: string) => createHash("sha256").update(s).digest();
-  return timingSafeEqual(digest(`Bearer ${secret}`), digest(header ?? ""));
-}
-
-/** This Mac's own addresses: a request from one of them comes from this Mac, whichever interface it used. */
-function fromThisMac(req: IncomingMessage): boolean {
-  const remote = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
-  const own = Object.values(networkInterfaces()).flatMap((list) => (list ?? []).map((i) => i.address));
-  return own.includes(remote);
-}
-
 const json = (res: ServerResponse, status: number, body: unknown) => {
   res.statusCode = status;
   res.setHeader("content-type", "application/json");
@@ -123,46 +104,23 @@ const json = (res: ServerResponse, status: number, body: unknown) => {
  */
 export function livePlugin(): Plugin {
   const secret = process.env.INFLIGHT_WEBHOOK_SECRET;
-  // Set where the board runs off the Mac: uploads then prove the secret instead of coming from this Mac.
-  const uploadSecret = process.env.INFLIGHT_UPLOAD_SECRET ? headerToken("INFLIGHT_UPLOAD_SECRET", process.env.INFLIGHT_UPLOAD_SECRET) : undefined;
   const cache = emptyCache();
   const saved = loadState();
-  // Finished runs' jobs never change: seed the cache from the saved state so a restart re-fetches only live runs.
-  for (const r of saved.github?.runs ?? []) if (r.status === "completed" && saved.github!.jobsByRun[r.id]) cache.jobs.set(r.id, saved.github!.jobsByRun[r.id]);
-  for (const r of saved.github?.releases ?? []) if (r.end && saved.github!.jobsByRun[r.runId]) cache.jobs.set(r.runId, saved.github!.jobsByRun[r.runId]);
-  // Saved before PRs had a repository: nothing in it can be keyed, so the first refresh starts over.
-  let github: GithubData | null = saved.github?.workflows && saved.github.gql.every((g) => g.repository) ? saved.github : null;
+  let github: GithubData | null = saved.github;
   // State saved before fetchedAt existed: its age is unknown, so it reads as behind until the first refresh lands.
   if (github) github.fetchedAt ??= new Date(0).toISOString();
   // Saved before images were read: none known until the first refresh reads the registry.
   if (github) github.registry ??= { builds: {}, live: [], readAt: new Date(0).toISOString() };
-  // Saved before releases were read: none known until the first refresh.
-  if (github) {
-    github.releases ??= [];
-    github.releaseError ??= null;
-  }
-  // Saved before partial reads were kept: none known until the first refresh.
-  if (github) github.readErrors ??= {};
-  // Saved before branches had a repository: the uploader refills it within seconds.
-  const keyed = (l: LocalData) => Object.values(l.branches).every((b) => typeof b.repo === "string") && Object.values(l.prsBySession).flat().every((k) => typeof k === "string");
-  let local: LocalData = saved.local && keyed(saved.local) ? saved.local : EMPTY_LOCAL;
+  // Finished runs' jobs never change: seed the cache from the saved state so a restart re-fetches only live runs.
+  for (const r of saved.github?.runs ?? []) if (r.status === "completed" && saved.github!.jobsByRun[r.id]) cache.jobs.set(r.id, saved.github!.jobsByRun[r.id]);
+  let local: LocalData = saved.local ?? EMPTY_LOCAL;
   // State saved before agent commands were reported: none known until the Mac's next upload.
-  for (const b of Object.values(local.branches)) {
-    b.agentCommands ??= [];
-    b.aheadMain ??= null;
-  }
-  // Saved before the merge train was read: unknown until the Mac's next upload.
-  local.train ??= null;
-  local.owner ??= null;
-  local.demo ??= null;
-  // Saved before the Mac read images: none known until its next upload.
-  local.images ??= null;
+  for (const b of Object.values(local.branches)) b.agentCommands ??= [];
   const estimates: EstimateLog = saved.estimates ?? emptyLog();
   let githubError: string | null = null;
   let broadcast: NodeJS.Timeout | undefined;
   let snapshot: Snapshot | null = null;
   let snapshotBody: string | null = null;
-  let snapshotGzip: Buffer | null = null;
   let refreshing: Promise<void> | null = null;
   let refresh: RefreshState | null = null;
   let progressTimer: NodeJS.Timeout | undefined;
@@ -177,14 +135,12 @@ export function livePlugin(): Plugin {
   let debounce: NodeJS.Timeout | undefined;
   const clients = new Set<ServerResponse>();
   let lastSave = 0;
-  let lastButton = -Infinity;
 
   const publish = () => {
     if (!github) return;
     snapshot = assemble(github, local, githubError, estimates);
     // Serialized once per change, not once per request: every board that opens or reloads reads the same ~1 MB.
     snapshotBody = JSON.stringify(snapshot);
-    snapshotGzip = gzipSync(snapshotBody);
     if (Date.now() - lastSave > SAVE_EVERY_MS) {
       lastSave = Date.now();
       saveState({ github, local, estimates });
@@ -275,11 +231,9 @@ export function livePlugin(): Plugin {
 
   /** The live board's endpoints and background work, the same on the dev server and on the production preview. */
   const attach = (server: { middlewares: Connect.Server; httpServer: Server | Http2SecureServer | null }) => {
-      // Off the Mac, behind a local proxy every client looks like this Mac: only the secret can admit uploads.
-      if (appEnv() && !uploadSecret) throw new Error("INFLIGHT_UPLOAD_SECRET is not set: a board in App mode (INFLIGHT_APP_ID) needs it for uploads");
       publish();
       void refreshGithub("startup");
-      if (secret) webhookListener((req, res) => {
+      webhookListener((req, res) => {
         if (req.method === "POST" && req.url?.split("?")[0] === "/api/github")
           onWebhook(req, res).catch((e: unknown) => json(res, 500, { error: String(e) }));
         else json(res, 404, { error: "not found" });
@@ -296,20 +250,9 @@ export function livePlugin(): Plugin {
             res.statusCode = 200;
             res.setHeader("content-type", "application/json");
             res.setHeader("cache-control", "no-store");
-            res.setHeader("vary", "accept-encoding");
-            if (snapshotGzip && /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""))) {
-              res.setHeader("content-encoding", "gzip");
-              return res.end(snapshotGzip);
-            }
             return res.end(snapshotBody);
           }
           if (url === "/api/refresh" && req.method === "POST") {
-            const wait = lastButton + BUTTON_REFRESH_GAP_MS - Date.now();
-            if (wait > 0) {
-              res.setHeader("retry-after", String(Math.ceil(wait / 1000)));
-              return json(res, 429, { error: "refreshed moments ago" });
-            }
-            lastButton = Date.now();
             await refreshGithub("button");
             return json(res, 200, { ok: true });
           }
@@ -327,18 +270,13 @@ export function livePlugin(): Plugin {
             return;
           }
           if (url === "/api/local" && req.method === "POST") {
-            if (uploadSecret ? !bearerOk(uploadSecret, req.headers.authorization) : !fromThisMac(req))
-              return json(res, 403, { error: uploadSecret ? "local data needs the upload secret" : "local data is posted from this Mac only" });
-            const posted = JSON.parse((await readBody(req)).toString("utf8")) as LocalData;
-            // An uploader that just started has no image read yet; the last one stands until it has.
-            posted.images ??= local.images;
-            local = posted;
+            local = JSON.parse((await readBody(req)).toString("utf8")) as LocalData;
             publish();
             // Tell the uploader which branches matter, so it only runs git where an open PR is.
-            const open = snapshot?.prs.flatMap((p) => (p.state === "open" && !p.branchOnly ? [p.branchKey] : [])) ?? null;
+            const open = snapshot?.prs.flatMap((p) => (p.state === "open" ? [p.branch] : [])) ?? null;
             return json(res, 200, { branches: open });
           }
-          if (url === "/api/github" && req.method === "POST") return fromThisMac(req) ? await onWebhook(req, res) : json(res, 403, { error: "not from this Mac" });
+          if (url === "/api/github" && req.method === "POST") return await onWebhook(req, res);
         } catch (e) {
           return json(res, 500, { error: String(e) });
         }

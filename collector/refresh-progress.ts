@@ -1,11 +1,10 @@
-import { english } from "../src/lib/i18n.ts";
-import type { RefreshStep, TextRef } from "../src/model.ts";
+import type { RefreshStep } from "../src/model.ts";
 
 export interface Progress {
   /** Run one step, timing it; `note` updates its detail while it runs. */
-  step<T>(name: TextRef, run: (note: (detail: TextRef) => void) => Promise<T>): Promise<T>;
+  step<T>(name: string, run: (note: (detail: string) => void) => Promise<T>): Promise<T>;
   /** A step answered from the cache, so it took no time and asked GitHub nothing. */
-  cached(name: TextRef, detail: TextRef): void;
+  cached(name: string, detail: string): void;
 }
 
 /** Steps of one refresh, reported to `onChange` every time one starts, moves on or ends. */
@@ -15,13 +14,12 @@ export function trackProgress(onChange: (steps: RefreshStep[]) => void): Progres
   const emit = () => onChange(steps.map((s) => ({ ...s })));
   return {
     async step(name, run) {
-      const s: RefreshStep = { name: english(name), detail: null, text: name, start: now(), end: null, cached: false, failed: false };
+      const s: RefreshStep = { name, detail: null, start: now(), end: null, cached: false, failed: false };
       steps.push(s);
       emit();
       try {
         const value = await run((detail) => {
-          s.detail = english(detail);
-          s.detailText = detail;
+          s.detail = detail;
           emit();
         });
         s.end = now();
@@ -36,7 +34,7 @@ export function trackProgress(onChange: (steps: RefreshStep[]) => void): Progres
     },
     cached(name, detail) {
       const at = now();
-      steps.push({ name: english(name), detail: english(detail), text: name, detailText: detail, start: at, end: at, cached: true, failed: false });
+      steps.push({ name, detail, start: at, end: at, cached: true, failed: false });
       emit();
     },
   };

@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
-import { flowOf, type FlowNode } from "../lib/flow.ts";
-import { t } from "../lib/i18n.ts";
+import { buildFlow, type FlowNode } from "../lib/flow.ts";
 import { formatDuration } from "../lib/time.ts";
 import type { Snapshot, Span } from "../model.ts";
 
@@ -18,48 +17,48 @@ function progressLine(node: FlowNode, right: string, tone?: string): ReactNode {
 }
 
 const capped = (lines: ReactNode[], total: number): ReactNode[] =>
-  total > lines.length ? [...lines, <div key="more" className="tip-more">{t("stats.more", { n: total - lines.length })}</div>] : lines;
+  total > lines.length ? [...lines, <div key="more" className="tip-more">{total - lines.length} more</div>] : lines;
 
 /**
  * Where a run stands, group by group, the same in every tooltip that shows progress: what is running against its
  * usual time, what comes next, what failed, and the slowest of what is done.
  */
 export function runProgressSections(span: Span, snap: Snapshot, now: number): Array<{ title: string; body: ReactNode }> {
-  const flow = flowOf(span, snap, now);
+  const flow = buildFlow(span, snap.workflow, snap.jobDurations, now);
   const by = (statuses: string[]) => {
     const wanted = new Set(statuses);
     return flow.nodes.filter((n) => wanted.has(n.status));
   };
-  const usual = (n: FlowNode) => (n.usual !== null ? t("sheet.usually", { d: formatDuration(n.usual * 1000) }) : "");
+  const usual = (n: FlowNode) => (n.usual !== null ? `usually ${formatDuration(n.usual * 1000)}` : "");
   const running = by(["running", "queued"]).toSorted((a, b) => (a.start ?? now) - (b.start ?? now));
   const next = by(["pending"]).toSorted((a, b) => a.layer - b.layer);
   const failed = by(["failure"]);
   const done = by(["success", "cancelled"]).toSorted((a, b) => (b.end ?? 0) - (b.start ?? 0) - ((a.end ?? 0) - (a.start ?? 0)));
   const sections: Array<{ title: string; body: ReactNode }> = [];
   if (failed.length)
-    sections.push({ title: t("progress.failed", { n: failed.length }), body: failed.map((n) => progressLine(n, t("outcome.failure"), "tone-danger")) });
+    sections.push({ title: `Failed (${failed.length})`, body: failed.map((n) => progressLine(n, "failed", "tone-danger")) });
   if (running.length)
     sections.push({
-      title: t("progress.running", { n: running.length }),
+      title: `Running (${running.length})`,
       body: capped(
         running.slice(0, PROGRESS_SHOWN).map((n) => {
           const took = now - (n.start ?? now);
           const slow = n.usual !== null && took > n.usual * 1000;
-          return progressLine(n, `${formatDuration(took)}${n.usual !== null ? `${t("join.list")}${usual(n)}` : ""}`, slow ? "tone-attention" : undefined);
+          return progressLine(n, `${formatDuration(took)}${n.usual !== null ? `, ${usual(n)}` : ""}`, slow ? "tone-attention" : undefined);
         }),
         running.length,
       ),
     });
   if (next.length)
     sections.push({
-      title: t("progress.next", { n: next.length }),
+      title: `Next (${next.length})`,
       body: capped(next.slice(0, PROGRESS_SHOWN).map((n) => progressLine(n, usual(n))), next.length),
     });
   if (done.length)
     sections.push({
-      title: t("progress.done", { n: done.length }),
+      title: `Done (${done.length})`,
       body: capped(
-        done.slice(0, DONE_SHOWN).map((n) => progressLine(n, n.end && n.start ? formatDuration(n.end - n.start) : t("progress.doneOne"))),
+        done.slice(0, DONE_SHOWN).map((n) => progressLine(n, n.end && n.start ? formatDuration(n.end - n.start) : "done")),
         done.length,
       ),
     });

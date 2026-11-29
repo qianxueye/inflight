@@ -8,3 +8,8 @@ export function useSnapshot(): Snapshot {
   if (!snap) throw new Error("useSnapshot needs a SnapshotContext provider");
   return snap;
 }
+
+export function usePrUrl(): (n: number) => string {
+  const { repo } = useSnapshot();
+  return (n) => `https://github.com/${repo}/pull/${n}`;
+}
