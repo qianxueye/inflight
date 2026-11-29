@@ -1,14 +1,20 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, delimiter, join } from "node:path";
 import { promisify } from "node:util";
-import type { AgentCommand, LocalBranch } from "../src/model.ts";
+import type { AgentCommand, BranchKey, LocalBranch } from "../src/model.ts";
+import { branchKey, WATCHED_OWNERS } from "../src/lib/pipeline.ts";
+import { historicalRunState, type CodexRun, type CodexRunView } from "./codex.ts";
+import { pool } from "./github.ts";
 
 const run = promisify(execFile);
-const MASTER = "origin/master";
 
-async function git(cwd: string, args: string[]): Promise<{ out: string; code: number }> {
+async function git(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<{ out: string; code: number }> {
   try {
-    const { stdout } = await run("git", ["-C", cwd, ...args], { maxBuffer: 16 * 1024 * 1024 });
+    // Agents commit in these worktrees while this runs; an optional index refresh could collide with their index.lock.
+    const { stdout } = await run("git", ["--no-optional-locks", "-C", cwd, ...args], { env, maxBuffer: 16 * 1024 * 1024 });
     return { out: stdout.trim(), code: 0 };
   } catch (e) {
     const err = e as { stdout?: string; code?: number };
@@ -18,16 +24,121 @@ async function git(cwd: string, args: string[]): Promise<{ out: string; code: nu
   }
 }
 
-/** Every worktree of the repo, keyed by the branch it has checked out. */
-export async function worktreesByBranch(repoRoot: string): Promise<Map<string, string>> {
-  const { out } = await git(repoRoot, ["worktree", "list", "--porcelain"]);
-  const map = new Map<string, string>();
-  let path = "";
-  for (const line of out.split("\n")) {
-    if (line.startsWith("worktree ")) path = line.slice("worktree ".length);
-    if (line.startsWith("branch refs/heads/") && existsSync(path)) map.set(line.slice("branch refs/heads/".length), path);
+async function checkMerge(path: string, base: string): Promise<{ out: string; code: number }> {
+  const objects = await git(path, ["rev-parse", "--path-format=absolute", "--git-path", "objects"]);
+  if (objects.code !== 0) return objects;
+  // Merge simulation writes objects. Keep them outside the worktree's repository.
+  const scratch = await mkdtemp(join(tmpdir(), "inflight-merge-"));
+  try {
+    return await git(path, ["merge-tree", "--write-tree", "--name-only", "--no-messages", base, "HEAD"], {
+      ...process.env,
+      GIT_OBJECT_DIRECTORY: scratch,
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: [JSON.stringify(objects.out), process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES].filter(Boolean).join(delimiter),
+    });
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
   }
-  return map;
+}
+
+/** Every worktree of a checkout with the branch it has checked out; a detached one has no branch. */
+async function worktreesOf(checkout: string): Promise<Array<{ path: string; branch: string | null }>> {
+  const { out } = await git(checkout, ["worktree", "list", "--porcelain"]);
+  const list: Array<{ path: string; branch: string | null }> = [];
+  for (const line of out.split("\n")) {
+    if (line.startsWith("worktree ")) list.push({ path: line.slice("worktree ".length), branch: null });
+    if (line.startsWith("branch refs/heads/") && list.length) list.at(-1)!.branch = line.slice("branch refs/heads/".length);
+  }
+  return list.filter((w) => existsSync(w.path));
+}
+
+/** owner/name of a GitHub remote, over https or ssh, when its owner is watched. */
+export function watchedRepo(url: string): string | null {
+  const m = /github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url.trim());
+  if (!m || !WATCHED_OWNERS.some((o) => o.login === m[1].toLowerCase())) return null;
+  return `${m[1]}/${m[2]}`;
+}
+
+export interface Worktree {
+  path: string;
+  /** The repository as the checkout's origin names it. */
+  repo: string;
+  branch: string | null;
+  defaultBranch: string | null;
+}
+
+/** The watched checkouts in the workspace and all their worktrees: which repository a path belongs to, and where a branch is. */
+export interface RepoMap {
+  /** Worktrees with a branch, by branch key; of two clones with the same branch, the first by folder name wins. */
+  byBranch: Map<BranchKey, Worktree>;
+  /** The worktree a path is in, by the longest root that holds it; else a folder named after a checkout, for one since removed. */
+  locate(path: string): Worktree | null;
+  /** Worktree branch keys of every repository with a branch of this name. */
+  named(branch: string): BranchKey[];
+}
+
+/** Paths as git and the transcripts print them differ in /tmp versus /private/tmp; both spellings are tried. */
+function spellings(path: string): string[] {
+  const out = [path.replace(/\/+$/, "")];
+  try {
+    out.push(realpathSync(path));
+  } catch {
+    if (path.startsWith("/tmp/")) out.push(`/private${path}`);
+  }
+  return [...new Set(out)];
+}
+
+async function defaultBranchOf(checkout: string): Promise<string | null> {
+  const head = await git(checkout, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
+  if (head.code === 0 && head.out.startsWith("origin/")) return head.out.slice("origin/".length);
+  for (const b of ["main", "master"]) if ((await git(checkout, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${b}`])).code === 0) return b;
+  return null;
+}
+
+/** Worktrees change when agents add or remove one; a minute old is fresh enough. Plain configuration. */
+const REPO_MAP_TTL_MS = 60_000;
+let repoMapCache: { at: number; key: string; value: RepoMap } | null = null;
+
+/** Direct children of `workspace` whose origin is a watched owner's, plus `extra`; read at most once a minute. */
+export async function repoMap(workspace: string, extra: string[]): Promise<RepoMap> {
+  const cacheKey = [workspace, ...extra].join("\n");
+  if (repoMapCache && repoMapCache.key === cacheKey && Date.now() - repoMapCache.at < REPO_MAP_TTL_MS) return repoMapCache.value;
+  const children = existsSync(workspace) ? readdirSync(workspace, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? [join(workspace, d.name)] : [])) : [];
+  const candidates = [...new Set([...extra, ...children.sort()])].filter((p) => existsSync(join(p, ".git")));
+  const checkouts = await pool(candidates, 8, async (path) => {
+    const origin = await git(path, ["remote", "get-url", "origin"]);
+    const repo = origin.code === 0 ? watchedRepo(origin.out) : null;
+    if (!repo) return null;
+    const [defaultBranch, worktrees] = await Promise.all([defaultBranchOf(path), worktreesOf(path)]);
+    return { path, repo, defaultBranch, worktrees };
+  });
+  const byBranch = new Map<BranchKey, Worktree>();
+  const roots: Array<{ root: string; wt: Worktree }> = [];
+  const names: Array<{ name: string; wt: Worktree }> = [];
+  for (const c of checkouts) {
+    if (!c) continue;
+    names.push({ name: basename(c.path), wt: { path: c.path, repo: c.repo, branch: null, defaultBranch: c.defaultBranch } });
+    for (const w of c.worktrees) {
+      const wt: Worktree = { path: w.path, repo: c.repo, branch: w.branch, defaultBranch: c.defaultBranch };
+      for (const root of spellings(w.path)) if (!roots.some((r) => r.root === root)) roots.push({ root, wt });
+      if (w.branch && !byBranch.has(branchKey(c.repo, w.branch))) byBranch.set(branchKey(c.repo, w.branch), wt);
+    }
+  }
+  roots.sort((a, b) => b.root.length - a.root.length);
+  names.sort((a, b) => b.name.length - a.name.length);
+  const locate = (path: string): Worktree | null => {
+    if (!path) return null;
+    for (const p of spellings(path)) {
+      const hit = roots.find((r) => p === r.root || p.startsWith(`${r.root}/`));
+      if (hit) return hit.wt;
+    }
+    const segs = path.split("/");
+    const named = names.find((n) => segs.includes(n.name)) ?? names.find((n) => segs.some((s) => s.startsWith(`${n.name}-`) || s.startsWith(`${n.name}.`)));
+    return named?.wt ?? null;
+  };
+  const named = (branch: string) => [...byBranch].flatMap(([key, wt]) => (wt.branch === branch ? [key] : []));
+  const value: RepoMap = { byBranch, locate, named };
+  repoMapCache = { at: Date.now(), key: cacheKey, value };
+  return value;
 }
 
 /** Claude Code runs every command through a shell that sources its snapshot; the path marks a command an agent started. */
@@ -76,24 +187,73 @@ export function commandsIn(worktree: string, running: Map<string, AgentCommand[]
   return [...running].flatMap(([cwd, list]) => (cwd === worktree || cwd.startsWith(`${worktree}/`) ? list : []));
 }
 
-/** What the branch looks like on this machine compared with what CI and master have seen. */
-export async function localBranch(path: string, branch: string, running: Map<string, AgentCommand[]>): Promise<LocalBranch> {
+async function commitsSinceRun(path: string, run: CodexRun): Promise<boolean | null> {
+  const base = run.base ? await git(path, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${run.base}^{commit}`]) : null;
+  const head = base?.code === 0 ? await git(path, ["rev-parse", "HEAD"]) : null;
+  // A base naming the branch itself now points at the new tip, so an empty range proves nothing.
+  const range = base?.code === 0 && base.out !== head?.out ? [`${base.out}..HEAD`] : ["-20", "HEAD"];
+  const commits = await git(path, ["log", "--format=%ct", ...range, "--"]);
+  const since = Date.parse(run.started);
+  return commits.code === 0 ? commits.out.split("\n").some((timestamp) => timestamp !== "" && Number(timestamp) * 1000 >= since) : null;
+}
+
+/** What the branch looks like compared with what CI and the default branch have seen, with its newest runs first as input. */
+export async function localBranch(wt: Worktree & { branch: string }, running: Map<string, AgentCommand[]>, views: CodexRunView[] = []): Promise<LocalBranch> {
+  const { path, branch } = wt;
+  const latest = views[0];
   const upstream = `origin/${branch}`;
+  // Without a known default branch nothing can be compared with it: every count is unknown, never zero.
+  const MASTER = wt.defaultBranch ? `origin/${wt.defaultBranch}` : null;
+  const unknown = Promise.resolve({ out: "", code: 128 });
   const hasUpstream = (await git(path, ["rev-parse", "--verify", "--quiet", upstream])).code === 0;
-  const [ahead, dirty, behind, merge] = await Promise.all([
+  const [ahead, dirty, behind, merge, own, head, committed] = await Promise.all([
     hasUpstream ? git(path, ["rev-list", "--count", `${upstream}..HEAD`]) : Promise.resolve({ out: "", code: 1 }),
     git(path, ["status", "--porcelain"]),
-    git(path, ["rev-list", "--count", `HEAD..${MASTER}`]),
-    git(path, ["merge-tree", "--write-tree", "--name-only", "--no-messages", MASTER, "HEAD"]),
+    MASTER ? git(path, ["rev-list", "--count", `HEAD..${MASTER}`]) : unknown,
+    MASTER ? checkMerge(path, MASTER) : unknown,
+    MASTER ? git(path, ["rev-list", "--count", `${MASTER}..HEAD`]) : unknown,
+    git(path, ["log", "-1", "--format=%ct", "HEAD", "--"]),
+    latest?.state === "none" && latest.run.state === "done" ? commitsSinceRun(path, latest.run) : null,
   ]);
   // merge-tree prints the tree id first, then one conflicted path per line.
   const conflicts = merge.code === 1 ? merge.out.split("\n").slice(1).filter(Boolean) : [];
+  const uncommitted = dirty.code !== 0 ? null : dirty.out ? dirty.out.split("\n").length : 0;
+  let state = latest?.state === "superseded" ? historicalRunState(latest.run) : latest?.state;
+  if (committed === true) state = "committed";
+  if (latest?.state === "none" && latest.run.state === "done" && committed !== true) {
+    if (committed === null || uncommitted === null) state = "unknown";
+    else if (uncommitted > 0) state = "awaiting";
+    else if (latest.run.host && (latest.run.changed_files ?? 0) > 0) state = "output-not-in-worktree";
+  }
+  if (latest?.worktree && !existsSync(path)) state = "gone";
   return {
+    repo: wt.repo,
+    branch,
+    defaultBranch: wt.defaultBranch,
     worktree: path,
     agentCommands: commandsIn(path, running),
-    unpushed: hasUpstream ? Number(ahead.out) : null,
-    uncommitted: dirty.out ? dirty.out.split("\n").length : 0,
-    behindMaster: Number(behind.out) || 0,
+    unpushed: ahead.code === 0 ? Number(ahead.out) : null,
+    uncommitted,
+    lastCommitAt: head.code === 0 && head.out ? new Date(Number(head.out) * 1000).toISOString() : null,
+    run: latest && state ? {
+      state,
+      task: latest.run.task,
+      since: new Date(latest.run.started).toISOString(),
+      ...(state === "running" && latest.etaSeconds !== undefined ? { etaSeconds: latest.etaSeconds } : {}),
+    } : null,
+    runs: views.slice(0, 12).map((view, i) => {
+      const runState = i === 0 && state ? state : historicalRunState(view.run);
+      return {
+        task: view.run.task,
+        model: view.run.model || null,
+        effort: view.run.effort || null,
+        start: new Date(view.run.started).toISOString(),
+        end: runState === "running" ? null : new Date(view.end).toISOString(),
+        state: runState,
+      };
+    }).reverse(),
+    behindMaster: behind.code !== 0 ? null : Number(behind.out),
+    aheadMain: own.code !== 0 ? null : Number(own.out),
     conflicts,
     mergeChecked: merge.code === 0 || merge.code === 1,
   };

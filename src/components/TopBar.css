@@ -145,3 +145,10 @@
   background: var(--surface-2);
   cursor: default;
 }
+
+/* A chip that opens another app: it reads like the other chips, not like a link. */
+.tb-link {
+  display: contents;
+  color: inherit;
+  text-decoration: none;
+}

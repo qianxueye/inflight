@@ -5,6 +5,7 @@ import {
   Clock01Icon,
   Comment01Icon,
   ComputerTerminal01Icon,
+  GitBranchIcon,
   GitMergeIcon,
   GitPullRequestClosedIcon,
   GitPullRequestDraftIcon,
@@ -40,6 +41,7 @@ const STATUS_ICON: Record<StatusKind, ComponentType<IconProps>> = {
   threads: Comment01Icon,
   draft: GitPullRequestDraftIcon,
   working: ComputerTerminal01Icon,
+  held: AlertCircleIcon,
   open: Clock01Icon,
   closed: CancelCircleIcon,
 };
@@ -52,8 +54,9 @@ export function StatusIcon({ kind, size = 16 }: { kind: StatusKind; size?: numbe
 /** GitHub's own vocabulary: the icon says open, draft, merged or closed before any text does. */
 export function PrStateIcon({ pr, size = 17 }: { pr: Pr; size?: number }) {
   const label = prStateLabel(pr);
-  const Icon =
-    pr.state === "merged"
+  const Icon = pr.branchOnly
+    ? GitBranchIcon
+    : pr.state === "merged"
       ? GitMergeIcon
       : pr.state === "closed"
         ? GitPullRequestClosedIcon
