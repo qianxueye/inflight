@@ -1,6 +1,6 @@
 import { appendFileSync } from "node:fs";
 import { CI_WORKFLOW_FILE } from "../src/lib/pipeline.ts";
-import { credentialsFromEnv } from "./auth.ts";
+import { credentialsFromEnv, errorDetail } from "./auth.ts";
 
 const API = "https://api.github.com";
 const PER_PAGE = 100;
@@ -41,7 +41,7 @@ async function request(url: string, owner: string, init: { method?: string; body
       credentials.renew(owner, token);
       continue;
     }
-    if (!res.ok) throw new Error(`GitHub ${res.status} for ${url}: ${(await res.text()).slice(0, 300)}`);
+    if (!res.ok) throw new Error(`GitHub ${res.status} for ${url}: ${errorDetail(await res.text(), 300)}`);
     return res;
   }
 }

@@ -8,6 +8,7 @@ import { english, textRef } from "../src/lib/i18n.ts";
 import { TRAIN_REPO, branchKey } from "../src/lib/pipeline.ts";
 import type { RepoMap } from "./local.ts";
 import { logNormalEta } from "./eta.ts";
+import { takeReports, withReports } from "./reported.ts";
 
 const run = promisify(execFile);
 /** Codex runs on this Mac and on the build nodes, as the dispatcher's own read-only status reports them. */
@@ -39,6 +40,8 @@ export interface CodexRun {
   effort: string | null;
   last_kind?: string | null;
   last_agent_message?: string | null;
+  /** Set on a run its dispatcher reported, until a status read confirms it. */
+  reported?: boolean;
 }
 
 export interface CodexRunView {
@@ -51,14 +54,19 @@ export interface CodexRunView {
 
 let runs: CodexRun[] | null = null;
 let readAt = 0;
+/** When the status the last read returned was generated; a report after it is newer than anything in `runs`. */
+let generatedAt = 0;
 let error: string | null = null;
 let reading: Promise<void> | null = null;
 
 function refresh(): void {
   if (reading || Date.now() - readAt < READ_EVERY_MS) return;
+  const readStarted = Date.now();
   reading = run("/usr/bin/python3", [CODEX_LOCAL, "status", "--json"], { timeout: TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 })
     .then(({ stdout }) => {
-      runs = (JSON.parse(stdout) as { runs: CodexRun[] }).runs;
+      const status = JSON.parse(stdout) as { runs: CodexRun[]; generated_at?: string };
+      runs = status.runs;
+      generatedAt = Date.parse(status.generated_at ?? "") || readStarted;
       error = null;
     })
     .catch((e: unknown) => {
@@ -83,7 +91,8 @@ export function worktreePath(path: string): string {
 function observedState(r: CodexRun, path: string | null): CodexRunState {
   if (r.state === "running" && r.host && (r.host_state !== "ok" || r.host_fresh !== true)) return "unknown";
   // A node run's worktree lives on the node; this Mac may never have had it.
-  if (!r.host && path && !existsSync(path)) return "gone";
+  // A reported start may come before its launcher has made the worktree.
+  if (!r.host && path && !existsSync(path) && !(r.reported && r.state === "running")) return "gone";
   if (r.state !== "running") return historicalRunState(r);
   if (r.host) return "running";
   if (r.pid === null || !Number.isInteger(r.pid) || r.pid <= 0) return "ended";
@@ -133,8 +142,10 @@ export async function readCodexRuns(sinceMs: number): Promise<{ views: CodexRunV
   refresh();
   // Without a first read every run would be missing from the scan, and the board would show no local work until the next one.
   if (runs === null && reading) await reading;
+  takeReports();
+  const now = Date.now();
   return {
-    views: codexRunViews(runs ?? [], sinceMs, Date.now()),
+    views: codexRunViews(withReports(runs ?? [], generatedAt, now), sinceMs, now),
     error: error ?? (runs === null ? "no Codex status read yet" : null),
   };
 }

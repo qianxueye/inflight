@@ -2,6 +2,7 @@
 import { generateKeyPairSync, verify } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { gzipSync } from "node:zlib";
 
 import type { Snapshot } from "../../../src/model.ts";
 
@@ -196,6 +197,8 @@ if (scenario === "oldstate") {
   check((await post({ authorization: "Bearer s3cret-upload" })).status === 200, "upload with the right bearer: 200");
   check((await post({ authorization: "Bearer wrong" })).status === 403, "upload with a wrong bearer: 403");
   check((await post({})).status === 403, "upload without a bearer: 403");
+  const gz = await realFetch(`${a.base}/api/local`, { method: "POST", headers: { "content-type": "application/json", "content-encoding": "gzip", authorization: "Bearer s3cret-upload" }, body: gzipSync(local(images)) });
+  check(gz.status === 200, `a gzip upload is read: ${gz.status}`);
   const s2 = (await (await realFetch(`${a.base}/snapshot.json`)).json()) as Snapshot;
   const build = s2.registry.builds["c".repeat(40)]?.[0];
   check(build?.digest === images.versions[0].digest && build?.sizeBytes === 12345, `uploaded images join the release: ${JSON.stringify(build && { digest: build.digest.slice(0, 15), size: build.sizeBytes })}`);

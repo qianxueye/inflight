@@ -2,7 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir, networkInterfaces } from "node:os";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import type { Http2SecureServer } from "node:http2";
 import type { Connect, Plugin } from "vite";
@@ -329,7 +329,10 @@ export function livePlugin(): Plugin {
           if (url === "/api/local" && req.method === "POST") {
             if (uploadSecret ? !bearerOk(uploadSecret, req.headers.authorization) : !fromThisMac(req))
               return json(res, 403, { error: uploadSecret ? "local data needs the upload secret" : "local data is posted from this Mac only" });
-            const posted = JSON.parse((await readBody(req)).toString("utf8")) as LocalData;
+            const raw = await readBody(req);
+            // The uploader compresses: the link to a remote board can be a slow relay.
+            const body = req.headers["content-encoding"] === "gzip" ? gunzipSync(raw, { maxOutputLength: MAX_BODY_BYTES }) : raw;
+            const posted = JSON.parse(body.toString("utf8")) as LocalData;
             // An uploader that just started has no image read yet; the last one stands until it has.
             posted.images ??= local.images;
             local = posted;

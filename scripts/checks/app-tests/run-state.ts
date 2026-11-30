@@ -3,10 +3,12 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { errorDetail } from "../../../collector/auth.ts";
 import { assemble, releaseStatus, type GithubData, type LocalData } from "../../../collector/assemble.ts";
 import { codexRunViews, codexSessions, etaForRunning, type CodexRun } from "../../../collector/codex.ts";
 import type { GqlPr } from "../../../collector/github.ts";
-import { localBranch, nodeBranch, type RepoMap } from "../../../collector/local.ts";
+import { localBranch, nodeBranch, standIn, type RepoMap } from "../../../collector/local.ts";
+import { addReport, clearReports, parseReport, REPORT_GRACE_MS, takeReports, withReports } from "../../../collector/reported.ts";
 import { collectClaudeSessions, windowStart } from "../../../collector/sessions.ts";
 import { buildRows } from "../../../src/lib/derive.ts";
 import { gapStates } from "../../../src/lib/gap-states.ts";
@@ -556,6 +558,64 @@ try {
     const start = windowStart(fd, statSync(file).size, since);
     closeSync(fd);
     ok(start > 0 && start <= old.length && old[start - 1] === "\n", `${start} of ${old.length}`);
+  });
+  const report = (kind: "start" | "end", at: number, patch: Record<string, unknown> = {}) => {
+    const parsed = parseReport({ kind, at: new Date(at).toISOString(), run: { repo: "atc", task: "node-task", state: kind === "start" ? "running" : "done", started, host: "node-1", branch, wt: join(temp, "absent"), ...patch } });
+    ok(parsed);
+    addReport(parsed);
+  };
+  const reportedViews = (polled: CodexRun[], readAt: number, at = now) => codexRunViews(withReports(polled, readAt, at), since, at);
+  await check("a reported start shows as running before any status read has the run", () => {
+    clearReports();
+    report("start", now - 5_000);
+    deepStrictEqual(reportedViews([], 0).map((v) => [v.run.task, v.state]), [["node-task", "running"]]);
+  });
+  await check("a reported local start whose launcher has not made the worktree yet still shows as running", () => {
+    clearReports();
+    report("start", now - 5_000, { host: null, pid: process.pid });
+    strictEqual(reportedViews([], 0)[0]?.state, "running");
+  });
+  await check("a reported end beats a status read taken before it that still says running", () => {
+    clearReports();
+    report("end", now - 5_000, { elapsed_s: 600 });
+    const polled = run({ repo: "atc", task: "node-task", state: "running", host: "node-1", host_state: "ok", host_fresh: true });
+    deepStrictEqual(reportedViews([polled], now - 60_000).map((v) => v.state), ["none"]);
+  });
+  await check("a status read taken after a reported start replaces it, with one run per task", () => {
+    clearReports();
+    report("start", now - 60_000);
+    const polled = run({ repo: "atc", task: "node-task", state: "running", host: "node-1", host_state: "ok", host_fresh: true, last_agent_message: "polled" });
+    const merged = withReports([polled], now - 5_000, now);
+    deepStrictEqual(merged, [polled]);
+  });
+  await check("a reported start no status read confirms is dropped after the grace period", () => {
+    clearReports();
+    report("start", now - REPORT_GRACE_MS - 1_000);
+    deepStrictEqual(reportedViews([], 0), []);
+  });
+  await check("event files are read once, and a malformed one is removed without a report", () => {
+    clearReports();
+    const dir = join(temp, "events");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "a.json"), JSON.stringify({ kind: "start", at: new Date(now).toISOString(), run: { repo: "atc", task: "filed", state: "running", started } }));
+    writeFileSync(join(dir, "b.json"), "{\"kind\":\"start\",\"run\":{}}");
+    takeReports(dir);
+    deepStrictEqual(readdirSync(dir), []);
+    deepStrictEqual(withReports([], 0, now).map((r) => r.task), ["filed"]);
+    clearReports();
+  });
+  await check("a worktree's earlier read standing in for a pending one shows the new run, not the last run's state", async () => {
+    const earlier = await scan(run({ task: "r5", state: "done" }));
+    const prior = { ...earlier, run: { state: "committed" as const, task: "r5", since: started } };
+    const next = views(run({ task: "r6", state: "running", host: "node-1", host_state: "ok", host_fresh: true, started: "2026-11-29T11:40:00.000Z" }), run({ task: "r5", state: "done" }));
+    deepStrictEqual([standIn(prior, next).run?.task, standIn(prior, next).run?.state], ["r6", "running"]);
+    strictEqual(standIn(prior, views(run({ task: "r5", state: "done" }))).run?.state, "committed");
+    strictEqual(standIn(prior, views(run({ task: "r7", state: "done" }))).run?.state, "unknown");
+  });
+  await check("a proxy's HTML error page shows as its title, a JSON error body as it is", () => {
+    const page = "<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body><center><h1>502 Bad Gateway</h1></center></body></html>";
+    strictEqual(errorDetail(page, 300), "Bad Gateway");
+    strictEqual(errorDetail('{"message":"Bad credentials"}', 300), '{"message":"Bad credentials"}');
   });
   console.log(`${passed} checks passed`);
 } finally {

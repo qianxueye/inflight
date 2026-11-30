@@ -265,6 +265,20 @@ export function nodeBranch(repo: string, branch: string, views: CodexRunView[]):
   };
 }
 
+/**
+ * A worktree's last git read with its runs taken from the current views, standing in while a newer read is pending;
+ * a finished run's git-derived state is known only for the run that read saw.
+ */
+export function standIn(prior: LocalBranch, views: CodexRunView[]): LocalBranch {
+  const latest = views[0];
+  const state = !latest ? undefined
+    : latest.state === "superseded" ? historicalRunState(latest.run)
+    : latest.state !== "none" ? latest.state
+    : prior.run?.task === latest.run.task && prior.run.since === new Date(latest.run.started).toISOString() ? prior.run.state
+    : "unknown";
+  return { ...prior, ...runFields(views, state) };
+}
+
 function runFields(views: CodexRunView[], state: CodexRunState | undefined): Pick<LocalBranch, "run" | "runs"> {
   const latest = views[0];
   return {

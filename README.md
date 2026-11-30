@@ -65,6 +65,15 @@ Mac uploader ── POST /api/local every 10s ──▶  Vite dev server + live 
 
 - **Server** (`collector/live-plugin.ts`, attached to `vp preview` serving the production build, and to `vp dev` while developing): job and run webhooks patch the board at once; PR, queue and review events trigger a debounced re-read; a five-minute poll catches anything missed. Clients hear about changes at most once a second, with a heartbeat so the board can tell a quiet stream from a dead one. State (GitHub data, the Mac's data, the estimate log) is saved to disk atomically so a restart picks up where it left off.
 - **Mac uploader** (`collector/push.ts`): reads Conductor's database, Claude Code transcripts (subagents included), OpenCode's database, each open PR's worktree (unpushed and uncommitted changes, behind master, conflicts with master) and agent commands running in those worktrees, and posts them to the server.
+- **Run reports**: a dispatcher can report a run's start and end instead of waiting for the next status read (every minute, plus the build nodes' own cache). It writes one JSON file per event into `INFLIGHT_EVENTS_DIR`, to a temporary name first and then renamed to `*.json`; the uploader reads the folder on every pass and wakes as soon as a file lands. The status read stays the record: a report gives way once a read taken after it shows the run, or after ten minutes.
+
+  ```json
+  {"kind": "start", "at": "2026-11-30T16:00:00Z",
+   "run": {"repo": "atc", "task": "fix-12", "state": "running", "started": "2026-11-30T16:00:00Z",
+           "branch": "fix/12", "wt": "/path/to/worktree", "host": "node-1", "pid": 4242, "model": "gpt-6.2-sol", "effort": "high"}}
+  ```
+
+  `kind` is `start` or `end`; an end carries the final `state` (`done` or `failed`) and `elapsed_s`. `repo`, `task`, `state` and `started` are required, the rest optional.
 - **Mac**: `deploy/launchd/com.inflight.push.plist` keeps the uploader running; fill in `__NODE__`, `__HOME__` and `__SERVER__`, copy it to `~/Library/LaunchAgents/` and `launchctl load` it.
 
 ### Configuration
@@ -81,6 +90,7 @@ Mac uploader ── POST /api/local every 10s ──▶  Vite dev server + live 
 | `INFLIGHT_UPLOAD_SECRET` | server, uploader | shared secret for `/api/local`; required by the uploader for remote uploads |
 | `INFLIGHT_PUSH_MS` | uploader | upload interval (default 10s) |
 | `INFLIGHT_REPO_ROOT` | uploader | path to the checkout whose worktrees agents use |
+| `INFLIGHT_EVENTS_DIR` | uploader, dispatchers | folder for run reports (default `~/.cache/inflight/events`) |
 
 #### Repository and remote features
 

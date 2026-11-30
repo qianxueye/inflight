@@ -6,7 +6,7 @@ import { imageState } from "./images.ts";
 import { pool } from "./github.ts";
 import type { BranchKey, LocalBranch } from "../src/model.ts";
 import { branchKey, TRAIN_REPO } from "../src/lib/pipeline.ts";
-import { agentCommands, commandsIn, localBranch, nodeBranch, repoMap } from "./local.ts";
+import { agentCommands, commandsIn, localBranch, nodeBranch, repoMap, standIn } from "./local.ts";
 import { collectSessions } from "./sessions.ts";
 import { ownerDecisions } from "./owner.ts";
 import { wheelhouseState } from "./wheelhouse.ts";
@@ -75,10 +75,11 @@ export async function collectLocal(sinceMs: number, branches: BranchKey[] | null
       read.catch(() => {}); // a read that outlives its upload has no one waiting on it
       reading.set(path, read);
     }
+    // Git is slow under load: a worktree read before stands in at once with today's runs, and its new read lands for
+    // the next upload; only a worktree never read is waited for.
+    if (hit) return [path, { ...standIn(hit.state, views), agentCommands: commandsIn(wt.path, running) }] as const;
     const state = read ? await Promise.race([read, new Promise<null>((r) => setTimeout(() => r(null), READ_WAIT_MS))]) : null;
-    if (state) return [path, state] as const;
-    // Git is slow under load: the worktree's last known state stands in until its read lands.
-    return hit ? ([path, { ...hit.state, agentCommands: commandsIn(wt.path, running) }] as const) : null;
+    return state ? ([path, state] as const) : null;
   }).then((all) => all.filter((x) => x !== null));
   const byPath = new Map(states);
   const byBranch = new Map<BranchKey, LocalBranch>();

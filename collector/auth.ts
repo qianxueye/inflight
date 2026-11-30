@@ -16,6 +16,13 @@ const RELIST_EVERY_MS = 10 * 60_000;
 /** Printable ASCII without space, what a bearer header can carry. Protocol rule. */
 const HEADER_SAFE = /^[\x21-\x7e]+$/;
 
+/** A failed response's body for an error message: an HTML error page (a proxy's 502) shrinks to its title. */
+export function errorDetail(body: string, max: number): string {
+  if (!/^\s*</.test(body)) return body.slice(0, max);
+  const title = /<title>([^<]*)<\/title>/i.exec(body)?.[1]?.trim();
+  return (title ?? "HTML error page").replace(/^\d{3}\s+/, "").slice(0, max);
+}
+
 /** `raw` trimmed; a value a header cannot carry throws naming `source`, never the value, which fetch would echo. */
 export function headerToken(source: string, raw: string): string {
   const value = raw.trim();
@@ -77,7 +84,7 @@ export function appCredentials(appId: string, keyFile: string, meter: (entry: Re
       headers: { authorization: `Bearer ${appJwt(appId, key)}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
     });
     meter({ resource: "app", status: res.status, path: path.replace(/\/\d+\//, "/{id}/"), owner });
-    if (!res.ok) throw new Error(`GitHub App ${res.status} for ${path.replace(/\/\d+\//, "/{id}/")}: ${(await res.text()).slice(0, 200)}`);
+    if (!res.ok) throw new Error(`GitHub App ${res.status} for ${path.replace(/\/\d+\//, "/{id}/")}: ${errorDetail(await res.text(), 200)}`);
     return res;
   };
 

@@ -1,8 +1,10 @@
 // The Mac side of the live board: every few seconds, post this machine's agent sessions and worktree state to the server.
 import { networkInterfaces } from "node:os";
+import { gzipSync } from "node:zlib";
 import { LOCAL_PUSH_MS } from "../src/lib/freshness.ts";
 import { headerToken } from "./auth.ts";
 import { collectLocal } from "./local-state.ts";
+import { watchReports } from "./reported.ts";
 import { uploadRefusal } from "./upload-target.ts";
 
 const SERVER = process.env.INFLIGHT_SERVER ?? "http://127.0.0.1:5173";
@@ -19,7 +21,15 @@ let lastOk = Date.now();
 
 // Empty until the server names the open PRs' branches, so no pass runs git across every worktree.
 let branches: string[] = [];
+// A dispatcher's report cuts the wait short, so a run shows within a pass rather than at the next tick.
+let wake: (() => void) | null = null;
+let woken = false;
+watchReports(() => {
+  woken = true;
+  wake?.();
+});
 for (;;) {
+  woken = false;
   const started = Date.now();
   try {
     const data = await collectLocal(Date.now() - WINDOW_HOURS * 3600_000, branches);
@@ -27,8 +37,8 @@ for (;;) {
     const res = await fetch(`${SERVER}/api/local`, {
       method: "POST",
       redirect: "error",
-      headers: { "content-type": "application/json", ...(SECRET ? { authorization: `Bearer ${SECRET}` } : {}) },
-      body: JSON.stringify(data),
+      headers: { "content-type": "application/json", "content-encoding": "gzip", ...(SECRET ? { authorization: `Bearer ${SECRET}` } : {}) },
+      body: gzipSync(JSON.stringify(data)),
     });
     if (!res.ok) throw new Error(`server answered ${res.status}: ${await res.text()}`);
     branches = ((await res.json()) as { branches: string[] | null }).branches ?? [];
@@ -40,5 +50,13 @@ for (;;) {
       process.exit(1);
     }
   }
-  await new Promise((r) => setTimeout(r, Math.max(1_000, INTERVAL_MS - (Date.now() - started))));
+  if (woken) continue;
+  await new Promise<void>((r) => {
+    const timer = setTimeout(r, Math.max(1_000, INTERVAL_MS - (Date.now() - started)));
+    wake = () => {
+      clearTimeout(timer);
+      r();
+    };
+  });
+  wake = null;
 }
