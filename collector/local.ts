@@ -212,7 +212,7 @@ export async function localBranch(wt: Worktree & { branch: string }, running: Ma
     MASTER ? git(path, ["rev-list", "--count", `HEAD..${MASTER}`]) : unknown,
     MASTER ? checkMerge(path, MASTER) : unknown,
     MASTER ? git(path, ["rev-list", "--count", `${MASTER}..HEAD`]) : unknown,
-    git(path, ["log", "-1", "--format=%ct", "HEAD", "--"]),
+    git(path, ["log", "-1", "--format=%ct%n%(trailers:key=Co-Authored-By,valueonly)", "HEAD", "--"]),
     latest?.state === "none" && latest.run.state === "done" ? commitsSinceRun(path, latest.run) : null,
   ]);
   // merge-tree prints the tree id first, then one conflicted path per line.
@@ -234,7 +234,8 @@ export async function localBranch(wt: Worktree & { branch: string }, running: Ma
     agentCommands: commandsIn(path, running),
     unpushed: ahead.code === 0 ? Number(ahead.out) : null,
     uncommitted,
-    lastCommitAt: head.code === 0 && head.out ? new Date(Number(head.out) * 1000).toISOString() : null,
+    lastCommitAt: head.code === 0 && head.out ? new Date(Number(head.out.split("\n")[0]) * 1000).toISOString() : null,
+    lastCommitBy: head.code === 0 ? head.out.split("\n")[1]?.replace(/<[^>]*>/, "").trim() || null : null,
     ...runFields(views, state),
     behindMaster: behind.code !== 0 ? null : Number(behind.out),
     aheadMain: own.code !== 0 ? null : Number(own.out),

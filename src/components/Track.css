@@ -234,10 +234,15 @@
   inset: -6px;
 }
 .marker-opened {
-  width: 6px;
-  height: 6px;
-  margin: -3px 0 0 -3px;
-  background: var(--text-3);
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--pr-open);
+  transform: none;
 }
 .marker-enqueued {
   background: var(--surface);

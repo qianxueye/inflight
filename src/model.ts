@@ -132,6 +132,8 @@ export interface LocalBranch {
   /** Null when git could not tell. */
   uncommitted: number | null;
   lastCommitAt: string | null;
+  /** The co-author the newest commit names, such as the model that made it; null when it names none. */
+  lastCommitBy?: string | null;
   run: { state: CodexRunState; task: string; since: string; etaSeconds?: number } | null;
   runs?: LocalRun[];
   behindMaster: number | null;

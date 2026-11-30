@@ -140,6 +140,7 @@ export function releaseStatus(g: GqlPr, releases: Release[], error: string | nul
 
 /** A timeline row for work on a branch without a visible PR. */
 function branchRow(key: BranchKey, local: LocalData, lb: LocalBranch): Pr {
+  const agentTask = local.sessions.find((s) => s.state === "running" && s.branch === key && s.tool !== "codex")?.title;
   const sessionIds = local.sessions.flatMap((s) => (local.branchesBySession[s.id]?.includes(key) ? [s.id] : []));
   const markers: Marker[] = [];
   const spans: Span[] = [];
@@ -161,8 +162,9 @@ function branchRow(key: BranchKey, local: LocalData, lb: LocalBranch): Pr {
     number: 0,
     branchKey: key,
     defaultBranch: base,
-    title: lb.run?.task ?? ((lb.uncommitted ?? 0) > 0 ? english(textRef("snap.mergeMainLocally")) : lb.branch),
-    ...(!lb.run?.task && (lb.uncommitted ?? 0) > 0 && { titleText: textRef("snap.mergeMainLocally") }),
+    // A Codex round names its task; an agent working the branch now names its own; else uncommitted work is a local merge.
+    title: lb.run?.task ?? agentTask ?? ((lb.uncommitted ?? 0) > 0 ? english(textRef("snap.mergeMainLocally")) : lb.branch),
+    ...(!lb.run?.task && !agentTask && (lb.uncommitted ?? 0) > 0 && { titleText: textRef("snap.mergeMainLocally") }),
     url: "",
     branch: lb.branch,
     base,

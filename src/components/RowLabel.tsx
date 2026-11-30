@@ -24,6 +24,8 @@ interface Props {
   history: boolean;
   /** Grouped by agent, the section no longer says the state, so the row has to. */
   showState: boolean;
+  /** Rows sit under their agent's section, so the row need not name the agent. */
+  agentGrouped?: boolean;
   stackAbove: boolean;
   stackBelow: boolean;
 }
@@ -69,6 +71,13 @@ function StageDetail({ row, showState }: { row: Row; showState: boolean }) {
   const live = status.kind === "checks" || status.kind === "building" || (status.kind === "queued" && progress && progress.left + progress.running > 0);
   const run = runningSpan(row.pr);
   if (live && progress && run) return <RunBar p={progress} span={run} />;
+  // A held PR or one with open threads that an agent is working on says so, as a failing one does.
+  if ((status.kind === "held" || status.kind === "threads") && agentOnBranch(row.sessions, row.pr.branchKey, row.pr.local))
+    return (
+      <Hint content={<AgentFixingTip />} className="detail-line num">
+        {t("next.agentFixing")}
+      </Hint>
+    );
   // The failing job is already the right column's headline; the second line says who is on it.
   if (status.kind === "failed" || status.kind === "ejected")
     return status.tone === "danger" ? (
@@ -95,7 +104,7 @@ function StackLine({ above, below }: { above: boolean; below: boolean }) {
   return <span className={`stack-line ${piece}`} aria-hidden="true" />;
 }
 
-export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Props) {
+export function RowLabel({ row, history, showState, agentGrouped = false, stackAbove, stackBelow }: Props) {
   const { pr, status, lead, stack } = row;
   const snap = useSnapshot();
   const work = localChip(pr);
@@ -120,7 +129,7 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
           {pr.title}
         </Hint>
         {pr.branchOnly ? <span className="pr-number">{t("status.noOpenPr")}</span> : <PrLink repo={pr.repo} n={pr.number} className="pr-number" />}
-        {work && <span className="chip num">{work}</span>}
+        {work && <span className="chip num"><span>{work}</span></span>}
         <Hint content={<StatusTip row={row} />} className={`history-fact tone-${status.tone}`}>
           {status.fact ?? status.text}
         </Hint>
@@ -144,9 +153,9 @@ export function RowLabel({ row, history, showState, stackAbove, stackBelow }: Pr
             </Hint>
           )}
           {!pr.branchOnly && <PrLink repo={pr.repo} n={pr.number} className="pr-number" bare />}
-          {work && <span className="chip num">{work}</span>}
+          {work && <span className="chip num"><span>{work}</span></span>}
           {localFacts && <Truncate className="local-facts num" text={localFacts} />}
-          {!pr.branchOnly && !showState &&
+          {!agentGrouped &&
             (lead ? (
               <Hint content={<AgentTip session={lead} pr={pr} now={ms(snap.generatedAt)} />} className={`agent${agentHere ? " live" : ""}`} style={{ "--agent": agentColor(agentFamily(lead)) } as CSSProperties}>
                 <ToolIcon tool={lead.tool} size={16} />

@@ -19,6 +19,8 @@ interface Props {
   now: number;
   selected: PrKey | null;
   showState: boolean;
+  /** Rows sit under their agent's section, so the row need not name the agent. */
+  agentGrouped: boolean;
   onSelect: (pr: PrKey) => void;
   onOpenRun: (pr: PrKey, spanStart: string) => void;
   scrollRef: RefObject<HTMLDivElement | null>;
@@ -108,6 +110,8 @@ interface RowProps {
   hidden: boolean;
   selected: boolean;
   showState: boolean;
+  /** Rows sit under their agent's section, so the row need not name the agent. */
+  agentGrouped: boolean;
   stackAbove: boolean;
   stackBelow: boolean;
   scale: Scale;
@@ -118,7 +122,7 @@ interface RowProps {
 
 const rowId = (key: string) => `timeline-row-${encodeURIComponent(key)}`;
 
-const BoardRow = memo(function BoardRow({ row, history, hidden, selected, showState, stackAbove, stackBelow, scale, now, onSelect, onOpenRun }: RowProps) {
+const BoardRow = memo(function BoardRow({ row, history, hidden, selected, showState, agentGrouped, stackAbove, stackBelow, scale, now, onSelect, onOpenRun }: RowProps) {
   const { pr } = row;
   const stage = workStage(row);
   return (
@@ -140,7 +144,7 @@ const BoardRow = memo(function BoardRow({ row, history, hidden, selected, showSt
       }}
     >
       <div className="gutter">
-        <RowLabel row={row} history={history} showState={showState} stackAbove={stackAbove} stackBelow={stackBelow} />
+        <RowLabel row={row} history={history} showState={showState} agentGrouped={agentGrouped} stackAbove={stackAbove} stackBelow={stackBelow} />
       </div>
       <Track row={row} stage={stage} scale={scale} now={now} history={history} onOpenRun={onOpenRun} />
     </div>
@@ -197,7 +201,7 @@ function advanceRows(body: HTMLDivElement, previous: Map<string, RowPosition>): 
   return positions;
 }
 
-export const Timeline = memo(function Timeline({ groups, deploys, scale, now, selected, showState, onSelect, onOpenRun, scrollRef, stale }: Props) {
+export const Timeline = memo(function Timeline({ groups, deploys, scale, now, selected, showState, agentGrouped, onSelect, onOpenRun, scrollRef, stale }: Props) {
   const [toggled, setToggled] = useState<Set<string>>(new Set());
   const bodyRef = useRef<HTMLDivElement>(null);
   const positions = useRef(new Map<string, RowPosition>());
@@ -245,6 +249,7 @@ export const Timeline = memo(function Timeline({ groups, deploys, scale, now, se
                     hidden={collapsed}
                     selected={selected === row.pr.rowKey}
                     showState={showState}
+                    agentGrouped={agentGrouped}
                     stackAbove={sameStack(g.rows[i - 1], row)}
                     stackBelow={sameStack(row, g.rows[i + 1])}
                     scale={scale}

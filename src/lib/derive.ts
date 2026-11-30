@@ -436,8 +436,8 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
       return { kind: "held", text: t("status.held.dropped"), fact: joinFacts(trainReason(train.reason), extra), next: agentOn ? t("next.agentFixing") : t("status.held.needsPush"), tone: agentOn ? "neutral" : "attention" };
     if (train?.state === "excluded" && train.reason !== "draft")
       return HOLD_REASONS.has(train.reason)
-        ? { kind: "held", text: t("status.held.notQueued"), fact: joinFacts(trainReason(train.reason), extra), next: t("status.held.coordinator"), tone: "attention" }
-        : { kind: "held", text: t("status.held.kept"), fact: joinFacts(trainReason(train.reason), extra), next: null, tone: "neutral" };
+        ? { kind: "held", text: t("status.held.notQueued"), fact: joinFacts(trainReason(train.reason), extra), next: agentOn ? t("next.agentFixing") : t("status.held.coordinator"), tone: agentOn ? "neutral" : "attention" }
+        : { kind: "held", text: t("status.held.kept"), fact: joinFacts(trainReason(train.reason), extra), next: agentOn ? t("next.agentFixing") : null, tone: "neutral" };
     return null;
   };
   // A head the train holds, dropped or skips as a draft stays where the train put it; a real failure is one more fact.
@@ -480,7 +480,7 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
   }
   if (pr.needsYou.includes("review-threads")) {
     const n = pr.unresolvedThreads;
-    return { kind: "threads", text: t("status.inReview"), fact: t("status.openThreads", { n }), next: t("next.resolveThreads"), tone: "attention" };
+    return { kind: "threads", text: t("status.inReview"), fact: t("status.openThreads", { n }), next: agentOn ? t("next.agentFixing") : t("next.resolveThreads"), tone: agentOn ? "neutral" : "attention" };
   }
   const word = idle ? ROLLUP_WORD[rollupOf(pr) ?? "none"] : null;
   const quiet = joinFacts(t("status.idleFor", { d: since(pr.markers.at(-1)?.at ?? pr.createdAt) }), word && t(word));

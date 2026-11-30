@@ -17,6 +17,11 @@ const ACTIVE_TTL_MS = 30_000;
 // Git refresh interval for other candidate worktrees.
 const CANDIDATE_TTL_MS = 5 * 60_000;
 const candidateCache = new Map<string, { at: number; signature: string; state: LocalBranch }>();
+// How long one upload waits for a worktree's git read, and how many reads run at once across uploads (plain
+// configuration): under load git can take minutes, and starting more reads only slows the disk further.
+const READ_WAIT_MS = 15_000;
+const MAX_READS = 4;
+const reading = new Map<string, Promise<LocalBranch>>();
 
 /** The checkout whose worktrees the agents use. */
 const root = process.env.INFLIGHT_REPO_ROOT;
@@ -34,6 +39,11 @@ export async function collectLocal(sinceMs: number, branches: BranchKey[] | null
     const wt = map.byBranch.get(key);
     return wt ? [[worktreePath(wt.path), wt] as const] : [];
   }));
+  // A branch an agent is working on now gets its git state too, so it shows even with no PR and no Codex round.
+  for (const s of sessions.sessions) {
+    const wt = s.state === "running" && s.branch ? map.byBranch.get(s.branch) : undefined;
+    if (wt?.branch && wt.branch !== (wt.defaultBranch ?? "main")) wanted.set(worktreePath(wt.path), wt);
+  }
   const byWorktree = new Map<string, CodexRunView[]>();
   for (const view of codex.views) {
     const path = view.worktree;
@@ -54,10 +64,22 @@ export async function collectLocal(sinceMs: number, branches: BranchKey[] | null
     const ttl = views[0]?.state === "running" || hit?.state.run?.state === "awaiting" ? ACTIVE_TTL_MS : CANDIDATE_TTL_MS;
     if (hit?.signature === signature && Date.now() - hit.at < ttl)
       return [path, { ...hit.state, agentCommands: commandsIn(wt.path, running) }] as const;
-    const state = await localBranch({ ...wt, branch: wt.branch! }, running, views);
-    candidateCache.set(path, { at: Date.now(), signature, state });
-    return [path, state] as const;
-  });
+    let read = reading.get(path);
+    if (!read && reading.size < MAX_READS) {
+      read = localBranch({ ...wt, branch: wt.branch! }, running, views)
+        .then((state) => {
+          candidateCache.set(path, { at: Date.now(), signature, state });
+          return state;
+        })
+        .finally(() => reading.delete(path));
+      read.catch(() => {}); // a read that outlives its upload has no one waiting on it
+      reading.set(path, read);
+    }
+    const state = read ? await Promise.race([read, new Promise<null>((r) => setTimeout(() => r(null), READ_WAIT_MS))]) : null;
+    if (state) return [path, state] as const;
+    // Git is slow under load: the worktree's last known state stands in until its read lands.
+    return hit ? ([path, { ...hit.state, agentCommands: commandsIn(wt.path, running) }] as const) : null;
+  }).then((all) => all.filter((x) => x !== null));
   const byPath = new Map(states);
   const byBranch = new Map<BranchKey, LocalBranch>();
   for (const [, state] of states) {

@@ -7,14 +7,14 @@ import { t } from "../lib/i18n.ts";
 import { branchHue, localRunEta, localWorkSpan, runLabel, WORK_STAGES, type WorkStage } from "../lib/local-work.ts";
 import { handedLabel, STAGE_FILL, STAGE_INK, stageLabel } from "../lib/stage.ts";
 import { formatClock, formatDay, formatDuration, formatSpan, ms, type Scale } from "../lib/time.ts";
-import { TOOL_NAME, workingOn } from "../lib/tools.ts";
+import { AGENT_NAME, agentOnBranch, workingOn } from "../lib/tools.ts";
 import { agentColor, agentFamily } from "../lib/agents.ts";
-import type { Marker, Pr, PrKey, Span } from "../model.ts";
+import type { Marker, Pr, PrKey, Span, Tool } from "../model.ts";
 import { Hint } from "./Text.tsx";
 import { ProgressPill } from "./ProgressPill.tsx";
 import { ShippedNoteTip, StatusTip } from "./RowTips.tsx";
 import { ActivityTip, ForecastTip, MarkerTip, SpanTip, Tip } from "./Tips.tsx";
-import { CheckmarkCircle02Icon, GitMergeIcon, Globe02Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
+import { CheckmarkCircle02Icon, GitMergeIcon, GitPullRequestIcon, Globe02Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import { pipelineOf, prRef } from "../lib/pipeline.ts";
 import { RowStatusIcon, ToolIcon, rowTone, toolTone } from "./icons.tsx";
 import "./Track.css";
@@ -157,8 +157,9 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
     const local = span === localWork?.span ? localWork : null;
     const pill = local ? stage === "running" : !span.end && liveContinues;
     const eta = local?.eta ?? null;
-    const doneWidth = eta === null ? style.width : Math.max(0, scale.x(now) - style.left);
-    const width = eta === null ? style.width + (pill && !local ? restWidth : 0) : scale.x(eta) - style.left;
+    // Local work is drawn up to now; its estimate stays in the tooltip.
+    const doneWidth = local ? Math.max(0, scale.x(now) - style.left) : style.width;
+    const width = local ? Math.max(style.width, doneWidth) : style.width + (pill ? restWidth : 0);
     return { span, style: { ...style, width }, local, pill, eta, doneWidth };
   });
   const waitDone = wait ? Math.max(3, scale.x(now) - scale.x(wait.start)) : 0;
@@ -178,10 +179,21 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
     const end = run.end ? ms(run.end) : now;
     const eta = running && latest ? localRunEta(pr.local?.run ?? null, now) : null;
     const left = scale.x(start);
-    const width = Math.max(running ? 10 : 3, scale.x(eta ?? end) - left);
-    const doneWidth = eta === null ? width : Math.max(0, scale.x(now) - left);
+    const doneWidth = Math.max(running ? 10 : 3, scale.x(end) - left);
+    // A running round's dithered part is only as long as its "working N" label needs; the estimate stays in the tooltip.
+    const worked = running ? t("track.workedNamed", { name: "Codex", d: formatSpan(end - start) }) : null;
+    const width = worked ? Math.max(doneWidth, labelRoom(worked) + 12) : doneWidth;
     return { run, start, duration: end - start, running, latest, eta, left, width, doneWidth };
   });
+
+  // Where the live work pills end: the agent's "working N" pill grows past now, and the next-step text goes after it.
+  const workedPill = (start: number, end: number, tool: Tool, width: number) => Math.max(width, labelRoom(t("track.workedNamed", { name: AGENT_NAME[tool], d: formatSpan(end - start) })) + 12);
+  const liveRight = Math.max(
+    -Infinity,
+    ...gaps.filter((g) => g.tool && pr.state === "open" && g.end >= now && projEnd === null).map((g) => g.left + workedPill(g.start, g.end, g.tool!, g.width)),
+    ...codexBars.filter((b) => b.running).map((b) => b.left + b.width),
+  );
+  const nextText = status.next ?? (agentOnBranch(row.sessions, pr.branchKey, pr.local) ? t("next.agentWorking") : null);
 
   return (
     <div className={`track${history ? " history" : ""}`} style={{ width: scale.width }}>
@@ -193,27 +205,45 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
           style={{ left: barLeft, width: Math.max(4, scale.x(end) - barLeft) }}
         />
       )}
-      {gaps.map(({ start, end, label, why, kind, tool, left, width }) => {
+      {gaps.map(({ start, end, label, why, kind, tool, session, left, width }) => {
         // The open gap is the state the PR is in now: it says how long it has lasted and ends in the status icon, like a forecast does.
         const live = pr.state === "open" && end >= now && projEnd === null;
-        const sofar = tool ? t("track.workedNamed", { name: TOOL_NAME[tool], d: formatSpan(end - start) }) : t("track.soFarNamed", { name: label, d: formatSpan(end - start) });
-        const fitted = fit(live ? [sofar, label] : [label], width);
+        const dur = formatSpan(end - start);
+        // An agent's work reads like a Codex round: its name and length, and while it works, how long so far.
+        const name = tool ? AGENT_NAME[tool] : null;
+        // A working agent always shows how long it has worked, as a running Codex round does: the pill grows past now to hold it.
+        const worked = name && live ? t("track.workedNamed", { name, d: dur }) : null;
+        const full = worked && tool ? workedPill(start, end, tool, width) : width;
+        const fitted = worked
+          ? worked
+          : name
+            ? fit([`${name} ${dur}`, dur], width)
+            : fit(live ? [t("track.soFarNamed", { name: label, d: dur }), label] : [label], width);
+        const facts: [string, string][] = [[t("track.started"), `${formatDay(start)} ${formatClock(start)}`], [t("tip.took"), formatDuration(end - start)]];
+        if (session?.model) facts.unshift([t("tip.model"), session.model]);
+        const tip = session
+          ? <Tip title={session.title} state={live ? t("status.agentWorking") : label} facts={facts} />
+          : <Tip title={label} lead={why} facts={[[t("tip.took"), dur]]} />;
         return (
           <Fragment key={start}>
             <Hint
-              content={<Tip title={label} lead={why} facts={[[t("tip.took"), formatSpan(end - start)]]} />}
-              className={kind === "agent" ? "seg agent-span" : `seg seg-gap${kind ? ` seg-gap-${kind}` : ""}`}
-              style={{ left, width, zIndex: 0, transition: "none", "--branch-hue": branchHue(pr.branchKey) } as CSSProperties}
+              content={tip}
+              className={kind === "agent" ? `seg agent-span${live ? " seg-pill" : ""}` : `seg seg-gap${kind ? ` seg-gap-${kind}` : ""}`}
+              style={{ left, width: full, zIndex: 0, transition: "none", "--branch-hue": branchHue(pr.branchKey) } as CSSProperties}
               tabIndex={0}
               aria-label={label}
             >
-              {fitted && <span className="seg-label" style={{ fontWeight: 500 }}>{fitted}</span>}
+              {name && live ? <ProgressPill doneWidth={width} doneLabel={fitted} restLabel={null} hasRest={full > width} /> : fitted && (name ? <span className="seg-label num">{fitted}</span> : <span className="seg-label" style={{ fontWeight: 500 }}>{fitted}</span>)}
             </Hint>
-            {live && (
+            {live && (tool ? (
+              <Hint content={tip} className="proj-end live" style={{ left: left + full, "--end-tone": toolTone(tool) } as CSSProperties}>
+                <ToolIcon tool={tool} size={12} />
+              </Hint>
+            ) : (
               <Hint content={<StatusTip row={row} />} className="proj-end live" style={{ left: left + width, "--end-tone": rowTone(row) } as CSSProperties}>
                 <RowStatusIcon row={row} size={12} />
               </Hint>
-            )}
+            ))}
           </Fragment>
         );
       })}
@@ -223,7 +253,7 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
         return limit - bar.left >= 3 ? [{ ...bar, width: limit - bar.left, doneWidth: Math.min(bar.doneWidth, limit - bar.left) }] : [];
       }).map(({ run, start, duration, running, latest, eta, left, width, doneWidth }) => {
         const dur = formatSpan(duration);
-        const label = fit(running ? [t("track.workedNamed", { name: "Codex", d: dur }), `Codex ${dur}`, dur] : [`Codex ${dur}`, dur], width - (running ? 12 : 0));
+        const label = running ? t("track.workedNamed", { name: "Codex", d: dur }) : fit([`Codex ${dur}`, dur], width);
         const model = [run.model, run.effort].filter(Boolean).join(" · ");
         const facts: [string, string][] = [
           [t("track.started"), `${formatDay(start)} ${formatClock(start)}`],
@@ -241,7 +271,7 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
             tabIndex={0}
             aria-label={`${run.task} · ${runLabel(run.state)}`}
           >
-            {running ? <ProgressPill doneWidth={Math.min(doneWidth, width)} doneLabel={label} restLabel={null} hasRest={eta !== null} /> : label && <span className="seg-label num">{label}</span>}
+            {running ? <ProgressPill doneWidth={Math.min(doneWidth, width)} doneLabel={label} restLabel={null} hasRest={width > doneWidth} /> : label && <span className="seg-label num">{label}</span>}
           </Hint>
           {running && (
             <Hint content={<Tip title={run.task} state={runLabel(run.state)} facts={facts} />} className="proj-end live" style={{ left: left + width, "--end-tone": toolTone("codex") } as CSSProperties}>
@@ -277,7 +307,7 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
                 : undefined
             }
           >
-            {pill ? <ProgressPill doneWidth={doneWidth} doneLabel={label} restLabel={remaining} hasRest={!local || eta !== null} /> : label && <span className="seg-label num">{label}</span>}
+            {pill ? <ProgressPill doneWidth={doneWidth} doneLabel={label} restLabel={remaining} hasRest={!local} /> : label && <span className="seg-label num">{label}</span>}
           </Hint>
           {localLive && (
             <Hint content={<StatusTip row={row} />} className="proj-end live" style={{ left: style.left + style.width, "--end-tone": rowTone(row) } as CSSProperties}>
@@ -340,20 +370,20 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
           </Hint>
         </>
       )}
-      {!history && status.next && tailEnd !== null && (
+      {!history && nextText && tailEnd !== null && (
         <Hint
           content={<StatusTip row={row} />}
           className={`rail-next tone-${status.tone}`}
-          style={{ left: scale.x(tailEnd) + NEXT_GAP_PX + (projEnd !== null ? 10 : 0) }}
+          style={{ left: Math.max(scale.x(tailEnd) + NEXT_GAP_PX + (projEnd !== null ? 10 : 0), liveRight + 10 + NEXT_GAP_PX) }}
         >
           <RowStatusIcon row={row} size={14} />
-          {status.next}
+          {nextText}
         </Hint>
       )}
 
       {pr.markers.flatMap((m) =>
         BAR_MARKERS.has(m.kind)
-          ? [<Hint key={`${m.kind}-${m.at}`} content={<MarkerTip marker={m} pr={pr} />} className={`marker marker-${m.kind}`} style={{ left: scale.x(ms(m.at)) }} />]
+          ? [<Hint key={`${m.kind}-${m.at}`} content={<MarkerTip marker={m} pr={pr} />} className={`marker marker-${m.kind}`} style={{ left: scale.x(ms(m.at)) }}>{m.kind === "opened" && <GitPullRequestIcon size={12} />}</Hint>]
           : [],
       )}
 
@@ -376,14 +406,16 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
       )}
       {!history &&
         row.sessions.flatMap((s) =>
-          (s.branchActivity[pr.branchKey] ?? []).map((b) => {
+          (s.branchActivity[pr.branchKey] ?? []).map((b, i, list) => {
             const left = scale.x(ms(b[0]));
+            // The latest stretch of an agent still on this branch runs to now, as its work on the rail does.
+            const liveHere = workingOn(s, pr.branchKey) && i === list.length - 1;
             return (
               <Hint
                 key={`${s.id}-${b[0]}`}
                 content={<ActivityTip session={s} burst={b} pr={pr} />}
-                className={`activity${workingOn(s, pr.branchKey) && b[1] === s.end ? " activity-live" : ""}`}
-                style={{ left, width: Math.max(3, scale.x(ms(b[1])) - left), "--agent": agentColor(agentFamily(s)) } as CSSProperties}
+                className={`activity${liveHere ? " activity-live" : ""}`}
+                style={{ left, width: Math.max(3, scale.x(liveHere ? now : ms(b[1])) - left), "--agent": agentColor(agentFamily(s)) } as CSSProperties}
               />
             );
           }),

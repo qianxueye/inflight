@@ -219,6 +219,7 @@ function Board({ snap, stream, refresh, loadError, onRefresh }: { snap: Snapshot
         now={now}
         selected={selected}
         showState={group !== "stage"}
+        agentGrouped={group === "conversation"}
         onSelect={toggle}
         onOpenRun={openRun}
         scrollRef={scrollRef}

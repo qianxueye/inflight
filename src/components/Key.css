@@ -43,9 +43,12 @@
   transform: rotate(45deg);
 }
 .ksw-marker.marker-opened {
-  width: 6px;
-  height: 6px;
-  background: var(--text-3);
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  color: var(--pr-open);
+  transform: none;
 }
 .ksw-marker.marker-enqueued {
   box-shadow: inset 0 0 0 2px var(--queue);

@@ -6,6 +6,7 @@
   column-gap: 12px;
   height: 100%;
   padding: 0 20px 0 30px;
+  container-type: inline-size;
 }
 
 .main {
@@ -21,14 +22,17 @@
   letter-spacing: -0.005em;
   color: var(--text);
 }
+/* Nothing in the meta line may reach the right column: the agent and local facts give way first, then the chips. */
 .meta {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
+  overflow: hidden;
   font-size: 13px;
 }
 .local-facts {
+  flex-shrink: 1000;
   min-width: 0;
   color: var(--text-3);
 }
@@ -40,9 +44,11 @@
 }
 .agent {
   display: inline-flex;
+  flex-shrink: 1000;
   align-items: center;
   gap: 7px;
-  min-width: 0;
+  min-width: 16px;
+  overflow: hidden;
   color: var(--text-3);
 }
 .agent.live {
@@ -103,7 +109,8 @@
   align-items: flex-end;
   gap: 5px;
   min-width: 0;
-  max-width: 190px;
+  /* A narrow label keeps the meta line's chips readable; the run text truncates first, its bar and tooltip stay. */
+  max-width: clamp(72px, 30cqi, 190px);
 }
 .side .truncate {
   display: block;
@@ -129,7 +136,9 @@
   color: #e48a8d;
 }
 .chip {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -141,6 +150,14 @@
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
+}
+.chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chip > svg {
+  flex: none;
 }
 .chip.danger {
   background: rgba(239, 91, 96, 0.14);
@@ -224,10 +241,13 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
+  min-width: 0;
 }
 .runbar-track {
   position: relative;
   display: flex;
+  flex: none;
   width: 64px;
   height: 5px;
   border-radius: 3px;
@@ -241,9 +261,12 @@
   background: var(--danger);
 }
 .runbar-text {
+  min-width: 0;
+  overflow: hidden;
   color: var(--text-3);
   font-size: 12.5px;
   white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .pr-icon-hint {

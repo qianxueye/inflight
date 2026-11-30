@@ -44,6 +44,8 @@ export function localRunEta(run: LocalBranch["run"], now: number): number | null
 export function localWorkSpan({ pr, sessions }: Row, stage: WorkStage | null, now: number): { span: Span; eta: number | null; elapsed: number | null } | null {
   const local = pr.local;
   if (!pr.branchOnly || !local || local.runs?.length) return null;
+  // Work agents did on the branch is drawn as their own pieces, so no span covers it.
+  if (!local.run && sessions.some((s) => s.tool !== "codex" && (s.branchActivity[pr.branchKey]?.length ?? 0) > 0)) return null;
 
   const run = local.run;
   const since = run?.since ?? pr.createdAt;

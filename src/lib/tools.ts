@@ -9,6 +9,9 @@ export const TOOL_NAME: Record<Tool, string> = {
   codex: "Codex",
 };
 
+/** Who is working, as a person reads it: the model's maker for Claude Code sessions, else the tool. */
+export const AGENT_NAME: Record<Tool, string> = { ...TOOL_NAME, "claude-code": "Claude" };
+
 /** The one session that best answers "who is on this": a live one, else the latest. */
 export function leadSession(sessions: Session[], branch: string): Session | undefined {
   return sessions.toSorted(

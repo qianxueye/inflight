@@ -222,6 +222,8 @@ interface TranscriptRead {
   lastWords: { text: string; at: string } | null;
   midTool: boolean;
   recent: Array<{ role: "user" | "agent"; text: string; at: string }>;
+  /** The model of its newest reply. */
+  model: string | null;
 }
 
 /** Branches a command creates or pushes: agents open side worktrees and push branches they never check out here. */
@@ -238,8 +240,13 @@ function branchesIn(command: string): string[] {
   return BRANCH_IN_COMMAND.flatMap((re) => [...command.matchAll(re)].map((m) => m[1].replace(/^refs\/heads\//, "")));
 }
 
+/** Shell variables a command sets, so `W="…"; cd "$W"` reaches the worktree it names. */
+const ASSIGNMENT = /(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=(?:"([^"]*)"|'([^']*)'|([^\s;&|'"]*))/g;
+
 function pathsIn(command: string): string[] {
-  return [...command.matchAll(PATH_IN_COMMAND)].map((m) => (m[1] ?? m[2] ?? m[3]).replace(/\/+$/, ""));
+  const vars = new Map([...command.matchAll(ASSIGNMENT)].map((m) => [m[1], m[2] ?? m[3] ?? m[4] ?? ""] as const));
+  const expand = (p: string) => p.replace(/\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/g, (all, name: string) => vars.get(name) ?? all);
+  return [...command.matchAll(PATH_IN_COMMAND)].map((m) => expand(m[1] ?? m[2] ?? m[3]).replace(/\/+$/, ""));
 }
 
 /** How much conversation the panel shows, and how long one message may run before it is cut. */
@@ -263,9 +270,29 @@ function spokenText(type: unknown, content: unknown): string[] {
 /** Tools that change a file: the file's worktree is a branch the agent worked on. */
 const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
 
+/** Appends in place: a long session touches the same path thousands of times, and copying each time is quadratic. */
+function append<K>(map: Map<K, number[]>, key: K, ts: number | number[]): void {
+  const add = typeof ts === "number" ? [ts] : ts;
+  const list = map.get(key);
+  if (list) for (const t of add) list.push(t);
+  else map.set(key, [...add]);
+}
+
+/** Bounds of many numbers without spreading them into one call's arguments, which overflows the stack. */
+function latest(ts: number[]): number {
+  let max = -Infinity;
+  for (const t of ts) if (t > max) max = t;
+  return max;
+}
+function earliest(ts: number[]): number {
+  let min = Infinity;
+  for (const t of ts) if (t < min) min = t;
+  return min;
+}
+
 function workedAt(out: TranscriptRead, path: string, ts: number): void {
   out.paths.add(path);
-  out.timesByPath.set(path, [...(out.timesByPath.get(path) ?? []), ts]);
+  append(out.timesByPath, path, ts);
 }
 
 function remember(out: TranscriptRead, role: "user" | "agent", text: string, at: string): void {
@@ -287,9 +314,9 @@ const emptyRead = (): TranscriptRead => ({
   lastWords: null,
   midTool: false,
   recent: [],
+  model: null,
 });
 
-/** Reads one transcript into `out`; a subagent's file adds its branches and work to the session that spawned it. */
 type Pending = Map<string, { at: string; branch: string | null; kind: LocalEvent["kind"]; label: string; text?: TextRef }>;
 
 /** Folds lines of one transcript into `out`; `pending` carries commands still waiting for their result to the next lines. */
@@ -306,28 +333,28 @@ function readTranscript(lines: string[], sessionId: string, sinceMs: number, out
     if (d.type === "custom-title" && typeof d.customTitle === "string") out.title = d.customTitle;
     if (d.type !== "user" && d.type !== "assistant") continue;
     if (d.isSidechain && !subagent) continue;
-    if (typeof d.cwd === "string" && !subagent) out.cwd = d.cwd;
+    if (typeof d.cwd === "string") out.cwd = d.cwd;
+    const model = d.type === "assistant" ? (d.message as { model?: unknown } | undefined)?.model : undefined;
+    if (typeof model === "string" && !model.startsWith("<")) out.model = model;
     const cwd = typeof d.cwd === "string" ? d.cwd : out.cwd;
     const ts = typeof d.timestamp === "string" ? Date.parse(d.timestamp) : NaN;
     const branch = typeof d.gitBranch === "string" && d.gitBranch !== "HEAD" ? gitRef(cwd, d.gitBranch) : null;
     if (Number.isNaN(ts) || ts < sinceMs) continue;
     out.times.push(ts);
     if (branch) {
-      const branchTimes = out.timesByBranch.get(branch) ?? [];
-      branchTimes.push(ts);
-      out.timesByBranch.set(branch, branchTimes);
+      append(out.timesByBranch, branch, ts);
       out.branches.add(branch);
-      if (!subagent) out.lastBranch = branch;
+      out.lastBranch = branch;
     }
     const content = (d.message as { content?: unknown } | undefined)?.content;
-    if (!subagent) for (const text of spokenText(d.type, content)) remember(out, d.type === "user" ? "user" : "agent", text, d.timestamp as string);
-    if (typeof content === "string" && d.type === "user" && !subagent) out.firstPrompt ??= content.slice(0, 120);
+    for (const text of spokenText(d.type, content)) remember(out, d.type === "user" ? "user" : "agent", text, d.timestamp as string);
+    if (typeof content === "string" && d.type === "user") out.firstPrompt ??= content.slice(0, 120);
     if (!Array.isArray(content)) continue;
     for (const block of content as Array<Record<string, unknown>>) {
-      if (!subagent && d.type === "assistant" && block.type === "text" && typeof block.text === "string" && block.text.trim())
+      if (d.type === "assistant" && block.type === "text" && typeof block.text === "string" && block.text.trim())
         out.lastWords = { text: block.text.trim(), at: d.timestamp as string };
-      if (!subagent && d.type === "assistant") out.midTool = block.type === "tool_use";
-      if (!subagent && d.type === "user" && block.type === "tool_result") out.midTool = false;
+      if (d.type === "assistant") out.midTool = block.type === "tool_use";
+      if (d.type === "user" && block.type === "tool_result") out.midTool = false;
       if (block.type === "tool_use" && EDIT_TOOLS.has(String(block.name))) {
         const input = block.input as { file_path?: unknown; notebook_path?: unknown } | undefined;
         const file = typeof input?.file_path === "string" ? input.file_path : typeof input?.notebook_path === "string" ? input.notebook_path : null;
@@ -339,7 +366,7 @@ function readTranscript(lines: string[], sessionId: string, sinceMs: number, out
         for (const b of branchesIn(command)) {
           const ref = commandRef(paths[0] ?? "", cwd, b);
           out.branches.add(ref);
-          out.timesByBranch.set(ref, [...(out.timesByBranch.get(ref) ?? []), ts]);
+          append(out.timesByBranch, ref, ts);
         }
         for (const p of paths) workedAt(out, p, ts);
         const c = classify(command);
@@ -367,6 +394,42 @@ function readTranscript(lines: string[], sessionId: string, sinceMs: number, out
 /** Transcripts are append-only: each is read once, then only the complete lines appended since. */
 const parsed = new Map<string, { ino: number; size: number; modified: number; since: number; offset: number; read: TranscriptRead; pending: Pending }>();
 const TRANSCRIPT_CHUNK_BYTES = 1024 * 1024;
+// A session is running while its transcript moved in the last two minutes, or while it waits on a tool result for up
+// to 15 (plain configuration): a long test or merge writes nothing, and Claude Code's Bash tool times out at 10.
+const QUIET_MS = 2 * 60_000;
+const MID_TOOL_MS = 15 * 60_000;
+// A first read of a transcript larger than this starts where the window does (plain configuration): a long session's
+// file runs to hundreds of MB, most of it older than the window, and reading it all stalls the first upload.
+const SEEK_FROM_BYTES = 16 * 1024 * 1024;
+const TIMESTAMP = /"timestamp":"([^"]{20,30})"/g;
+
+/** Newest timestamp on the first whole line after `at`; null when none is in reach. */
+function timeAfter(fd: number, at: number, size: number): number | null {
+  const buf = Buffer.alloc(Math.min(256 * 1024, size - at));
+  const text = buf.subarray(0, readSync(fd, buf, 0, buf.length, at)).toString("utf8");
+  for (const line of text.split("\n").slice(1, -1)) {
+    let newest: number | null = null;
+    for (const m of line.matchAll(TIMESTAMP)) newest = Math.max(newest ?? -Infinity, Date.parse(m[1]));
+    if (newest !== null) return newest;
+  }
+  return null;
+}
+
+/** Byte offset of a line boundary at or before the first line inside the window, found by bisecting on timestamps. */
+export function windowStart(fd: number, size: number, sinceMs: number): number {
+  let lo = 0;
+  let hi = size;
+  while (hi - lo > TRANSCRIPT_CHUNK_BYTES) {
+    const mid = Math.floor((lo + hi) / 2);
+    const t = timeAfter(fd, mid, size);
+    if (t !== null && t < sinceMs) lo = mid;
+    else hi = mid;
+  }
+  if (lo === 0) return 0;
+  const buf = Buffer.alloc(Math.min(TRANSCRIPT_CHUNK_BYTES, size - lo));
+  const newline = buf.subarray(0, readSync(fd, buf, 0, buf.length, lo)).indexOf(0x0a);
+  return newline < 0 ? 0 : lo + newline + 1;
+}
 
 async function readFile(path: string, sessionId: string, sinceMs: number, subagent: boolean): Promise<TranscriptRead> {
   const { ino, size, mtimeMs: modified } = statSync(path);
@@ -377,6 +440,7 @@ async function readFile(path: string, sessionId: string, sinceMs: number, subage
   if (size > state.offset) {
     const fd = openSync(path, "r");
     try {
+      if (state.offset === 0 && size > SEEK_FROM_BYTES) state.offset = windowStart(fd, size, sinceMs);
       const buf = Buffer.alloc(Math.min(size - state.offset, TRANSCRIPT_CHUNK_BYTES));
       let position = state.offset;
       let tail: Buffer = Buffer.alloc(0);
@@ -405,20 +469,16 @@ async function readFile(path: string, sessionId: string, sinceMs: number, subage
   return state.read;
 }
 
-/** A session's own transcript, with its subagents' branches, work and local checks folded in. */
-async function readSession(file: string, sessionId: string, sinceMs: number): Promise<TranscriptRead | null> {
+interface SessionRead {
+  main: TranscriptRead | null;
+  /** Each agent the session started, read as an agent of its own. */
+  subagents: Array<{ id: string; read: TranscriptRead; description: string | null }>;
+}
+
+/** A session's own transcript, and those of the agents it and its workflows started. */
+async function readSession(file: string, sessionId: string, sinceMs: number): Promise<SessionRead> {
   const main = await readFile(file, sessionId, sinceMs, false);
-  const out: TranscriptRead = {
-    ...main,
-    times: [...main.times],
-    timesByBranch: new Map([...main.timesByBranch].map(([b, t]) => [b, [...t]])),
-    branches: new Set(main.branches),
-    paths: new Set(main.paths),
-    timesByPath: new Map([...main.timesByPath].map(([p, t]) => [p, [...t]])),
-    events: [...main.events],
-  };
   const subagents = join(file.replace(/\.jsonl$/, ""), "subagents");
-  // Agents a session started, and the agents of its workflows one folder further down.
   const workflows = join(subagents, "workflows");
   const files = [
     ...(existsSync(subagents) ? readdirSync(subagents).filter((x) => x.endsWith(".jsonl")).map((f) => join(subagents, f)) : []),
@@ -428,17 +488,33 @@ async function readSession(file: string, sessionId: string, sinceMs: number): Pr
         )
       : []),
   ];
+  const out: SessionRead = { main: main.times.length ? main : null, subagents: [] };
   for (const path of files) {
     if (statSync(path).mtimeMs < sinceMs) continue;
-    const sub = await readFile(path, sessionId, sinceMs, true);
-    out.times.push(...sub.times);
-    for (const [b, t] of sub.timesByBranch) out.timesByBranch.set(b, [...(out.timesByBranch.get(b) ?? []), ...t]);
-    for (const b of sub.branches) out.branches.add(b);
-    for (const p of sub.paths) out.paths.add(p);
-    for (const [p, t] of sub.timesByPath) out.timesByPath.set(p, [...(out.timesByPath.get(p) ?? []), ...t]);
-    out.events.push(...sub.events);
+    const id = basename(path, ".jsonl");
+    const read = await readFile(path, `${sessionId}/${id}`, sinceMs, true);
+    if (read.times.length) out.subagents.push({ id, read, description: subagentDescription(path) });
   }
-  return out.times.length ? out : null;
+  return out;
+}
+
+function latestBranch(byBranch: Map<BranchKey, number[]>): BranchKey | undefined {
+  let best: [BranchKey, number] | undefined;
+  for (const [b, ts] of byBranch) {
+    const last = latest(ts);
+    if (!best || last > best[1]) best = [b, last];
+  }
+  return best?.[0];
+}
+
+/** The task line the session gave its agent, from the file Claude Code keeps beside the agent's transcript. */
+function subagentDescription(transcript: string): string | null {
+  try {
+    const meta = JSON.parse(readFileSync(transcript.replace(/\.jsonl$/, ".meta.json"), "utf8")) as { description?: unknown };
+    return typeof meta.description === "string" && meta.description.trim() ? meta.description.trim() : null;
+  } catch {
+    return null;
+  }
 }
 
 function currentBranch(dir: string): string | null {
@@ -652,23 +728,12 @@ export async function collectClaudeSessions(
       if (stat?.isFile() && stat.mtimeMs > (transcripts.get(id)?.modified ?? 0)) transcripts.set(id, { file, modified: stat.mtimeMs });
     }
   }
-  for (const [claudeId, { file, modified }] of transcripts) {
-    const metadata = desktop.sessions.get(claudeId);
-    if (modified < sinceMs && (metadata?.lastActivityAt ?? 0) < sinceMs) continue;
-    let t: TranscriptRead | null;
-    try {
-      t = await readSession(file, claudeId, sinceMs);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-      if (!existsSync(file)) transcripts.delete(claudeId);
-      continue;
-    }
-    if (!t) continue;
+  const keysOf = (ref: BranchRef) => qualify(ref, map);
+  /** One agent's transcript as a board session; null when it never reached a branch or worktree the board shows. */
+  const toSession = (t: TranscriptRead, o: { id: string; title: string | null; ended: boolean; c?: ConductorSession; metadata?: DesktopSession; subagent?: boolean }) => {
+    const { id, c, metadata, ended } = o;
     const times = t.times.filter((time) => time >= sinceMs);
-    if (!times.length) continue;
-    const deletedAt = desktop.deleted.get(claudeId);
-    const ended = deletedAt !== undefined && deletedAt >= (metadata?.lastActivityAt ?? 0);
-    const keysOf = (ref: BranchRef) => qualify(ref, map);
+    if (!times.length) return null;
     const branches = new Set([...t.branches].flatMap(keysOf));
     // A path its commands reached in a worktree puts that worktree's branch among the session's.
     const reached = [...t.paths].flatMap((p) => {
@@ -677,27 +742,26 @@ export async function collectClaudeSessions(
     });
     for (const wt of reached) if (wt.branch) branches.add(branchKey(wt.repo, wt.branch));
     const home = map.locate(t.cwd);
-    if (!(home || reached.length || [...branches].some(ownBranch) || inWorkspace(metadata) || (ended && atWorkspace(t.cwd)))) continue;
-    const c = conductor.get(claudeId);
+    if (!(home || reached.length || [...branches].some(ownBranch) || inWorkspace(metadata) || (ended && atWorkspace(t.cwd)))) return null;
     const tool: Tool = c ? "conductor" : t.cwd.includes("/.bb-plugins/") ? "bb" : "claude-code";
-    const id = c?.id ?? claudeId;
     const byBranch = new Map<BranchKey, number[]>();
-    for (const [ref, ts] of t.timesByBranch) for (const k of keysOf(ref)) byBranch.set(k, [...(byBranch.get(k) ?? []), ...ts]);
+    for (const [ref, ts] of t.timesByBranch) for (const k of keysOf(ref)) append(byBranch, k, ts);
     for (const [p, ts] of t.timesByPath) {
       const wt = map.locate(p);
-      if (wt?.branch) byBranch.set(branchKey(wt.repo, wt.branch), [...(byBranch.get(branchKey(wt.repo, wt.branch)) ?? []), ...ts]);
+      if (wt?.branch) append(byBranch, branchKey(wt.repo, wt.branch), ts);
     }
     const homeRepo = home?.repo ?? TRAIN_REPO;
     const session: Session = {
       id,
       tool,
-      ...titled(c?.title ?? metadata?.title ?? t.title ?? t.firstPrompt),
+      ...titled(o.title),
       folder: c?.folder ?? basename(t.cwd),
-      branch: (t.lastBranch ? keysOf(t.lastBranch)[0] : undefined) ?? (c?.branch && homeRepo ? branchKey(homeRepo, c.branch) : null),
-      state: ended ? "ended" : c ? conductorState(c.status) : Date.now() - Math.max(...times) < 2 * 60 * 1000 ? "running" : "idle",
-      model: c?.model ?? null,
-      start: new Date(Math.min(...times)).toISOString(),
-      end: new Date(Math.max(...times)).toISOString(),
+      // A subagent works from the workspace root through worktree paths: it is on the branch it worked on last.
+      branch: (o.subagent ? latestBranch(byBranch) : undefined) ?? (t.lastBranch ? keysOf(t.lastBranch)[0] : undefined) ?? (c?.branch && homeRepo ? branchKey(homeRepo, c.branch) : null),
+      state: ended ? "ended" : c ? conductorState(c.status) : Date.now() - latest(times) < (t.midTool ? MID_TOOL_MS : QUIET_MS) ? "running" : "idle",
+      model: c?.model ?? t.model,
+      start: new Date(earliest(times)).toISOString(),
+      end: new Date(latest(times)).toISOString(),
       activity: bursts(times),
       branchActivity: Object.fromEntries([...byBranch].map(([b, ts]) => [b, bursts(ts)])),
       url: c ? `conductor://workspace?id=${c.workspaceId}&session=${c.id}` : undefined,
@@ -712,8 +776,29 @@ export async function collectClaudeSessions(
     data.branchesBySession.set(id, branches);
     const prs = c && homeRepo ? new Set(c.prs.map((n) => prKey(homeRepo, n))) : undefined;
     if (prs) data.prsBySession.set(id, prs);
-    remembered.set(claudeId, { session, branches, prs });
     data.localEvents.push(...t.events.flatMap((e) => (e.branch ? keysOf(e.branch) : [null]).map((branch) => ({ ...e, branch, sessionId: id }))));
+    return { session, branches, prs };
+  };
+  for (const [claudeId, { file, modified }] of transcripts) {
+    const metadata = desktop.sessions.get(claudeId);
+    if (modified < sinceMs && (metadata?.lastActivityAt ?? 0) < sinceMs) continue;
+    let read: SessionRead;
+    try {
+      read = await readSession(file, claudeId, sinceMs);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      if (!existsSync(file)) transcripts.delete(claudeId);
+      continue;
+    }
+    const deletedAt = desktop.deleted.get(claudeId);
+    const ended = deletedAt !== undefined && deletedAt >= (metadata?.lastActivityAt ?? 0);
+    const c = conductor.get(claudeId);
+    const id = c?.id ?? claudeId;
+    const t = read.main;
+    const own = t && toSession(t, { id, c, metadata, ended, title: c?.title ?? metadata?.title ?? t.title ?? t.firstPrompt });
+    if (own) remembered.set(claudeId, own);
+    // An agent the session started is an agent of its own on the branches it reached; it ends with its session.
+    for (const sub of read.subagents) toSession(sub.read, { id: `${id}/${sub.id}`, ended, title: sub.description ?? sub.read.firstPrompt, subagent: true });
   }
   const since = new Date(sinceMs).toISOString();
   for (const [id, previous] of remembered) {

@@ -1,13 +1,13 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assemble, releaseStatus, type GithubData, type LocalData } from "../../../collector/assemble.ts";
 import { codexRunViews, codexSessions, etaForRunning, type CodexRun } from "../../../collector/codex.ts";
 import type { GqlPr } from "../../../collector/github.ts";
 import { localBranch, nodeBranch, type RepoMap } from "../../../collector/local.ts";
-import { collectClaudeSessions } from "../../../collector/sessions.ts";
+import { collectClaudeSessions, windowStart } from "../../../collector/sessions.ts";
 import { buildRows } from "../../../src/lib/derive.ts";
 import { gapStates } from "../../../src/lib/gap-states.ts";
 import { setLocale } from "../../../src/lib/i18n.ts";
@@ -220,11 +220,12 @@ try {
     strictEqual(localize(snap).prs[0].title, "Merge main locally");
   });
 
-  git(wt.path, ["commit", "-q", "-m", "run output"], started);
+  git(wt.path, ["commit", "-q", "-m", "run output", "-m", "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"], started);
   const committed = await scan(run());
   await check("commit at run start is committed and has an ISO timestamp", () => {
     strictEqual(committed.run?.state, "committed");
     strictEqual(committed.lastCommitAt, "2026-11-29T11:30:00.000Z");
+    strictEqual(committed.lastCommitBy, "Claude Sonnet 5.5");
     strictEqual(committed.unpushed, 2);
   });
   await check("simulating a divergent merge leaves the repository object store unchanged", async () => {
@@ -294,9 +295,22 @@ try {
   setLocale("zh-CN");
   await check("a branch without a PR fills the time after its last round with the branch state", () => {
     const done = { ...codex, state: "committed" } as const;
-    deepStrictEqual(gapStates({ ...gapPr, branchOnly: true, local: { ...committed, runs: [done] } }, 960_000), [
-      { start: 720_000, end: 960_000, label: "已提交，等待推送或开 PR", why: "Codex 已提交，分支还没有 PR", kind: "committed" },
+    deepStrictEqual(gapStates({ ...gapPr, branchOnly: true, local: { ...committed, runs: [done], lastCommitBy: null } }, 960_000), [
+      { start: 720_000, end: 960_000, label: "已提交，等待推送或开 PR", why: "已提交，分支还没有 PR", kind: "committed" },
     ]);
+  });
+  await check("a commit made after the round waits to be collected until then, and names its co-author", () => {
+    const done = { ...codex, state: "committed" } as const;
+    const local = { ...committed, runs: [done], lastCommitAt: iso(840_000), lastCommitBy: "Claude Sonnet 5.5" };
+    deepStrictEqual(gapStates({ ...gapPr, branchOnly: true, local }, 960_000), [
+      { start: 720_000, end: 840_000, label: "等待收取改动", why: "Codex 已结束，工作树里有未提交的改动" },
+      { start: 840_000, end: 960_000, label: "Claude Sonnet 5.5 已提交，等待推送或开 PR", why: "Claude Sonnet 5.5 已提交，分支还没有 PR", kind: "committed" },
+    ]);
+  });
+  await check("a branch only agents worked on is their work and the waits between, to now", () => {
+    const claude = { tool: "claude-code", branchActivity: { [gapPr.branchKey]: [[iso(600_000), iso(700_000)], [iso(800_000), iso(900_000)]] } } as unknown as Session;
+    const gaps = gapStates({ ...gapPr, branchOnly: true, local: { ...committed, run: null, runs: [] } }, 960_000, undefined, [claude]);
+    deepStrictEqual(gaps.map((g) => [g.start, g.end, g.kind ?? "wait"]), [[600_000, 700_000, "agent"], [700_000, 800_000, "wait"], [800_000, 900_000, "agent"]]);
   });
   await check("a last round whose changes wait to be collected keeps the rail running to now", () => {
     const awaiting = { ...codex, state: "awaiting" } as const;
@@ -310,9 +324,15 @@ try {
     const claude = { tool: "claude-code", branchActivity: { [gapPr.branchKey]: [[iso(780_000), iso(960_000)]] } } as unknown as Session;
     deepStrictEqual(gapStates({ ...gapPr, branchOnly: true, local: { ...committed, runs: [first, second] } }, 1_300_000, undefined, [claude]), [
       { start: 660_000, end: 780_000, label: "等待下一轮", why: "上一轮 Codex 已结束" },
-      { start: 780_000, end: 960_000, label: "Claude Code 工作", why: "这段时间有 agent 在这个分支上工作", kind: "agent", tool: "claude-code" },
+      { start: 780_000, end: 960_000, label: "Claude 工作", why: "这段时间有 agent 在这个分支上工作", kind: "agent", tool: "claude-code", session: claude },
       { start: 960_000, end: 1_200_000, label: "等待下一轮", why: "上一轮 Codex 已结束" },
     ]);
+  });
+  await check("an agent still working on the branch works up to now, as a running Codex round does", () => {
+    const done = { ...codex, state: "committed" } as const;
+    const claude = { tool: "claude-code", state: "running", branch: gapPr.branchKey, end: iso(940_000), branchActivity: { [gapPr.branchKey]: [[iso(780_000), iso(900_000)]] } } as unknown as Session;
+    const gaps = gapStates({ ...gapPr, branchOnly: true, local: { ...committed, runs: [done], lastCommitBy: null } }, 960_000, undefined, [claude]);
+    deepStrictEqual(gaps.at(-1) && [gaps.at(-1)!.start, gaps.at(-1)!.end, gaps.at(-1)!.kind], [780_000, 960_000, "agent"]);
   });
   await check("a branch whose last Codex round committed reads as committed locally", () => {
     const result = snapshot({ ...committed, runs: [{ ...codex, state: "committed" }] });
@@ -436,6 +456,11 @@ try {
     snap.prs[0].train = { state: "dropped", since: snap.prs[0].createdAt, batch: "batch", reason: "dropped" };
     strictEqual(buildRows(snap, now)[0].status.next, "agent fixing");
   });
+  await check("a PR kept out of the merge queue says an agent is fixing it while one works on the branch", async () => {
+    const snap = snapshot(await scan(run({ state: "running", pid: process.pid })), pullRequest("OPEN"));
+    snap.prs[0].train = { state: "excluded", reason: "unresolved review threads: 1" };
+    strictEqual(buildRows(snap, now)[0].status.next, "agent fixing");
+  });
   await check("English status of an open PR whose checks are pending", async () => {
     const rows = buildRows(snapshot(await scan(run({ state: "running", pid: process.pid })), pullRequest("OPEN")), now);
     strictEqual(rows[0].status.text, "Checks running");
@@ -463,7 +488,7 @@ try {
     const history = runs.map((r) => ({ ...r, started: "2026-11-24T11:00:00Z" }));
     const withEta = await scan(live, ...history);
     const withoutEta = await scan(live, ...history.slice(1));
-    ok((snapshot(withEta).prs[0].local?.run?.etaSeconds ?? 0) > 10);
+    strictEqual(snapshot(withEta).prs[0].local?.run?.etaSeconds, 10);
     strictEqual(snapshot(withoutEta).prs[0].local?.run?.etaSeconds, undefined);
   });
 
@@ -485,7 +510,27 @@ try {
   }
   writeFileSync(join(project, "tombstoned.jsonl"), turn + "\n");
   writeFileSync(join(desktop, "deleted_tombstoned"), String(Date.parse(started) + 1000));
+  const subagents = join(project, "recreated", "subagents");
+  mkdirSync(subagents, { recursive: true });
+  writeFileSync(join(subagents, "agent-a1.jsonl"), JSON.stringify({
+    type: "assistant", isSidechain: true, cwd: temp, gitBranch: "HEAD", timestamp: started,
+    message: { model: "claude-sonnet-5-5", content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: `W="${wt.path}"; cd "$W" && git status` } }] },
+  }) + "\n");
+  writeFileSync(join(subagents, "agent-a1.meta.json"), JSON.stringify({ description: "Fix the stop path" }));
+  const waitingAt = new Date(Date.now() - 5 * 60_000).toISOString();
+  writeFileSync(join(project, "waiting.jsonl"), JSON.stringify({
+    type: "assistant", cwd: wt.path, gitBranch: branch, timestamp: waitingAt,
+    message: { content: [{ type: "tool_use", id: "t2", name: "Bash", input: { command: "pytest -q" } }] },
+  }) + "\n");
   const first = await collectClaudeSessions(since, map, sources);
+  await check("a session waiting five minutes on a long command is still running", () => {
+    strictEqual(first.sessions.find((session) => session.id === "waiting")?.state, "running");
+  });
+  await check("a subagent that worked in a worktree is an agent of its own on that branch", () => {
+    const s = first.sessions.find((session) => session.id === "recreated/agent-a1");
+    deepStrictEqual([s?.title, s?.model, Object.keys(s?.branchActivity ?? {}), s?.branch], ["Fix the stop path", "claude-sonnet-5-5", [key], key]);
+    deepStrictEqual(first.sessions.find((session) => session.id === "recreated")?.branchActivity, {});
+  });
   await check("recreated Desktop session with an 11:30Z turn appears", () => {
     const s = first.sessions.find((session) => session.id === "recreated");
     strictEqual(s?.title, "Board session");
@@ -501,6 +546,16 @@ try {
   await check("deleting a previously read transcript ends its session", async () => {
     const next = await collectClaudeSessions(since, map, sources);
     strictEqual(next.sessions.find((s) => s.id === "recreated")?.state, "ended");
+  });
+  await check("a large transcript's first read starts at a line just before the window", () => {
+    const line = (at: string) => JSON.stringify({ type: "user", timestamp: at, message: { content: "x".repeat(900) } });
+    const old = Array.from({ length: 4000 }, () => line("2026-11-27T00:00:00.000Z")).join("\n") + "\n";
+    const file = join(temp, "long.jsonl");
+    writeFileSync(file, old + Array.from({ length: 1000 }, () => line(started)).join("\n") + "\n");
+    const fd = openSync(file, "r");
+    const start = windowStart(fd, statSync(file).size, since);
+    closeSync(fd);
+    ok(start > 0 && start <= old.length && old[start - 1] === "\n", `${start} of ${old.length}`);
   });
   console.log(`${passed} checks passed`);
 } finally {

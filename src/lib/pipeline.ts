@@ -64,7 +64,7 @@ const PLAIN_PIPELINE: Pipeline = {
   checksRunUsual: false,
   stageStats: false,
   batchPrefix: null,
-  gateJobs: [],
+  gateJobs: ["quality-gate"],
 };
 
 /** The one spelling every key uses: GitHub names compare without case, and local remotes spell owners their own way. */
