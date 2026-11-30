@@ -191,7 +191,8 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
   const liveRight = Math.max(
     -Infinity,
     ...gaps.filter((g) => g.tool && pr.state === "open" && g.end >= now && projEnd === null).map((g) => g.left + workedPill(g.start, g.end, g.tool!, g.width)),
-    ...codexBars.filter((b) => b.running).map((b) => b.left + b.width),
+    // On a PR row Codex rounds are drawn only up to the PR's opening, so a running one there draws nothing past now.
+    ...(pr.branchOnly ? codexBars.filter((b) => b.running).map((b) => b.left + b.width) : []),
   );
   const nextText = status.next ?? (agentOnBranch(row.sessions, pr.branchKey, pr.local) ? t("next.agentWorking") : null);
 
