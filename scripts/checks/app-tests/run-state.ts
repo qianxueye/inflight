@@ -3,10 +3,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assemble, type GithubData, type LocalData } from "../../../collector/assemble.ts";
+import { assemble, releaseStatus, type GithubData, type LocalData } from "../../../collector/assemble.ts";
 import { codexRunViews, codexSessions, etaForRunning, type CodexRun } from "../../../collector/codex.ts";
 import type { GqlPr } from "../../../collector/github.ts";
-import { localBranch, type RepoMap } from "../../../collector/local.ts";
+import { localBranch, nodeBranch, type RepoMap } from "../../../collector/local.ts";
 import { collectClaudeSessions } from "../../../collector/sessions.ts";
 import { buildRows } from "../../../src/lib/derive.ts";
 import { gapStates } from "../../../src/lib/gap-states.ts";
@@ -15,7 +15,7 @@ import { branchTag, modelHue } from "../../../src/lib/local-work.ts";
 import { branchKey } from "../../../src/lib/pipeline.ts";
 import { localize } from "../../../src/lib/snapshot-text.ts";
 import { formatDuration } from "../../../src/lib/time.ts";
-import type { LocalBranch, Session, Span } from "../../../src/model.ts";
+import type { LocalBranch, Release, Session, Span } from "../../../src/model.ts";
 
 const temp = mkdtempSync(join(tmpdir(), "inflight-run-state-"));
 const repo = "acme/engine";
@@ -142,6 +142,17 @@ try {
     const result = views(run({ wt: join(temp, "missing") }));
     strictEqual(result[0].state, "gone");
     strictEqual(codexSessions(result, map)[0].runState, "gone");
+  });
+  await check("a node run with no worktree on this Mac is still running", () => {
+    const r = run({ state: "running", host: "node", host_state: "ok", host_fresh: true, wt: join(temp, "missing") });
+    strictEqual(views(r)[0].state, "running");
+  });
+  await check("a branch only a node knows gets its rounds and unknown git facts", () => {
+    const node = { host: "node", host_state: "ok", host_fresh: true, wt: join(temp, "missing"), remote_dir: "/runs/task" } as const;
+    const earlier = run({ ...node, task: "earlier", started: "2026-11-29T11:20:00.000Z", state: "done" });
+    const live = nodeBranch("owner/repo", "feature", views(run({ ...node, state: "running" }), earlier));
+    deepStrictEqual([live.run?.state, live.runs?.length, live.unpushed, live.uncommitted, live.worktree], ["running", 2, null, null, "node:/runs/task"]);
+    strictEqual(nodeBranch("owner/repo", "feature", views({ ...earlier, task: "done" })).run?.state, "unknown");
   });
   await check("the older run of a worktree is superseded", () => {
     const result = views(run({ task: "old", started: "2026-11-29T11:20:00.000Z", state: "failed" }), run());
@@ -383,6 +394,16 @@ try {
     }
   });
 
+  await check("a PR whose first release failed is shipped by the next release that did not fail", () => {
+    const merged = { ...pullRequest("MERGED"), mergeCommit: { oid: "m" } } as GqlPr;
+    const release = (tag: string, createdAt: string, outcome: Release["outcome"], commits: string[]): Release => ({
+      tag, sha: tag, runId: 1, url: tag, outcome, start: createdAt, end: createdAt, createdAt, commits, digest: null, imageCreatedAt: null, sizeBytes: null,
+    });
+    const failed = release("v1", "2026-11-21T00:00:00Z", "failure", ["m"]);
+    const later = [release("v2", "2026-11-22T00:00:00Z", "failure", []), release("v3", "2026-11-23T00:00:00Z", "success", [])];
+    deepStrictEqual(releaseStatus(merged, [...later, failed], null), { state: "in", tag: "v3", outcome: "success", url: "v3" });
+    deepStrictEqual(releaseStatus(merged, [failed], null), { state: "in", tag: "v1", outcome: "failure", url: "v1" });
+  });
   await check("a rerun of a named workflow keeps its attempt in the reader's language", () => {
     const at = new Date(now).toISOString();
     const rerun = {

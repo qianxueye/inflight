@@ -1,12 +1,12 @@
 import { dirname } from "node:path";
 import type { LocalData } from "./assemble.ts";
-import { codexSessions, readCodexRuns, worktreePath, type CodexRunView } from "./codex.ts";
+import { codexSessions, readCodexRuns, runRepo, worktreePath, type CodexRunView } from "./codex.ts";
 import { demoState } from "./demo.ts";
 import { imageState } from "./images.ts";
 import { pool } from "./github.ts";
 import type { BranchKey, LocalBranch } from "../src/model.ts";
 import { branchKey, TRAIN_REPO } from "../src/lib/pipeline.ts";
-import { agentCommands, commandsIn, localBranch, repoMap } from "./local.ts";
+import { agentCommands, commandsIn, localBranch, nodeBranch, repoMap } from "./local.ts";
 import { collectSessions } from "./sessions.ts";
 import { ownerDecisions } from "./owner.ts";
 import { wheelhouseState } from "./wheelhouse.ts";
@@ -65,6 +65,17 @@ export async function collectLocal(sinceMs: number, branches: BranchKey[] | null
     const prior = byBranch.get(key);
     if (!prior || (state.run && (!prior.run || state.run.since > prior.run.since))) byBranch.set(key, state);
   }
+  const nodeOnly = new Map<BranchKey, { repo: string; branch: string; views: CodexRunView[] }>();
+  for (const view of codex.views) {
+    const repo = runRepo(view.run, map);
+    if (!view.run.host || !repo || !view.run.branch || (view.worktree && byWorktree.has(view.worktree))) continue;
+    const key = branchKey(repo, view.run.branch);
+    if (byBranch.has(key)) continue;
+    const entry = nodeOnly.get(key) ?? { repo, branch: view.run.branch, views: [] };
+    entry.views.push(view);
+    nodeOnly.set(key, entry);
+  }
+  for (const [key, { repo, branch, views }] of nodeOnly) byBranch.set(key, nodeBranch(repo, branch, views));
   const views = codex.views.map((view) => {
     const path = view.worktree;
     const localRun = path && byWorktree.get(path)?.[0] === view ? byPath.get(path)?.run : null;

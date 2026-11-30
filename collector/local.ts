@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import { promisify } from "node:util";
-import type { AgentCommand, BranchKey, LocalBranch } from "../src/model.ts";
+import type { AgentCommand, BranchKey, CodexRunState, LocalBranch } from "../src/model.ts";
 import { branchKey, WATCHED_OWNERS } from "../src/lib/pipeline.ts";
 import { historicalRunState, type CodexRun, type CodexRunView } from "./codex.ts";
 import { pool } from "./github.ts";
@@ -235,6 +235,38 @@ export async function localBranch(wt: Worktree & { branch: string }, running: Ma
     unpushed: ahead.code === 0 ? Number(ahead.out) : null,
     uncommitted,
     lastCommitAt: head.code === 0 && head.out ? new Date(Number(head.out) * 1000).toISOString() : null,
+    ...runFields(views, state),
+    behindMaster: behind.code !== 0 ? null : Number(behind.out),
+    aheadMain: own.code !== 0 ? null : Number(own.out),
+    conflicts,
+    mergeChecked: merge.code === 0 || merge.code === 1,
+  };
+}
+
+/** A branch only a node's Codex runs know: this Mac has no worktree for it, so every git fact is unknown. */
+export function nodeBranch(repo: string, branch: string, views: CodexRunView[]): LocalBranch {
+  const latest = views[0];
+  const state = latest.state === "superseded" ? historicalRunState(latest.run) : latest.state === "none" ? "unknown" : latest.state;
+  return {
+    repo,
+    branch,
+    defaultBranch: null,
+    worktree: [latest.run.host, latest.run.remote_dir ?? latest.run.wt].filter(Boolean).join(":"),
+    agentCommands: [],
+    unpushed: null,
+    uncommitted: null,
+    lastCommitAt: null,
+    ...runFields(views, state),
+    behindMaster: null,
+    aheadMain: null,
+    conflicts: [],
+    mergeChecked: false,
+  };
+}
+
+function runFields(views: CodexRunView[], state: CodexRunState | undefined): Pick<LocalBranch, "run" | "runs"> {
+  const latest = views[0];
+  return {
     run: latest && state ? {
       state,
       task: latest.run.task,
@@ -252,9 +284,5 @@ export async function localBranch(wt: Worktree & { branch: string }, running: Ma
         state: runState,
       };
     }).reverse(),
-    behindMaster: behind.code !== 0 ? null : Number(behind.out),
-    aheadMain: own.code !== 0 ? null : Number(own.out),
-    conflicts,
-    mergeChecked: merge.code === 0 || merge.code === 1,
   };
 }

@@ -117,8 +117,11 @@ function demoView(demo: DemoState | null, releases: Release[], versions: ImageVe
   return { release: oldest, since, why: null, live };
 }
 
-/** The first release made after the merge that holds the merge commit; unknown when a candidate's commits are unread. */
-function releaseStatus(g: GqlPr, releases: Release[], error: string | null): ReleaseStatus | null {
+/**
+ * The first release made after the merge that holds the merge commit; unknown when a candidate's commits are unread.
+ * Releases are cut from main, so when that one failed, the next release that did not fail ships the PR instead.
+ */
+export function releaseStatus(g: GqlPr, releases: Release[], error: string | null): ReleaseStatus | null {
   if (g.state !== "MERGED" || !g.mergeCommit || !g.mergedAt) return null;
   if (!releases.length) return error ? { state: "unknown", why: error } : { state: "none" };
   for (const r of releases.filter((x) => x.createdAt >= g.mergedAt!)) {
@@ -126,7 +129,11 @@ function releaseStatus(g: GqlPr, releases: Release[], error: string | null): Rel
       const why = textRef("snap.releaseCommitsUnread", { tag: r.tag });
       return { state: "unknown", why: english(why), whyText: why };
     }
-    if (r.commits.includes(g.mergeCommit.oid)) return { state: "in", tag: r.tag, outcome: r.outcome, url: r.url };
+    if (!r.commits.includes(g.mergeCommit.oid)) continue;
+    const ships = r.outcome === "failure"
+      ? releases.filter((x) => x.createdAt > r.createdAt && x.outcome !== "failure").sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0] ?? r
+      : r;
+    return { state: "in", tag: ships.tag, outcome: ships.outcome, url: ships.url };
   }
   return { state: "none" };
 }

@@ -25,6 +25,8 @@ export interface CodexRun {
   host: string | null;
   host_state?: string;
   host_fresh?: boolean;
+  /** The run's folder on its node. */
+  remote_dir?: string | null;
   pid: number | null;
   base: string | null;
   branch: string | null;
@@ -80,7 +82,8 @@ export function worktreePath(path: string): string {
 
 function observedState(r: CodexRun, path: string | null): CodexRunState {
   if (r.state === "running" && r.host && (r.host_state !== "ok" || r.host_fresh !== true)) return "unknown";
-  if (path && !existsSync(path)) return "gone";
+  // A node run's worktree lives on the node; this Mac may never have had it.
+  if (!r.host && path && !existsSync(path)) return "gone";
   if (r.state !== "running") return historicalRunState(r);
   if (r.host) return "running";
   if (r.pid === null || !Number.isInteger(r.pid) || r.pid <= 0) return "ended";
@@ -170,9 +173,14 @@ export async function readCodexRuns(sinceMs: number): Promise<{ views: CodexRunV
   };
 }
 
+/** The repository a run works in: its worktree's here, else the train repository when the dispatcher names it. */
+export function runRepo(r: CodexRun, map: RepoMap): string | undefined {
+  return (r.wt ? map.locate(r.wt)?.repo : undefined) ?? (TRAIN_TASK_KEY && r.repo === TRAIN_TASK_KEY && TRAIN_REPO ? TRAIN_REPO : undefined);
+}
+
 export function codexSessions(views: CodexRunView[], map: RepoMap): Session[] {
   return views.map(({ run: r, state, end }): Session => {
-    const repo = (r.wt ? map.locate(r.wt)?.repo : undefined) ?? (TRAIN_TASK_KEY && r.repo === TRAIN_TASK_KEY && TRAIN_REPO ? TRAIN_REPO : undefined);
+    const repo = runRepo(r, map);
     const branch = repo && r.branch ? branchKey(repo, r.branch) : null;
     const span: [string, string] = [new Date(r.started).toISOString(), new Date(end).toISOString()];
     const said = r.last_agent_message?.trim();
