@@ -21,9 +21,10 @@ pnpm install --frozen-lockfile
 | Type check | `pnpm exec tsc -b` |
 | Lint (type-aware) | `pnpm lint` |
 | Production build | `pnpm build` |
-| Tests | `node scripts/checks/app-tests/<name>.ts` |
+| Tests | `pnpm test` |
+| Type check, lint and tests together | `pnpm check` |
 
-- Tests are four standalone scripts, each exits 0 on success: `app-mode.ts`, `review-fixes.ts`, `run-state.ts`, `target.ts`. Run all four. There is no test runner.
+- Tests are four standalone scripts in `scripts/checks/app-tests/`, each exits 0 on success: `app-mode.ts`, `review-fixes.ts`, `run-state.ts`, `target.ts`. Run one with `node <file>`. There is no test runner; a new test script must be added to the `test` script in `package.json`.
 - `scripts/checks/app-tests/mac-probe.ts` and `scripts/checks/sections.ts` are tools that take arguments and read live data. They are not tests.
 - `pnpm lint` exits 0 with 7 warnings today. Do not add new ones.
 - `pnpm dev` binds `127.0.0.1:5173` with `strictPort`, opens a webhook listener on 5198, and reads GitHub with the `gh` token. To try it beside a running board, set `INFLIGHT_PORT`, `INFLIGHT_WEBHOOK_PORT` and `INFLIGHT_STATE` to spare values. `/?demo` shows fixture data.
@@ -34,7 +35,7 @@ pnpm install --frozen-lockfile
 - `src/model.ts`: the snapshot data model (`Snapshot`, `Pr`, `Span`, `Session`, ...). The collector writes this shape and the board reads it.
 - `collector/`: Node side. `live-plugin.ts` is the Vite plugin that serves the live board (webhooks, GitHub refresh, SSE), `assemble.ts` turns GitHub and Mac data into a `Snapshot`, `push.ts` is the Mac uploader, `snapshot.ts` writes a one-off `public/snapshot.json`.
 - `src/lib/`: framework-free logic shared by the board, the collector and the tests. `derive.ts` turns a snapshot into rows, sections and statuses; `pipeline.ts` holds repository and key helpers; `i18n.ts` the message lookup.
-- `src/components/`: React components, each with its own `.css` beside it. `dither-kit/` is vendored by an installer (see README) and is not edited by hand.
+- `src/components/`: React components, each with its own `.css` beside it. `dither-kit/` is vendored by an installer (see README) and is not edited by hand, apart from the one local change the README records.
 - `src/locales/`: `en.ts` and `zh-CN.ts` message catalogs.
 - `scripts/`: `make-demo.ts` (`pnpm demo`), `backtest-eta.ts`, and `checks/` (tests and probes).
 - `deploy/`: systemd units, install scripts and Caddyfile for the server, and the launchd plist for the Mac uploader.
@@ -55,5 +56,5 @@ pnpm install --frozen-lockfile
 - One task per branch. Never commit to `main` directly.
 - Never push and never open a pull request unless told to. `origin` is a personal fork; `upstream` is the owner's repository.
 - Do only the task given. List unrelated problems as follow-ups instead of fixing them.
-- Before reporting done, run the type check, lint and all four test scripts. For a change to `src/` or `vite.config.ts`, also run `pnpm build`.
+- Before reporting done, run `pnpm check`. For a change to `src/` or `vite.config.ts`, also run `pnpm build`.
 - Report a failure with its command and output. Do not report done while a check fails.
