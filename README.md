@@ -74,6 +74,9 @@ Mac uploader ── POST /api/local every 10s ──▶  Vite dev server + live 
   ```
 
   `kind` is `start` or `end`; an end carries the final `state` (`done` or `failed`) and `elapsed_s`. `repo`, `task`, `state` and `started` are required, the rest optional.
+- **Cloud sessions**: Claude Code sessions in Anthropic's cloud have no transcript on any machine the uploader reads, so their hooks report instead. With `INFLIGHT_CLOUD_SECRET` set, the server opens one route, `POST /api/cloud-agent`, on its own port (`INFLIGHT_CLOUD_PORT`, default 5199, bound to 127.0.0.1); put an ingress (a tunnel route) in front of that port only. A request needs `Authorization: Bearer <INFLIGHT_CLOUD_SECRET>` and names a repository whose owner the board watches; it carries the session id, event, repository, branch and model, never prompt text. A working session that sends nothing for 30 minutes shows as unknown, since a paused cloud VM may never send its end.
+  - In each repository whose cloud sessions should show, copy `deploy/cloud-hook/inflight-cloud-hook.mjs` to `.claude/hooks/` and merge `deploy/cloud-hook/settings.json` into `.claude/settings.json`. The hook does nothing outside a cloud session (`CLAUDE_CODE_REMOTE` unset) or without `INFLIGHT_CLOUD_URL`, prints nothing and always exits 0.
+  - In the cloud environment, set `INFLIGHT_CLOUD_URL` to the ingress URL of `/api/cloud-agent`, and store the secret as a network secret for that host (Bearer), so the key is added by the environment's proxy and never enters the session.
 - **Mac**: `deploy/launchd/com.inflight.push.plist` keeps the uploader running; fill in `__NODE__`, `__HOME__` and `__SERVER__`, copy it to `~/Library/LaunchAgents/` and `launchctl load` it.
 
 ### Configuration
@@ -91,6 +94,9 @@ Mac uploader ── POST /api/local every 10s ──▶  Vite dev server + live 
 | `INFLIGHT_PUSH_MS` | uploader | upload interval (default 10s) |
 | `INFLIGHT_REPO_ROOT` | uploader | path to the checkout whose worktrees agents use |
 | `INFLIGHT_EVENTS_DIR` | uploader, dispatchers | folder for run reports (default `~/.cache/inflight/events`) |
+| `INFLIGHT_CLOUD_SECRET` | server | bearer key for cloud session events; unset, the cloud route is not opened |
+| `INFLIGHT_CLOUD_PORT` | server | port of the cloud route (default 5199, 127.0.0.1 only) |
+| `INFLIGHT_CLOUD_URL` | cloud environment | where the cloud hook posts |
 
 #### Repository and remote features
 
@@ -117,7 +123,7 @@ pnpm collect        # or: write a one-off public/snapshot.json
 
 ## Dither Kit
 
-`src/components/dither-kit/` is the kit's `gradient`, installed with `pnpm dlx @dither-kit/cli add gradient` (`components.json` and the `@/` alias are what its shadcn-based installer needs; `dither-kit.json` is its lockfile). One local change: `from="currentColor"` takes the element's CSS colour, so stage colours stay defined once, in `src/index.css`. `dither-kit diff` shows it.
+`src/components/dither-kit/` is the kit's `gradient`, installed with `pnpm dlx @dither-kit/cli add gradient` (`components.json` and the `@/` alias are what its shadcn-based installer needs; `dither-kit.json` is its lockfile). Local changes: `from="currentColor"` takes the element's CSS colour, so stage colours stay defined once, in `src/index.css`; `crisp` lights every cell at full colour; and the canvas is painted at device resolution with each cell a whole number of device pixels, since a cells-sized canvas stretched to a pill's height draws uneven rows that read as stripes. `dither-kit diff` shows them.
 
 ## Demo
 

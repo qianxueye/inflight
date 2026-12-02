@@ -4,20 +4,23 @@ import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, statS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { errorDetail } from "../../../collector/auth.ts";
+import { applyCloudEvent, CLOUD_LEASE_MS, cloudSession, parseCloudEvent, withCloud, type CloudRecord } from "../../../collector/cloud.ts";
 import { assemble, releaseStatus, type GithubData, type LocalData } from "../../../collector/assemble.ts";
 import { codexRunViews, codexSessions, etaForRunning, type CodexRun } from "../../../collector/codex.ts";
-import type { GqlPr } from "../../../collector/github.ts";
+import { ofCurrentAttempt, type GhRun, type GqlPr } from "../../../collector/github.ts";
+import { cachedJobs } from "../../../collector/github-state.ts";
 import { localBranch, nodeBranch, standIn, type RepoMap } from "../../../collector/local.ts";
 import { addReport, clearReports, parseReport, REPORT_GRACE_MS, takeReports, withReports } from "../../../collector/reported.ts";
 import { collectClaudeSessions, windowStart } from "../../../collector/sessions.ts";
 import { buildRows } from "../../../src/lib/derive.ts";
+import { prStateLabel } from "../../../src/lib/explain.ts";
 import { gapStates } from "../../../src/lib/gap-states.ts";
 import { setLocale } from "../../../src/lib/i18n.ts";
-import { branchTag, modelHue } from "../../../src/lib/local-work.ts";
+import { branchTag, localChip, localChipPlace, modelHue } from "../../../src/lib/local-work.ts";
 import { branchKey } from "../../../src/lib/pipeline.ts";
 import { localize } from "../../../src/lib/snapshot-text.ts";
 import { formatDuration } from "../../../src/lib/time.ts";
-import type { LocalBranch, Release, Session, Span } from "../../../src/model.ts";
+import type { LocalBranch, Published, Release, Session, Span } from "../../../src/model.ts";
 
 const temp = mkdtempSync(join(tmpdir(), "inflight-run-state-"));
 const repo = "acme/engine";
@@ -259,6 +262,67 @@ try {
     strictEqual(snapshot(local).prs[0].title, "sample-task");
   });
 
+  await check("a committed round git finds in an open PR folds into that PR's row, and one in main has no row", async () => {
+    const head = git(wt.path, ["rev-parse", "HEAD"]);
+    const row = (lb: LocalBranch, ...gql: GqlPr[]) => buildRows(snapshot(lb, ...gql), now).find((r) => r.pr.branchOnly)!;
+    deepStrictEqual(committed.published, { where: "local" });
+    strictEqual(row(committed).status.text, "Committed locally");
+    git(temp, ["update-ref", "refs/remotes/origin/stack", head]);
+    try {
+      const pushed = await scan(run());
+      deepStrictEqual(pushed.published, { where: "pushed", branches: ["stack"] });
+      strictEqual(gapStates(row(pushed).pr, now).at(-1)?.label, "Pushed to stack, no open PR");
+      const inPr = snapshot(pushed, { ...pullRequest("OPEN"), number: 7, headRefName: "stack" }).prs;
+      strictEqual(inPr.some((p) => p.branchOnly), false);
+      deepStrictEqual(inPr.find((p) => p.number === 7)?.foldedRuns, [{ task: "sample-task", branch, lastCommitAt: pushed.lastCommitAt }]);
+      strictEqual(localChip(inPr.find((p) => p.number === 7)!), null);
+      git(temp, ["update-ref", "refs/remotes/origin/main", head]);
+      const inMain = await scan(run());
+      deepStrictEqual(inMain.published, { where: "main" });
+      strictEqual(snapshot(inMain).prs.length, 0);
+    } finally {
+      git(temp, ["update-ref", "refs/remotes/origin/main", base]);
+      git(temp, ["update-ref", "-d", "refs/remotes/origin/stack"]);
+    }
+  });
+  await check("a round cherry-picked onto an open PR's branch folds into that PR by patch, though no branch holds its commit", async () => {
+    const own = git(wt.path, ["log", "--no-merges", "--format=%H", "origin/main..HEAD"]);
+    git(temp, ["switch", "-q", "-c", "carrier", "main"]);
+    git(temp, ["cherry-pick", own]);
+    git(temp, ["update-ref", "refs/remotes/origin/carrier", "HEAD"]);
+    git(temp, ["switch", "-q", "main"]);
+    try {
+      const picked = await localBranch(wt, new Map(), views(run()), ["carrier"]);
+      deepStrictEqual(picked.published, { where: "pushed", branches: ["carrier"] });
+      const prs = snapshot(picked, { ...pullRequest("OPEN"), number: 9, headRefName: "carrier" }).prs;
+      strictEqual(prs.some((p) => p.branchOnly), false);
+      strictEqual(prs.find((p) => p.number === 9)?.foldedRuns?.[0].task, "sample-task");
+    } finally {
+      git(temp, ["update-ref", "-d", "refs/remotes/origin/carrier"]);
+      git(temp, ["branch", "-q", "-D", "carrier"]);
+    }
+  });
+  const placed = (published: Published) => {
+    const r = buildRows(snapshot({ ...committed, published }), now).find((x) => x.pr.branchOnly)!;
+    return { state: r.status.text, tone: r.status.tone, barClass: `seg-gap-${gapStates(r.pr, now).at(-1)?.kind}` };
+  };
+  await check("work pushed with no PR: neutral pushed badge and bar", () => {
+    deepStrictEqual(placed({ where: "pushed", branches: ["stack"] }), { state: "Pushed", tone: "neutral", barClass: "seg-gap-pushed" });
+  });
+  await check("work only on this machine keeps the committed badge and bar", () => {
+    deepStrictEqual(placed({ where: "local" }), { state: "Committed locally", tone: "committed", barClass: "seg-gap-committed" });
+  });
+  await check("a branch row names its worktree and states its running round as a PR row states its stage", () => {
+    const r = buildRows(snapshot({ ...committed, run: { state: "running", task: "sample-task", since: started } }), now).find((x) => x.pr.branchOnly)!;
+    deepStrictEqual([r.status.text, r.status.tone], ["Codex running", "live"]);
+    strictEqual(prStateLabel(r.pr), `Worktree on this Mac, no open PR: ${wt.path}`);
+  });
+  await check("a PR row whose own branch carries the commit shows no place badge", () => {
+    const pr = snapshot({ ...committed, unpushed: 0, published: { where: "pushed", branches: [branch] } }, pullRequest("OPEN")).prs[0];
+    strictEqual(pr.branchOnly, false);
+    strictEqual(localChip(pr), null);
+    strictEqual(localChipPlace(pr), null);
+  });
   await check("merged or closed PR's branch with no unpushed commits drops the local card", () => {
     const local = { ...committed, unpushed: 0, aheadMain: 5 };
     strictEqual(snapshot(local, pullRequest("MERGED")).prs.length, 0);
@@ -612,10 +676,60 @@ try {
     strictEqual(standIn(prior, views(run({ task: "r5", state: "done" }))).run?.state, "committed");
     strictEqual(standIn(prior, views(run({ task: "r7", state: "done" }))).run?.state, "unknown");
   });
+  const watched = (owner: string) => owner.toLowerCase() === "acme";
+  const cloudEvent = (event: string, extra: Record<string, unknown> = {}) => parseCloudEvent({ event, session: "cs-1", repo, branch, ...extra }, watched);
+  await check("a cloud event for a repository whose owner is not watched is refused", () => {
+    strictEqual(parseCloudEvent({ event: "prompt", session: "cs-1", repo: "stranger/x", branch }, watched), null);
+    strictEqual(parseCloudEvent({ event: "prompt", session: "../etc", repo, branch }, watched), null);
+    ok(cloudEvent("prompt"));
+  });
+  await check("a working cloud session that goes silent past its lease shows as unknown", () => {
+    const records = new Map<string, CloudRecord>();
+    applyCloudEvent(records, cloudEvent("prompt")!, now);
+    strictEqual(cloudSession(records.get("cloud:cs-1")!, now + 60_000).state, "running");
+    strictEqual(cloudSession(records.get("cloud:cs-1")!, now + CLOUD_LEASE_MS + 1).state, "unknown");
+    applyCloudEvent(records, cloudEvent("stop")!, now + 120_000);
+    strictEqual(cloudSession(records.get("cloud:cs-1")!, now + CLOUD_LEASE_MS * 2).state, "idle");
+  });
+  await check("uploads and cloud events cannot alter each other's sessions", () => {
+    const records = new Map<string, CloudRecord>();
+    applyCloudEvent(records, cloudEvent("prompt")!, now);
+    const mine = { ...run(), id: "local-1" } as unknown as LocalData["sessions"][number];
+    const forged = { ...mine, id: "cloud:cs-1", title: "forged" };
+    const local: LocalData = { collectedAt: started, sessions: [mine, forged], branchesBySession: { "local-1": [key] }, prsBySession: {}, localEvents: [], branches: {}, train: null, owner: null, demo: null, images: null };
+    const merged = withCloud(local, records, now);
+    deepStrictEqual(merged.sessions.map((s) => [s.id, s.title]), [["local-1", mine.title], ["cloud:cs-1", "Cloud session"]]);
+    deepStrictEqual(merged.branchesBySession["local-1"], [key]);
+  });
+  await check("a cloud session on a PR's branch is on that PR's row", () => {
+    const records = new Map<string, CloudRecord>();
+    applyCloudEvent(records, cloudEvent("prompt")!, now);
+    const at = new Date(now).toISOString();
+    const gh: GithubData = {
+      sinceMs: since, gql: [pullRequest("OPEN")], runs: [], jobsByRun: {}, stats: { medians: stats, p90: stats }, workflows: {}, runErrors: {},
+      fetchedAt: at, registry: { builds: {}, live: [], readAt: at }, releases: [], releaseError: null, readErrors: {},
+    };
+    const local: LocalData = { collectedAt: at, sessions: [], branchesBySession: {}, prsBySession: {}, localEvents: [], branches: {}, train: null, owner: null, demo: null, images: null };
+    const row = assemble(gh, withCloud(local, records, now), null, null).prs.find((p) => p.number === 1);
+    deepStrictEqual(row?.sessionIds, ["cloud:cs-1"]);
+  });
   await check("a proxy's HTML error page shows as its title, a JSON error body as it is", () => {
     const page = "<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body><center><h1>502 Bad Gateway</h1></center></body></html>";
     strictEqual(errorDetail(page, 300), "Bad Gateway");
     strictEqual(errorDetail('{"message":"Bad credentials"}', 300), '{"message":"Bad credentials"}');
+  });
+  await check("a rerun keeps its run id but is read again, and jobs from before it never seed the cache", async () => {
+    const job = (at: string) => ({ name: "A", html_url: `https://x/${at}`, status: "completed", conclusion: "success", started_at: at, completed_at: at });
+    const first = { id: 7, repo, run_attempt: 1, status: "completed", run_started_at: "2026-11-30T18:51:40Z" } as GhRun;
+    const rerun = { ...first, run_attempt: 2, run_started_at: "2026-11-30T20:09:14Z" };
+    const reads: number[] = [];
+    const read = async () => (reads.push(reads.length), reads.length === 1 ? [job("2026-11-30T18:52:00Z")] : [job("2026-11-30T20:10:00Z")]);
+    const cache = { jobs: new Map() };
+    await cachedJobs(cache, first, read);
+    await cachedJobs(cache, first, read);
+    deepStrictEqual((await cachedJobs(cache, rerun, read)).map((j) => j.started_at), ["2026-11-30T20:10:00Z"]);
+    strictEqual(reads.length, 2);
+    strictEqual(ofCurrentAttempt([job("2026-11-30T18:52:00Z")], rerun), false);
   });
   console.log(`${passed} checks passed`);
 } finally {

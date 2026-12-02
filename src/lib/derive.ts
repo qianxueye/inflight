@@ -1,14 +1,14 @@
-import type { BoardReview, Lane, Pr, PrKey, Session, Snapshot, Span, StageKind, StageMedians } from "../model.ts";
+import type { BoardReview, Lane, Pr, PrKey, Published, Session, Snapshot, Span, StageKind, StageMedians } from "../model.ts";
 import { sectionMeaning, summaryMeaning } from "./explain.ts";
 import { estimateEnd, flowOf, type Progress, progressOf } from "./flow.ts";
-import { localRunEta, localWorkSpan, workStage } from "./local-work.ts";
+import { commitPlace, localRunEta, localWorkSpan, publishedLabel, runLabel, workStage } from "./local-work.ts";
 import { TRAIN_REPO, BOARD_PIPELINE, isTrainRepo, pipelineOf, prRef, repoId } from "./pipeline.ts";
 import { t, type PlainKey } from "./i18n.ts";
 import { landsWith, MEDIAN_OF, merged, usualKey } from "./stage.ts";
 import { formatClock, formatDuration, formatEta, formatIn, ms } from "./time.ts";
 import { agentOnBranch, leadSession, TOOL_NAME } from "./tools.ts";
 
-export type Tone = "neutral" | "attention" | "ready" | "danger" | "live" | "queue" | "ship" | "committed" | "muted";
+export type Tone = "neutral" | "attention" | "ready" | "danger" | "live" | "queue" | "ship" | "committed" | "merged" | "muted";
 
 export type StatusKind =
   | "live"
@@ -321,6 +321,14 @@ const laneList = (lanes: string[]): string => lanes.slice(0, 2).join(t("join.lis
 const IDLE_AFTER_MS = 30 * 60 * 60_000;
 const ROLLUP_WORD = { success: "rollup.success", failure: "rollup.failure", pending: null, none: null } as const;
 
+/** A branch whose last round committed, told by where git found the commit: only here, pushed, in an open PR or in main. */
+function committedStatus(p: Published | null | undefined): Omit<Status, "brief"> {
+  const text = publishedLabel(p, true);
+  if (!text) return { kind: "committed", text: t("status.committed"), fact: t("status.noOpenPr"), next: null, tone: "committed" };
+  const tone = ({ main: "merged", pr: "ready", pushed: "neutral", committed: "committed" } as const)[commitPlace(p)];
+  return { kind: "committed", text, fact: p?.where === "pushed" ? t("status.noOpenPr") : null, next: null, tone };
+}
+
 function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent: Pr | undefined, ahead: number | null): Omit<Status, "brief"> {
   const agentOn = agentOnBranch(sessions, pr.branchKey, pr.local);
   const pipeline = pipelineOf(pr.repo);
@@ -329,12 +337,17 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
   const eta = f.landsAt ? t(pipeline.deployAfterMerge ? "status.etaLive" : "status.etaMerge", { in: formatIn(f.landsAt, now) }) : null;
   const mergedText = merged();
   if (pr.state === "closed") return { kind: "closed", text: t("status.closed"), fact: null, next: null, tone: "muted" };
-  if (pr.branchOnly)
-    return agentOn
-      ? { kind: "working", text: t("status.agentWorking"), fact: t("status.noOpenPr"), next: null, tone: "neutral" }
-      : pr.local?.runs?.at(-1)?.state === "committed"
-        ? { kind: "committed", text: t("status.committed"), fact: t("status.noOpenPr"), next: null, tone: "committed" }
-        : { kind: "open", text: t("status.noOpenPr"), fact: t("status.idleFor", { d: formatDuration(now - lastOn(pr, sessions)) }), next: null, tone: "muted" };
+  if (pr.branchOnly) {
+    // A branch row's state is its newest local round's, worded as the round chip words it.
+    const run = pr.local?.run;
+    const idle = t("status.idleFor", { d: formatDuration(now - lastOn(pr, sessions)) });
+    if (run?.state === "running") return { kind: "working", text: runLabel("running"), fact: t("status.runningFor", { d: formatDuration(now - ms(run.since)) }), next: null, tone: "live" };
+    if (agentOn) return { kind: "working", text: t("status.agentWorking"), fact: t("status.noOpenPr"), next: null, tone: "neutral" };
+    if (pr.local?.runs?.at(-1)?.state === "committed") return committedStatus(pr.local.published);
+    if (run?.state === "awaiting") return { kind: "open", text: runLabel("awaiting"), fact: idle, next: null, tone: "attention" };
+    if (run?.state === "failed") return { kind: "open", text: runLabel("failed"), fact: idle, next: null, tone: "danger" };
+    return { kind: "open", text: t("status.noOpenPr"), fact: idle, next: null, tone: "muted" };
+  }
   if (pr.state === "merged" && pr.release) {
     // A v* release holds the merge; the Demo host runs a release, or the read says why it cannot tell.
     const r = pr.release;

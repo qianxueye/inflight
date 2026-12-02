@@ -2,7 +2,7 @@ import { calibration, errorBand, samples } from "../src/lib/backtest.ts";
 import { agentOnBranch } from "../src/lib/tools.ts";
 import { type EstimateLog, track } from "./accuracy.ts";
 import { LOCAL_STALE_MS } from "../src/lib/freshness.ts";
-import type { BoardState, BranchKey, DemoState, DemoStatus, ImageVersion, Lane, LiveImage, LocalBranch, Marker, NeedsYou, Outcome, OwnerDecisions, Pr, PrKey, Registry, Release, ReleaseStatus, Session, Snapshot, Span, StageMedians, TextRef, TrainState, TrainStatus, WheelhouseState, WorkflowJob } from "../src/model.ts";
+import type { BoardState, BranchKey, DemoState, FoldedRun, DemoStatus, ImageVersion, Lane, LiveImage, LocalBranch, Marker, NeedsYou, Outcome, OwnerDecisions, Pr, PrKey, Registry, Release, ReleaseStatus, Session, Snapshot, Span, StageMedians, TextRef, TrainState, TrainStatus, WheelhouseState, WorkflowJob } from "../src/model.ts";
 import type { GhJob, GhRun, GqlPr } from "./github.ts";
 import { branchKey, branchRowKey, historyKey, isTrainRepo, pipelineOf, prKey, repoId, repoShort, TRAIN_REPO } from "../src/lib/pipeline.ts";
 import { lastCiOf } from "../src/lib/derive.ts";
@@ -139,6 +139,17 @@ export function releaseStatus(g: GqlPr, releases: Release[], error: string | nul
 }
 
 /** A timeline row for work on a branch without a visible PR. */
+/** A pushed HEAD named by the open PR whose branch contains it, a PR of its own before a merge batch that carries it. */
+export function inOpenPr(lb: LocalBranch, open: Pr[]): LocalBranch["published"] {
+  const p = lb.published;
+  if (p?.where !== "pushed") return p;
+  const batch = pipelineOf(lb.repo).batchPrefix;
+  const keys = new Set(p.branches.map((b) => branchKey(lb.repo, b)));
+  const carrying = open.filter((pr) => keys.has(pr.branchKey));
+  const pr = carrying.find((c) => !batch || !c.branch.startsWith(batch)) ?? carrying[0];
+  return pr ? { where: "pr", pr: pr.number } : p;
+}
+
 function branchRow(key: BranchKey, local: LocalData, lb: LocalBranch): Pr {
   const agentTask = local.sessions.find((s) => s.state === "running" && s.branch === key && s.tool !== "codex")?.title;
   const sessionIds = local.sessions.flatMap((s) => (local.branchesBySession[s.id]?.includes(key) ? [s.id] : []));
@@ -623,16 +634,26 @@ export function assemble(server: GithubData, local: LocalData, githubError: stri
   );
   const visibleBranches = new Set(prs.map((p) => p.branchKey));
   const prBranches = new Set(built.map(({ pr }) => pr.branchKey));
+  const openPrs = built.flatMap(({ pr }) => (pr.state === "open" ? [pr] : []));
+  const folded = new Map<Pr, FoldedRun[]>();
   for (const [key, lb] of Object.entries(local.branches)) {
     if (visibleBranches.has(key) || (prBranches.has(key) && lb.branch.startsWith(RELEASE_BRANCH_PREFIX))) continue;
     const unpushed = (lb.unpushed ?? 0) > 0;
-    const row = branchRow(key, local, lb);
+    const published = inOpenPr(lb, openPrs);
+    // A finished round whose work main or an open PR already carries needs no row: main's is done, a PR's shows on that PR.
+    if (lb.run?.state === "committed" && (published?.where === "main" || published?.where === "pr")) {
+      const carrier = published.where === "pr" ? openPrs.find((p) => repoId(p.repo) === repoId(lb.repo) && p.number === published.pr) : undefined;
+      if (carrier) folded.set(carrier, [...(folded.get(carrier) ?? []), { task: lb.run.task, branch: lb.branch, lastCommitAt: lb.lastCommitAt }]);
+      continue;
+    }
+    const row = branchRow(key, local, { ...lb, published });
     const live = local.sessions.some((s) => row.sessionIds.includes(s.id) && s.state === "running" && s.branch === key);
     const work = lb.run
       ? ["running", "awaiting", "committed", "failed"].includes(lb.run.state)
       : (lb.uncommitted ?? 0) > 0 || unpushed || (row.sessionIds.length > 0 && ((lb.aheadMain ?? 0) > 0 || live));
     if (prBranches.has(key) ? unpushed : work) prs.push(row);
   }
+  for (const [carrier, runs] of folded) carrier.foldedRuns = runs;
   linkStacks(prs);
   dropMergedQueueParents(prs);
   const linked = new Set(prs.flatMap((p) => p.sessionIds));

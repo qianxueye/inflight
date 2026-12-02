@@ -1,4 +1,4 @@
-import type { CodexRunState, LocalBranch, Pr, Span } from "../model.ts";
+import type { CodexRunState, LocalBranch, Pr, Published, Span } from "../model.ts";
 import type { Row } from "./derive.ts";
 import { t } from "./i18n.ts";
 import { ms } from "./time.ts";
@@ -8,10 +8,56 @@ export const runLabel = (state: CodexRunState): string => t(`run.${state}`);
 export const WORK_STAGES = ["running", "awaiting", "committed", "pushed", "opened", "checks", "queue", "verify", "deploy"] as const;
 export type WorkStage = (typeof WORK_STAGES)[number];
 
+/** Where a committed branch's work is, as its badge and bar colour show it; "committed" is only here, or not known. */
+export type CommitPlace = "main" | "pr" | "pushed" | "committed";
+
+export const commitPlace = (p: Published | null | undefined): CommitPlace => (!p || p.where === "local" ? "committed" : p.where);
+
+/** On a PR's own row, a commit its branch already carries is that PR's work: nothing to badge. */
+const carriedByOwnPr = (pr: Pr): boolean => {
+  const p = pr.local?.published;
+  return !pr.branchOnly && p?.where === "pushed" && p.branches.includes(pr.branch);
+};
+
+/** The committed branch's place when its last round committed; null for any other run state. */
+export function localChipPlace(pr: Pr): CommitPlace | null {
+  return pr.local?.run?.state === "committed" && !carriedByOwnPr(pr) ? commitPlace(pr.local.published) : null;
+}
+
+/** The short state of a committed HEAD git found beyond this machine; null when it is only here or git could not tell. */
+export function publishedLabel(p: Published | null | undefined, capital = false): string | null {
+  switch (p?.where) {
+    case "main":
+      return t(capital ? "status.inMain" : "local.inMain");
+    case "pr":
+      return t(capital ? "status.inPr" : "local.inPr", { n: p.pr });
+    case "pushed":
+      return t(capital ? "status.pushed" : "local.pushed");
+    default:
+      return null;
+  }
+}
+
+/** A committed round's tail once git found its commit beyond this machine; null while it is only here or unknown. */
+export function publishedTail(p: Published | null | undefined): { label: string; why: string; kind: Exclude<CommitPlace, "committed"> } | null {
+  switch (p?.where) {
+    case "main":
+      return { label: t("gap.local.inMain"), why: t("gap.local.inMainWhy"), kind: "main" };
+    case "pr":
+      return { label: t("gap.local.inPr", { n: p.pr }), why: t("gap.local.inPrWhy", { n: p.pr }), kind: "pr" };
+    case "pushed":
+      return { label: t("gap.local.pushed", { branch: p.branches[0] }), why: t("gap.local.pushedWhy"), kind: "pushed" };
+    default:
+      return null;
+  }
+}
+
 export function localChip(pr: Pr): string | null {
   const local = pr.local;
   if (!local) return null;
   const state = local.run?.state;
+  if (state === "committed" && carriedByOwnPr(pr)) return null;
+  if (state === "committed" && publishedLabel(local.published)) return publishedLabel(local.published);
   if (state === "running" || state === "awaiting" || state === "committed" || state === "unknown") return runLabel(state);
   if (pr.branchOnly) return state && state !== "none" ? runLabel(state) : null;
   if (local.unpushed && local.unpushed > 0) return t("local.unpushedChip", { n: local.unpushed });
@@ -24,6 +70,7 @@ export function workStage({ pr, status }: Row): WorkStage | null {
     const local = pr.local;
     const run = local?.run?.state;
     if (run === "running" || run === "awaiting") return run;
+    if (run === "committed" && publishedLabel(local?.published)) return "pushed";
     if (local?.unpushed === 0 && (run === "committed" || (local.aheadMain ?? 0) > 0)) return "pushed";
     if (run === "committed" || (local?.unpushed ?? 0) > 0 || (local?.unpushed === null && (local.aheadMain ?? 0) > 0)) return "committed";
     return null;
@@ -67,7 +114,7 @@ export function localWorkSpan({ pr, sessions }: Row, stage: WorkStage | null, no
   } else if (stage === "committed" || stage === "pushed") {
     end = local.lastCommitAt ?? undefined;
     if (end && ms(end) < ms(start)) start = end;
-    label = stage === "pushed" ? t("local.pushed") : runLabel("committed");
+    label = stage === "pushed" ? (publishedLabel(local.published) ?? t("local.pushed")) : runLabel("committed");
   } else if (run) {
     end = observedEnd ?? undefined;
     label = runLabel(run.state);

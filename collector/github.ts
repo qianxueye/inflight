@@ -4,6 +4,11 @@ import { credentialsFromEnv, errorDetail } from "./auth.ts";
 
 const API = "https://api.github.com";
 const PER_PAGE = 100;
+/** Gateway errors GitHub gives now and then and not again a moment later; plain configuration, a short bounded ladder. */
+const BUSY = new Set([502, 503, 504]);
+const BUSY_RETRY_MS = [1_000, 3_000];
+/** The smallest page a listing falls back to when GitHub fails larger ones (100, then 50, then 25). */
+const MIN_PAGE = 25;
 
 /** A GitHub call that has not answered in this long has hung; without a limit it stalls the whole refresh for minutes. */
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -23,12 +28,22 @@ export function ownerOf(path: string): string {
   return owner;
 }
 
+/** A response GitHub answered with an error status. */
+export class GitHubError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 /** A call with the token of `owner`, the account the request reads; an App token GitHub refuses is renewed once. */
 async function request(url: string, owner: string, init: { method?: string; body?: string } = {}): Promise<Response> {
   const path = url.replace(API, "").split("?")[0];
   const target = url.startsWith("http") ? url : `${API}/${url}`;
   // A Link URL comes from the response; the token goes to GitHub's API only.
   if (new URL(target).origin !== API) throw new Error(`GitHub link to ${new URL(target).origin} refused: only ${API} gets the token`);
+  let busyRetries = 0;
   for (let attempt = 0; ; attempt++) {
     const token = await credentials.token(owner);
     const res = await fetch(target, {
@@ -41,7 +56,12 @@ async function request(url: string, owner: string, init: { method?: string; body
       credentials.renew(owner, token);
       continue;
     }
-    if (!res.ok) throw new Error(`GitHub ${res.status} for ${url}: ${errorDetail(await res.text(), 300)}`);
+    if (BUSY.has(res.status) && busyRetries < BUSY_RETRY_MS.length) {
+      await res.body?.cancel();
+      await new Promise((r) => setTimeout(r, BUSY_RETRY_MS[busyRetries++]));
+      continue;
+    }
+    if (!res.ok) throw new GitHubError(res.status, `GitHub ${res.status} for ${url}: ${errorDetail(await res.text(), 300)}`);
     return res;
   }
 }
@@ -51,14 +71,20 @@ export async function getJson<T>(path: string): Promise<T> {
 }
 
 /** Every page of a list endpoint, following the Link header; later pages may name the repository by id, so the owner is fixed first. */
-export async function allPages<T>(path: string, pick: (page: unknown) => T[]): Promise<T[]> {
+export async function allPages<T>(path: string, pick: (page: unknown) => T[], size = PER_PAGE): Promise<T[]> {
   const owner = ownerOf(path);
   const out: T[] = [];
-  let next: string | null = `${path}${path.includes("?") ? "&" : "?"}per_page=${PER_PAGE}`;
-  while (next) {
-    const res: Response = await request(next, owner);
-    out.push(...pick(await res.json()));
-    next = /<([^>]+)>;\s*rel="next"/.exec(res.headers.get("link") ?? "")?.[1] ?? null;
+  let next: string | null = `${path}${path.includes("?") ? "&" : "?"}per_page=${size}`;
+  try {
+    while (next) {
+      const res: Response = await request(next, owner);
+      out.push(...pick(await res.json()));
+      next = /<([^>]+)>;\s*rel="next"/.exec(res.headers.get("link") ?? "")?.[1] ?? null;
+    }
+  } catch (e) {
+    // GitHub fails some large pages every time (a long run's jobs at 100 a page) yet serves smaller ones: start over smaller.
+    if (e instanceof GitHubError && e.status >= 500 && size / 2 >= MIN_PAGE) return allPages(path, pick, size / 2);
+    throw e;
   }
   return out;
 }
@@ -121,6 +147,10 @@ export interface GhJob {
   started_at: string | null;
   completed_at: string | null;
 }
+
+/** Whether jobs belong to the run's current attempt: a rerun keeps the run id, and an older attempt's jobs started before it. */
+export const ofCurrentAttempt = (jobs: GhJob[], run: GhRun): boolean =>
+  jobs.every((j) => !j.started_at || Date.parse(j.started_at) >= Date.parse(run.run_started_at));
 
 export async function listCiRuns(repo: string, since: string, extra = ""): Promise<GhRun[]> {
   const runs = await allPages(`repos/${repo}/actions/workflows/${CI_WORKFLOW_FILE}/runs?created=>=${since}${extra}`, (p) => (p as { workflow_runs: GhRun[] }).workflow_runs);

@@ -25,8 +25,8 @@ interface RepoRuns {
 
 /** What the server keeps between refreshes so each one only asks GitHub for what can have changed. */
 export interface GithubCache {
-  /** A finished run's jobs never change, so they are fetched once. */
-  jobs: Map<number, GhJob[]>;
+  /** A finished attempt's jobs never change, so they are fetched once per attempt; a rerun keeps the run id. */
+  jobs: Map<number, { attempt: number; jobs: GhJob[] }>;
   stats: { at: number; value: { medians: StageMedians; p90: StageMedians } } | null;
   /** Job graphs by history key. */
   workflows: Map<string, { at: number; value: WorkflowJob[] }>;
@@ -139,6 +139,15 @@ function hot(entry: RepoRuns | undefined, prs: GqlPr[], now: number): boolean {
   return entry.runs.some((r) => r.status !== "completed") || prs.some((g) => Date.parse(g.updatedAt) > entry.at) || now - entry.at >= QUIET_REPO_RUNS_MS;
 }
 
+/** A run's jobs, read once per finished attempt. */
+export async function cachedJobs(cache: Pick<GithubCache, "jobs">, r: GhRun, read: (repo: string, runId: number) => Promise<GhJob[]>): Promise<GhJob[]> {
+  const hit = cache.jobs.get(r.id);
+  if (hit?.attempt === r.run_attempt) return hit.jobs;
+  const jobs = await read(r.repo, r.id);
+  if (r.status === "completed") cache.jobs.set(r.id, { attempt: r.run_attempt, jobs });
+  return jobs;
+}
+
 export async function collectGithub(sinceMs: number, cache: GithubCache, progress: Progress): Promise<GithubData> {
   const started = Date.now();
   /** Owners and repositories that could not be read, or only in part; their last data stays on the board. */
@@ -148,13 +157,7 @@ export async function collectGithub(sinceMs: number, cache: GithubCache, progres
     return fallback();
   };
   const since = new Date(sinceMs).toISOString();
-  const jobsOf = async (r: GhRun): Promise<GhJob[]> => {
-    const hit = cache.jobs.get(r.id);
-    if (hit) return hit;
-    const jobs = await listJobs(r.repo, r.id);
-    if (r.status === "completed") cache.jobs.set(r.id, jobs);
-    return jobs;
-  };
+  const jobsOf = (r: GhRun) => cachedJobs(cache, r, listJobs);
   const fresh = <T,>(entry: { at: number; value: T } | null | undefined) => (entry && Date.now() - entry.at < SLOW_DATA_TTL_MS ? entry.value : null);
   const slow = <T,>(name: TextRef, entry: { at: number; value: T } | null, read: () => Promise<T>, store: (value: T) => void): Promise<T> => {
     const hit = fresh(entry);
@@ -250,7 +253,7 @@ export async function collectGithub(sinceMs: number, cache: GithubCache, progres
   };
   const [jobsList] = await Promise.all([
     progress.step(textRef("refresh.step.jobs"), async (note) => {
-      const known = runs.filter((r) => cache.jobs.has(r.id)).length;
+      const known = runs.filter((r) => cache.jobs.get(r.id)?.attempt === r.run_attempt).length;
       let done = 0;
       const tell = () => note(textRef("refresh.detail.jobs", { done, total: runs.length, cached: known }));
       tell();

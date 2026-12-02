@@ -1,18 +1,18 @@
-import { AlertCircleIcon, Comment01Icon, Layers01Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
+import { AlertCircleIcon, Comment01Icon, Folder01Icon, GitBranchIcon, Layers01Icon } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import type { CSSProperties } from "react";
 import { type Row, runningSpan } from "../lib/derive.ts";
 import type { Progress } from "../lib/flow.ts";
 import { useSnapshot } from "../lib/context.ts";
-import { agentAbsence, prStateLabel } from "../lib/explain.ts";
+import { agentAbsence, onThisMac, prStateLabel } from "../lib/explain.ts";
 import { t } from "../lib/i18n.ts";
 import { isTrainRepo, pipelineOf, repoShort } from "../lib/pipeline.ts";
 import { stackColor } from "../lib/stage.ts";
-import type { Span } from "../model.ts";
+import type { Pr, Span } from "../model.ts";
 import { formatClock, ms } from "../lib/time.ts";
 import { agentOnBranch } from "../lib/tools.ts";
 import { agentColor, agentFamily } from "../lib/agents.ts";
-import { branchHue, localChip } from "../lib/local-work.ts";
-import { PrStateIcon, RowStatusIcon, ToolIcon } from "./icons.tsx";
+import { branchHue, localChip, localChipPlace } from "../lib/local-work.ts";
+import { PlaceIcon, PrStateIcon, RowStatusIcon, ToolIcon } from "./icons.tsx";
 import { AgentFixingTip, AgentTip, EjectedTip, NoAgentTip, StackTip, StatusTip, ThreadsTip } from "./RowTips.tsx";
 import { Hint, Linked, PrLink, Truncate } from "./Text.tsx";
 import { runProgressSections } from "./run-progress.tsx";
@@ -104,13 +104,30 @@ function StackLine({ above, below }: { above: boolean; below: boolean }) {
   return <span className={`stack-line ${piece}`} aria-hidden="true" />;
 }
 
+/** Where a PR row has its number, a branch row names what holds the work: a worktree on this Mac, or a node's branch. */
+function BranchRef({ pr }: { pr: Pr }) {
+  const worktree = onThisMac(pr);
+  const path = pr.local?.worktree ?? "";
+  return (
+    <Hint content={<TextTip text={prStateLabel(pr)} />} className="pr-number branch-ref num">
+      {worktree ? <Folder01Icon size={13} /> : <GitBranchIcon size={13} />}
+      <span className="truncate">{t(worktree ? "rowlabel.worktree" : "rowlabel.branch", { name: worktree ? path.slice(path.lastIndexOf("/") + 1) : pr.branch })}</span>
+    </Hint>
+  );
+}
+
 export function RowLabel({ row, history, showState, agentGrouped = false, stackAbove, stackBelow }: Props) {
   const { pr, status, lead, stack } = row;
   const snap = useSnapshot();
-  const work = localChip(pr);
+  // A branch row says its state on the right, as a PR row does; the chip is for local work on a PR's row.
+  const work = pr.branchOnly ? null : localChip(pr);
+  const place = pr.branchOnly ? null : localChipPlace(pr);
+  // The local section holds rows in different states, so a branch row always says its own.
+  const stateShown = showState || pr.branchOnly;
   const local = pr.branchOnly ? pr.local : null;
   const localFacts = local ? [
     (local.unpushed ?? 0) > 0 && t("rowlabel.localCommits", { n: local.unpushed! }),
+    local.onlyHere != null && t("rowlabel.onlyHere", { n: local.onlyHere }),
     local.lastCommitAt && t("rowlabel.lastCommit", { at: formatClock(ms(local.lastCommitAt)) }),
     (local.uncommitted ?? 0) > 0 && t("local.uncommittedChip", { n: local.uncommitted! }),
   ].filter(Boolean).join(" · ") : "";
@@ -129,7 +146,7 @@ export function RowLabel({ row, history, showState, agentGrouped = false, stackA
           {pr.title}
         </Hint>
         {pr.branchOnly ? <span className="pr-number">{t("status.noOpenPr")}</span> : <PrLink repo={pr.repo} n={pr.number} className="pr-number" />}
-        {work && <span className="chip num"><span>{work}</span></span>}
+        {work && <span className={`chip num${place ? ` place-${place}` : ""}`} data-place={place ?? undefined}>{place && <PlaceIcon place={place} />}<span>{work}</span></span>}
         <Hint content={<StatusTip row={row} />} className={`history-fact tone-${status.tone}`}>
           {status.fact ?? status.text}
         </Hint>
@@ -152,8 +169,8 @@ export function RowLabel({ row, history, showState, agentGrouped = false, stackA
               <span>{repoShort(pr.repo)}</span>
             </Hint>
           )}
-          {!pr.branchOnly && <PrLink repo={pr.repo} n={pr.number} className="pr-number" bare />}
-          {work && <span className="chip num"><span>{work}</span></span>}
+          {pr.branchOnly ? <BranchRef pr={pr} /> : <PrLink repo={pr.repo} n={pr.number} className="pr-number" bare />}
+          {work && <span className={`chip num${place ? ` place-${place}` : ""}`} data-place={place ?? undefined}>{place && <PlaceIcon place={place} />}<span>{work}</span></span>}
           {localFacts && <Truncate className="local-facts num" text={localFacts} />}
           {!agentGrouped &&
             (lead ? (
@@ -174,6 +191,15 @@ export function RowLabel({ row, history, showState, agentGrouped = false, stackA
               <span className="num">{t("rowlabel.ejected", { n: row.ejections })}</span>
             </Hint>
           )}
+          {pr.foldedRuns?.length ? (
+            <Hint
+              content={<Tip title={t("rowlabel.foldedRunsTip")} facts={pr.foldedRuns.map((r) => [r.task, [r.branch, r.lastCommitAt && t("rowlabel.lastCommit", { at: formatClock(ms(r.lastCommitAt)) })].filter(Boolean).join(" · ")])} />}
+              className="chip place-pr folded"
+            >
+              <PlaceIcon place="pr" />
+              <span className="num">{t("rowlabel.foldedRuns", { n: pr.foldedRuns.length, task: pr.foldedRuns[0].task })}</span>
+            </Hint>
+          ) : null}
           {batchPrefix !== null && pr.branch.startsWith(batchPrefix) && (
             <Hint content={<TextTip text={t("rowlabel.batchPrTip")} />} className="chip">
               <span>{t("rowlabel.batchPr")}</span>
@@ -195,8 +221,8 @@ export function RowLabel({ row, history, showState, agentGrouped = false, stackA
           )}
         </div>
       </div>
-      {!pr.branchOnly && <div className="side">
-        {showState ? (
+      <div className="side">
+        {stateShown ? (
           <Hint content={<StatusTip row={row} />} className={`state tone-${status.tone}`}>
             <RowStatusIcon row={row} size={15} />
             {status.text}
@@ -208,8 +234,8 @@ export function RowLabel({ row, history, showState, agentGrouped = false, stackA
             </Hint>
           )
         )}
-        <StageDetail row={row} showState={showState} />
-      </div>}
+        <StageDetail row={row} showState={stateShown} />
+      </div>
     </div>
   );
 }

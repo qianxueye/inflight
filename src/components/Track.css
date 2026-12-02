@@ -116,6 +116,19 @@
   background: color-mix(in srgb, var(--committed) 16%, var(--rail));
   color: var(--committed);
 }
+/* Where git found the committed work: merged purple, open-PR green, or a neutral grey for a branch with no PR. */
+.seg-gap-main {
+  background: color-mix(in srgb, var(--pr-merged) 16%, var(--rail));
+  color: var(--pr-merged);
+}
+.seg-gap-pr {
+  background: color-mix(in srgb, var(--pr-open) 16%, var(--rail));
+  color: var(--pr-open);
+}
+.seg-gap-pushed {
+  background: color-mix(in srgb, var(--text-2) 16%, var(--rail));
+  color: var(--text);
+}
 /* Waiting on automation: the branch's own colour, the same hue its Codex rounds wear, solid where theirs is hatched. */
 .seg-gap-checks,
 .seg-gap-queue {

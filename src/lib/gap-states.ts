@@ -1,4 +1,5 @@
-import type { CodexRunState, Pr, Session, Span, Tool } from "../model.ts";
+import type { CodexRunState, Pr, Published, Session, Span, Tool } from "../model.ts";
+import { type CommitPlace, publishedTail } from "./local-work.ts";
 import { HOLD_REASONS, type Status } from "./derive.ts";
 import { t } from "./i18n.ts";
 import { AGENT_NAME, TOOL_NAME } from "./tools.ts";
@@ -6,7 +7,7 @@ import { formatSpan, ms } from "./time.ts";
 
 const GAP_MERGE_DISTANCE_MS = 90_000;
 
-type GapState = { start: number; end: number; label: string; why: string; kind?: "committed" | "checks" | "queue" | "agent"; tool?: Tool; session?: Session };
+type GapState = { start: number; end: number; label: string; why: string; kind?: CommitPlace | "checks" | "queue" | "agent"; tool?: Tool; session?: Session };
 type Neighbor = Pick<Span, "kind" | "outcome" | "handed"> | { kind: "wait" };
 type Gap = { start: number; end: number; prev?: Neighbor; next?: Neighbor };
 
@@ -73,9 +74,10 @@ function describeGap({ prev }: Gap, unresolvedThreads: number): Pick<GapState, "
 /** What the rail shows after a branch's last finished round, for every state a last round can end in. */
 type Tail = Pick<GapState, "label" | "why" | "kind">;
 /** `name` is the agent that ran the round; `by` is who the newest commit names, when it names anyone. */
-const LOCAL_TAIL: Record<Exclude<CodexRunState, "running" | "superseded">, (p: { name: string; by: string | null }) => Tail> = {
+const LOCAL_TAIL: Record<Exclude<CodexRunState, "running" | "superseded">, (p: { name: string; by: string | null; published?: Published | null }) => Tail> = {
   awaiting: ({ name }) => ({ label: t("gap.local.awaiting"), why: t("gap.local.awaitingWhy", { name }) }),
-  committed: ({ by }) => ({ label: t("gap.local.committed", { by }), why: t("gap.local.committedWhy", { by }), kind: "committed" }),
+  committed: ({ by, published }) =>
+    publishedTail(published) ?? { label: t("gap.local.committed", { by }), why: t("gap.local.committedWhy", { by }), kind: "committed" },
   none: ({ name }) => ({ label: t("gap.local.none"), why: t("gap.local.noneWhy", { name }) }),
   failed: ({ name }) => ({ label: t("gap.local.failed"), why: t("gap.local.failedWhy", { name }) }),
   ended: () => ({ label: t("gap.local.ended"), why: t("gap.local.endedWhy") }),
@@ -152,7 +154,7 @@ function localGaps(pr: Pr, now: number, sessions: Session[]): GapState[] {
     const commitAt = pr.local?.lastCommitAt ? ms(pr.local.lastCommitAt) : null;
     const split = run.state === "committed" && commitAt !== null && commitAt > start && commitAt < end ? commitAt : null;
     if (split !== null) gaps.push(...lessAgentWork(start, split, LOCAL_TAIL.awaiting({ name, by }), bursts));
-    gaps.push(...lessAgentWork(split ?? start, end, LOCAL_TAIL[run.state]({ name, by }), bursts));
+    gaps.push(...lessAgentWork(split ?? start, end, LOCAL_TAIL[run.state]({ name, by, published: pr.local?.published }), bursts));
   }
   return gaps;
 }

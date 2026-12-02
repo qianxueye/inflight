@@ -23,6 +23,7 @@ import type { StatusKind } from "../lib/derive.ts";
 import { prStateLabel } from "../lib/explain.ts";
 import { TOOL_NAME, workingTool } from "../lib/tools.ts";
 import type { Row, Tone } from "../lib/derive.ts";
+import { type CommitPlace, commitPlace } from "../lib/local-work.ts";
 import type { Pr, Tool } from "../model.ts";
 import "./icons.css";
 
@@ -49,6 +50,19 @@ const STATUS_ICON: Record<StatusKind, ComponentType<IconProps>> = {
   committed: PackageIcon,
   closed: CancelCircleIcon,
 };
+
+const PLACE_ICON: Record<CommitPlace, ComponentType<{ size?: number }>> = {
+  main: GitMergeIcon,
+  pr: GitPullRequestIcon,
+  pushed: CloudUploadIcon,
+  committed: PackageIcon,
+};
+
+/** The mark of where a committed branch's work is: merged, in a PR, pushed, or only on this machine. */
+export function PlaceIcon({ place, size = 13 }: { place: CommitPlace; size?: number }) {
+  const Icon = PLACE_ICON[place];
+  return <Icon size={size} />;
+}
 
 export function StatusIcon({ kind, size = 16 }: { kind: StatusKind; size?: number }) {
   const Icon = STATUS_ICON[kind];
@@ -115,6 +129,7 @@ const TONE_VAR: Record<Tone, string> = {
   queue: "var(--queue)",
   ship: "var(--ship)",
   committed: "var(--committed)",
+  merged: "var(--pr-merged)",
   muted: "var(--text-3)",
 };
 
@@ -132,5 +147,6 @@ export function rowTone(row: Row): string {
 /** A row's status icon; when an agent is working it is that agent's own mark. */
 export function RowStatusIcon({ row, size = 16 }: { row: Row; size?: number }) {
   const tool = row.status.kind === "working" ? workingTool(row.sessions, row.pr.branchKey, row.pr.local) : null;
-  return tool ? <ToolIcon tool={tool} size={size} /> : <StatusIcon kind={row.status.kind} size={size} />;
+  if (tool) return <ToolIcon tool={tool} size={size} />;
+  return row.status.kind === "committed" ? <PlaceIcon place={commitPlace(row.pr.local?.published)} size={size} /> : <StatusIcon kind={row.status.kind} size={size} />;
 }

@@ -1,6 +1,7 @@
 import type { Pr, Session, StageKind } from "../model.ts";
 import { BOARD_PIPELINE, branchOfKey, isTrainRepo, pipelineOf } from "./pipeline.ts";
 import { type SectionKey, type Status, trainReason } from "./derive.ts";
+import { publishedTail } from "./local-work.ts";
 import { t } from "./i18n.ts";
 import { landsWith, merged } from "./stage.ts";
 
@@ -118,7 +119,7 @@ export function statusMeaning(status: Status, pr: Pr): string {
     case "open":
       return t("explain.status.open");
     case "committed":
-      return t("gap.local.committedWhy", { by: pr.local?.lastCommitBy ?? null });
+      return publishedTail(pr.local?.published)?.why ?? t("gap.local.committedWhy", { by: pr.local?.lastCommitBy ?? null });
   }
 }
 
@@ -135,8 +136,17 @@ export function waitingOn(status: Status, agentOn: boolean, pr: Pr): string | nu
 export const stagePhrase = (kind: StageKind): string =>
   kind === "verify" ? t(BOARD_PIPELINE.deployAfterMerge ? "explain.stage.verify.main" : "explain.stage.verify.release") : t(`explain.stage.${kind}`);
 
+/** Where a branch row's branch lives: a worktree on this Mac, or only a node's run. */
+export const onThisMac = (pr: Pr): boolean => pr.local?.worktree.startsWith("/") ?? false;
+
+function branchLabel(pr: Pr): string {
+  if (onThisMac(pr)) return t("explain.pr.worktree", { path: pr.local!.worktree });
+  const host = pr.local?.worktree.split(":")[0];
+  return host ? t("explain.pr.nodeBranch", { host }) : t("explain.pr.branch");
+}
+
 export const prStateLabel = (pr: Pr): string =>
-  t(pr.branchOnly ? "explain.pr.branch" : pr.state === "open" ? (pr.isDraft ? "explain.pr.draft" : "explain.pr.open") : pr.state === "merged" ? "explain.pr.merged" : "explain.pr.closed");
+  pr.branchOnly ? branchLabel(pr) : t(pr.state === "open" ? (pr.isDraft ? "explain.pr.draft" : "explain.pr.open") : pr.state === "merged" ? "explain.pr.merged" : "explain.pr.closed");
 
 /** Why nobody is fixing a failing PR, said so it never contradicts the agent chip beside it. */
 export function agentAbsence(lead: Session | undefined, pr: Pr): { short: string; detail: string } {

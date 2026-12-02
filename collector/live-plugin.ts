@@ -10,11 +10,12 @@ import type { RefreshState, RefreshTrigger, Snapshot } from "../src/model.ts";
 import { GITHUB_POLL_MS, HEARTBEAT_MS } from "../src/lib/freshness.ts";
 import { emptyLog, type EstimateLog } from "./accuracy.ts";
 import { assemble, type GithubData, type LocalData } from "./assemble.ts";
-import type { GhJob, GhRun } from "./github.ts";
+import { ofCurrentAttempt, type GhJob, type GhRun } from "./github.ts";
 import { collectGithub, emptyCache } from "./github-state.ts";
 import { appEnv, headerToken } from "./auth.ts";
 import { trackProgress } from "./refresh-progress.ts";
-import { CI_WORKFLOW_FILE } from "../src/lib/pipeline.ts";
+import { CI_WORKFLOW_FILE, WATCHED_OWNERS } from "../src/lib/pipeline.ts";
+import { applyCloudEvent, CLOUD_BODY_MAX, parseCloudEvent, pruneCloud, withCloud, type CloudEvent, type CloudRecord } from "./cloud.ts";
 
 const WINDOW_HOURS = 30;
 /** PR, queue and review events need a re-read; one per burst keeps API use to a handful of calls. */
@@ -44,6 +45,7 @@ interface SavedState {
   github: GithubData | null;
   local: LocalData | null;
   estimates?: EstimateLog;
+  cloud?: CloudRecord[];
 }
 
 function loadState(): SavedState {
@@ -74,15 +76,27 @@ function webhookListener(handler: Handler): void {
   shared.inflightHooks.handler = handler;
 }
 
+/** Cloud sessions' hooks post here; the only route on its own port, so an ingress for it can reach nothing else. */
+const CLOUD_PORT = Number(process.env.INFLIGHT_CLOUD_PORT ?? 5199);
+const cloudShared = globalThis as typeof globalThis & { inflightCloud?: { server: Server; handler: Handler } };
+function cloudListener(handler: Handler): void {
+  if (!cloudShared.inflightCloud) {
+    const holder: { server: Server; handler: Handler } = { server: createServer((req, res) => holder.handler(req, res)), handler };
+    holder.server.listen(CLOUD_PORT, "127.0.0.1");
+    cloudShared.inflightCloud = holder;
+  }
+  cloudShared.inflightCloud.handler = handler;
+}
+
 const EMPTY_LOCAL: LocalData = { collectedAt: new Date(0).toISOString(), sessions: [], branchesBySession: {}, prsBySession: {}, localEvents: [], branches: {}, train: null, owner: null, demo: null, images: null };
 
-function readBody(req: IncomingMessage): Promise<Buffer> {
+function readBody(req: IncomingMessage, max = MAX_BODY_BYTES): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     req.on("data", (c: Buffer) => {
       size += c.length;
-      if (size > MAX_BODY_BYTES) reject(new Error("body too large"));
+      if (size > max) reject(new Error("body too large"));
       else chunks.push(c);
     });
     req.on("end", () => resolve(Buffer.concat(chunks)));
@@ -125,11 +139,16 @@ export function livePlugin(): Plugin {
   const secret = process.env.INFLIGHT_WEBHOOK_SECRET;
   // Set where the board runs off the Mac: uploads then prove the secret instead of coming from this Mac.
   const uploadSecret = process.env.INFLIGHT_UPLOAD_SECRET ? headerToken("INFLIGHT_UPLOAD_SECRET", process.env.INFLIGHT_UPLOAD_SECRET) : undefined;
+  // Unset: no cloud route at all. Never the upload secret, which also admits whole uploads.
+  const cloudSecret = process.env.INFLIGHT_CLOUD_SECRET ? headerToken("INFLIGHT_CLOUD_SECRET", process.env.INFLIGHT_CLOUD_SECRET) : undefined;
   const cache = emptyCache();
   const saved = loadState();
-  // Finished runs' jobs never change: seed the cache from the saved state so a restart re-fetches only live runs.
-  for (const r of saved.github?.runs ?? []) if (r.status === "completed" && saved.github!.jobsByRun[r.id]) cache.jobs.set(r.id, saved.github!.jobsByRun[r.id]);
-  for (const r of saved.github?.releases ?? []) if (r.end && saved.github!.jobsByRun[r.runId]) cache.jobs.set(r.runId, saved.github!.jobsByRun[r.runId]);
+  // Finished runs' jobs never change: seed the cache from the saved state so a restart re-fetches only live runs. The
+  // saved jobs carry no attempt, so jobs from before a rerun are left out; release runs carry none either and are re-read.
+  for (const r of saved.github?.runs ?? []) {
+    const jobs = saved.github!.jobsByRun[r.id];
+    if (r.status === "completed" && jobs && ofCurrentAttempt(jobs, r)) cache.jobs.set(r.id, { attempt: r.run_attempt, jobs });
+  }
   // Saved before PRs had a repository: nothing in it can be keyed, so the first refresh starts over.
   let github: GithubData | null = saved.github?.workflows && saved.github.gql.every((g) => g.repository) ? saved.github : null;
   // State saved before fetchedAt existed: its age is unknown, so it reads as behind until the first refresh lands.
@@ -158,6 +177,8 @@ export function livePlugin(): Plugin {
   // Saved before the Mac read images: none known until its next upload.
   local.images ??= null;
   const estimates: EstimateLog = saved.estimates ?? emptyLog();
+  // Saved before cloud sessions were held: none known until their next event.
+  const cloud = new Map((saved.cloud ?? []).map((r) => [r.id, r] as const));
   let githubError: string | null = null;
   let broadcast: NodeJS.Timeout | undefined;
   let snapshot: Snapshot | null = null;
@@ -181,13 +202,13 @@ export function livePlugin(): Plugin {
 
   const publish = () => {
     if (!github) return;
-    snapshot = assemble(github, local, githubError, estimates);
+    snapshot = assemble(github, withCloud(local, cloud, Date.now()), githubError, estimates);
     // Serialized once per change, not once per request: every board that opens or reloads reads the same ~1 MB.
     snapshotBody = JSON.stringify(snapshot);
     snapshotGzip = gzipSync(snapshotBody);
     if (Date.now() - lastSave > SAVE_EVERY_MS) {
       lastSave = Date.now();
-      saveState({ github, local, estimates });
+      saveState({ github, local, estimates, cloud: [...cloud.values()] });
     }
     broadcast ??= setTimeout(() => {
       broadcast = undefined;
@@ -238,10 +259,13 @@ export function livePlugin(): Plugin {
   const applyEvent = (event: string, payload: Record<string, unknown>): boolean => {
     if (!github) return false;
     if (event === "workflow_job") {
-      const job = payload.workflow_job as (GhJob & { run_id: number }) | undefined;
+      const job = payload.workflow_job as (GhJob & { run_id: number; run_attempt: number }) | undefined;
       const run = job && github.runs.find((r) => r.id === job.run_id);
-      if (!job || !run) return false;
-      const jobs = github.jobsByRun[run.id] ?? [];
+      if (!job || !run || job.run_attempt < run.run_attempt) return false;
+      // A rerun's first job can come before its run event: the older attempt's jobs go, so lanes never mix attempts.
+      const rerun = job.run_attempt > run.run_attempt;
+      if (rerun) github.runs = github.runs.map((r) => (r === run ? { ...r, run_attempt: job.run_attempt } : r));
+      const jobs = rerun ? [] : (github.jobsByRun[run.id] ?? []);
       const slim: GhJob = { name: job.name, html_url: job.html_url, status: job.status, conclusion: job.conclusion, started_at: job.started_at, completed_at: job.completed_at };
       const i = jobs.findIndex((j) => j.html_url === job.html_url);
       github.jobsByRun[run.id] = i >= 0 ? jobs.with(i, slim) : [...jobs, slim];
@@ -253,7 +277,9 @@ export function livePlugin(): Plugin {
       const i = github.runs.findIndex((r) => r.id === run.id);
       if (i < 0) return false;
       const known = github.runs[i];
-      github.runs[i] = { ...known, status: run.status, conclusion: run.conclusion, updated_at: run.updated_at, run_started_at: run.run_started_at, run_attempt: run.run_attempt };
+      if (run.run_attempt < known.run_attempt) return false;
+      if (run.run_attempt > known.run_attempt) github.jobsByRun[run.id] = [];
+      github.runs[i] ={ ...known, status: run.status, conclusion: run.conclusion, updated_at: run.updated_at, run_started_at: run.run_started_at, run_attempt: run.run_attempt };
       return run.status !== "completed";
     }
     return false;
@@ -273,12 +299,33 @@ export function livePlugin(): Plugin {
     return json(res, 202, { event, patched });
   };
 
+  const onCloud = async (req: IncomingMessage, res: ServerResponse) => {
+    if (req.method !== "POST" || req.url?.split("?")[0] !== "/api/cloud-agent") return json(res, 404, { error: "not found" });
+    if (!cloudSecret || !bearerOk(cloudSecret, req.headers.authorization)) {
+      // Whether the header arrived tells a proxy that adds no key from a wrong key; the value is never logged.
+      console.error(`[inflight] cloud event refused: ${req.headers.authorization ? "wrong" : "no"} authorization header`);
+      return json(res, 401, { error: "cloud events need the cloud secret" });
+    }
+    let event: CloudEvent | null = null;
+    try {
+      event = parseCloudEvent(JSON.parse((await readBody(req, CLOUD_BODY_MAX)).toString("utf8")), (owner) => WATCHED_OWNERS.some((w) => w.login === owner.toLowerCase()));
+    } catch {
+      // Too large or not JSON: refused below like a malformed event.
+    }
+    if (!event) return json(res, 422, { error: "not a cloud event for a watched repository" });
+    applyCloudEvent(cloud, event, Date.now());
+    pruneCloud(cloud, Date.now() - WINDOW_HOURS * 3600_000);
+    publish();
+    return json(res, 202, { ok: true });
+  };
+
   /** The live board's endpoints and background work, the same on the dev server and on the production preview. */
   const attach = (server: { middlewares: Connect.Server; httpServer: Server | Http2SecureServer | null }) => {
       // Off the Mac, behind a local proxy every client looks like this Mac: only the secret can admit uploads.
       if (appEnv() && !uploadSecret) throw new Error("INFLIGHT_UPLOAD_SECRET is not set: a board in App mode (INFLIGHT_APP_ID) needs it for uploads");
       publish();
       void refreshGithub("startup");
+      if (cloudSecret) cloudListener((req, res) => void onCloud(req, res).catch((e: unknown) => json(res, 500, { error: String(e) })));
       if (secret) webhookListener((req, res) => {
         if (req.method === "POST" && req.url?.split("?")[0] === "/api/github")
           onWebhook(req, res).catch((e: unknown) => json(res, 500, { error: String(e) }));

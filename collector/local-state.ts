@@ -5,7 +5,7 @@ import { demoState } from "./demo.ts";
 import { imageState } from "./images.ts";
 import { pool } from "./github.ts";
 import type { BranchKey, LocalBranch } from "../src/model.ts";
-import { branchKey, TRAIN_REPO } from "../src/lib/pipeline.ts";
+import { branchKey, branchOfKey, repoId, TRAIN_REPO } from "../src/lib/pipeline.ts";
 import { agentCommands, commandsIn, localBranch, nodeBranch, repoMap, standIn } from "./local.ts";
 import { collectSessions } from "./sessions.ts";
 import { ownerDecisions } from "./owner.ts";
@@ -58,7 +58,8 @@ export async function collectLocal(sinceMs: number, branches: BranchKey[] | null
   for (const path of candidateCache.keys()) if (!wanted.has(path)) candidateCache.delete(path);
   const states = await pool([...wanted], 4, async ([path, wt]) => {
     const views = byWorktree.get(path) ?? [];
-    const signature = JSON.stringify([wt.branch, wt.defaultBranch, views.map(({ run, state, end, etaSeconds }) =>
+    const open = (branches ?? []).filter((k) => k.startsWith(`${repoId(wt.repo)}:`)).map(branchOfKey);
+    const signature = JSON.stringify([wt.branch, wt.defaultBranch, open, views.map(({ run, state, end, etaSeconds }) =>
       [run.task, run.started, run.state, run.model, run.effort, state, state === "running" ? null : end, run.base, run.changed_files, run.host, etaSeconds])]);
     const hit = candidateCache.get(path);
     const ttl = views[0]?.state === "running" || hit?.state.run?.state === "awaiting" ? ACTIVE_TTL_MS : CANDIDATE_TTL_MS;
@@ -66,7 +67,7 @@ export async function collectLocal(sinceMs: number, branches: BranchKey[] | null
       return [path, { ...hit.state, agentCommands: commandsIn(wt.path, running) }] as const;
     let read = reading.get(path);
     if (!read && reading.size < MAX_READS) {
-      read = localBranch({ ...wt, branch: wt.branch! }, running, views)
+      read = localBranch({ ...wt, branch: wt.branch! }, running, views, open)
         .then((state) => {
           candidateCache.set(path, { at: Date.now(), signature, state });
           return state;

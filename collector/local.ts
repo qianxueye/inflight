@@ -1,10 +1,10 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import { promisify } from "node:util";
-import type { AgentCommand, BranchKey, CodexRunState, LocalBranch } from "../src/model.ts";
+import type { AgentCommand, BranchKey, CodexRunState, LocalBranch, Published } from "../src/model.ts";
 import { branchKey, WATCHED_OWNERS } from "../src/lib/pipeline.ts";
 import { historicalRunState, type CodexRun, type CodexRunView } from "./codex.ts";
 import { pool } from "./github.ts";
@@ -197,8 +197,78 @@ async function commitsSinceRun(path: string, run: CodexRun): Promise<boolean | n
   return commits.code === 0 ? commits.out.split("\n").some((timestamp) => timestamp !== "" && Number(timestamp) * 1000 >= since) : null;
 }
 
+/** Remote branches listed at most for one commit; enough to find the PR that carries it. Plain configuration. */
+const MAX_CONTAINING = 50;
+
+/** Where HEAD's commit already is: inside the default branch, inside some remote branches, or only on this machine. */
+async function publishedHead(path: string, master: string | null): Promise<Published | null> {
+  if (!master) return null;
+  const inMain = await git(path, ["merge-base", "--is-ancestor", "HEAD", master]);
+  if (inMain.code === 0) return { where: "main" };
+  if (inMain.code !== 1) return null;
+  const refs = await git(path, ["for-each-ref", "--contains", "HEAD", "--format=%(refname:short)", "refs/remotes/origin/"]);
+  if (refs.code !== 0) return null;
+  const branches = refs.out.split("\n").filter((r) => r.startsWith("origin/") && r !== "origin/HEAD").map((r) => r.slice("origin/".length));
+  return branches.length ? { where: "pushed", branches: branches.slice(0, MAX_CONTAINING) } : { where: "local" };
+}
+
+/** Each non-merge commit's `git patch-id --stable` over a range, by commit; null when git failed. */
+export async function patchIds(path: string, range: string): Promise<Map<string, string> | null> {
+  const log = spawn("git", ["--no-optional-locks", "-C", path, "log", "--no-merges", "-p", "--format=commit %H", range, "--"], { stdio: ["ignore", "pipe", "ignore"] });
+  const ids = spawn("git", ["-C", path, "patch-id", "--stable"], { stdio: ["pipe", "pipe", "ignore"] });
+  log.stdout.pipe(ids.stdin);
+  let out = "";
+  ids.stdout.setEncoding("utf8").on("data", (d: string) => (out += d));
+  const exit = (p: ReturnType<typeof spawn>) => new Promise<number | null>((r) => p.on("error", () => r(-1)).on("close", (code) => r(code)));
+  const [a, b] = await Promise.all([exit(log), exit(ids)]);
+  if (a !== 0 || b !== 0) return null;
+  return new Map(out.split("\n").flatMap((line) => {
+    const [id, commit] = line.split(" ");
+    return id && commit ? [[commit, id] as const] : [];
+  }));
+}
+
+/** Patch ids of an open PR branch's commits beyond main, by the branch tip: a tip rarely moves and a big PR takes seconds. */
+const tipPatches = new Map<string, Promise<Set<string> | null>>();
+const TIP_PATCHES_KEPT = 300;
+
+async function branchPatches(path: string, master: string, branch: string): Promise<Set<string> | null> {
+  const tip = await git(path, ["rev-parse", "--verify", "--quiet", "--end-of-options", `origin/${branch}^{commit}`]);
+  if (tip.code !== 0) return null;
+  let read = tipPatches.get(tip.out);
+  if (!read) {
+    read = patchIds(path, `${master}..${tip.out}`).then((ids) => (ids ? new Set(ids.values()) : null));
+    tipPatches.set(tip.out, read);
+    if (tipPatches.size > TIP_PATCHES_KEPT) tipPatches.delete(tipPatches.keys().next().value!);
+  }
+  return read;
+}
+
+/**
+ * HEAD's own commits matched by patch content: whether main has an equal patch for each, which open PR branches carry
+ * all the rest, and how many have an equal patch nowhere. A cherry-picked commit is the same work under another id.
+ */
+async function copiesOf(path: string, master: string, openBranches: string[]): Promise<{ commits: number; unmatched: number; allInMain: boolean; carriers: string[] } | null> {
+  const own = await patchIds(path, `${master}..HEAD`);
+  if (!own?.size) return null;
+  const cherry = await git(path, ["cherry", master, "HEAD"]);
+  if (cherry.code !== 0) return null;
+  const inMain = new Set(cherry.out.split("\n").flatMap((l) => (l.startsWith("- ") ? [l.slice(2)] : [])));
+  const sets = await pool(openBranches, 4, async (b) => [b, await branchPatches(path, master, b)] as const);
+  let unmatched = 0;
+  let carriers = sets.flatMap(([b, s]) => (s ? [b] : []));
+  for (const [commit, id] of own) {
+    if (inMain.has(commit)) continue;
+    const holders = sets.flatMap(([b, s]) => (s?.has(id) ? [b] : []));
+    if (!holders.length) unmatched++;
+    carriers = carriers.filter((b) => holders.includes(b));
+  }
+  const allInMain = [...own.keys()].every((c) => inMain.has(c));
+  return { commits: own.size, unmatched, allInMain, carriers: allInMain ? [] : carriers };
+}
+
 /** What the branch looks like compared with what CI and the default branch have seen, with its newest runs first as input. */
-export async function localBranch(wt: Worktree & { branch: string }, running: Map<string, AgentCommand[]>, views: CodexRunView[] = []): Promise<LocalBranch> {
+export async function localBranch(wt: Worktree & { branch: string }, running: Map<string, AgentCommand[]>, views: CodexRunView[] = [], openBranches: string[] = []): Promise<LocalBranch> {
   const { path, branch } = wt;
   const latest = views[0];
   const upstream = `origin/${branch}`;
@@ -206,7 +276,7 @@ export async function localBranch(wt: Worktree & { branch: string }, running: Ma
   const MASTER = wt.defaultBranch ? `origin/${wt.defaultBranch}` : null;
   const unknown = Promise.resolve({ out: "", code: 128 });
   const hasUpstream = (await git(path, ["rev-parse", "--verify", "--quiet", upstream])).code === 0;
-  const [ahead, dirty, behind, merge, own, head, committed] = await Promise.all([
+  const [ahead, dirty, behind, merge, own, head, committed, published] = await Promise.all([
     hasUpstream ? git(path, ["rev-list", "--count", `${upstream}..HEAD`]) : Promise.resolve({ out: "", code: 1 }),
     git(path, ["status", "--porcelain"]),
     MASTER ? git(path, ["rev-list", "--count", `HEAD..${MASTER}`]) : unknown,
@@ -214,6 +284,7 @@ export async function localBranch(wt: Worktree & { branch: string }, running: Ma
     MASTER ? git(path, ["rev-list", "--count", `${MASTER}..HEAD`]) : unknown,
     git(path, ["log", "-1", "--format=%ct%n%(trailers:key=Co-Authored-By,valueonly)", "HEAD", "--"]),
     latest?.state === "none" && latest.run.state === "done" ? commitsSinceRun(path, latest.run) : null,
+    publishedHead(path, MASTER),
   ]);
   // merge-tree prints the tree id first, then one conflicted path per line.
   const conflicts = merge.code === 1 ? merge.out.split("\n").slice(1).filter(Boolean) : [];
@@ -226,6 +297,15 @@ export async function localBranch(wt: Worktree & { branch: string }, running: Ma
     else if (latest.run.host && (latest.run.changed_files ?? 0) > 0) state = "output-not-in-worktree";
   }
   if (latest?.worktree && !existsSync(path)) state = "gone";
+  // Work that reached main or a PR as a cherry-pick has other commit ids: matched by patch, it is as much there.
+  let where = published;
+  let onlyHere: number | null = null;
+  if (MASTER && state === "committed" && (published?.where === "local" || published?.where === "pushed")) {
+    const copies = await copiesOf(path, MASTER, openBranches.filter((b) => b !== branch));
+    if (copies?.allInMain) where = { where: "main" };
+    else if (copies?.carriers.length) where = { where: "pushed", branches: copies.carriers };
+    else if (copies && copies.unmatched < copies.commits) onlyHere = copies.unmatched;
+  }
   return {
     repo: wt.repo,
     branch,
@@ -233,6 +313,8 @@ export async function localBranch(wt: Worktree & { branch: string }, running: Ma
     worktree: path,
     agentCommands: commandsIn(path, running),
     unpushed: ahead.code === 0 ? Number(ahead.out) : null,
+    published: where,
+    onlyHere,
     uncommitted,
     lastCommitAt: head.code === 0 && head.out ? new Date(Number(head.out.split("\n")[0]) * 1000).toISOString() : null,
     lastCommitBy: head.code === 0 ? head.out.split("\n")[1]?.replace(/<[^>]*>/, "").trim() || null : null,

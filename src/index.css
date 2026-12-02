@@ -155,6 +155,9 @@ a {
 .tone-committed {
   color: var(--committed);
 }
+.tone-merged {
+  color: var(--pr-merged);
+}
 .tone-muted {
   color: var(--text-3);
 }

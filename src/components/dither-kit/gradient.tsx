@@ -59,10 +59,16 @@ function paintGradient(
 ): void {
   const ctx = canvas.getContext("2d")
   if (!ctx || width <= 0 || height <= 0) return
-  const cols = Math.min(MAX_COLS, Math.max(4, Math.round(width / spec.cell)))
-  const rows = Math.min(MAX_ROWS, Math.max(4, Math.round(height / spec.cell)))
-  canvas.width = cols
-  canvas.height = rows
+  // Local change: paint at device resolution with each cell a whole number of device pixels. A cells-sized canvas
+  // stretched to a box that is not a whole number of cells gives rows of uneven height, which read as stripes.
+  const dpr = window.devicePixelRatio || 1
+  const cellPx = Math.max(1, Math.round(spec.cell * dpr))
+  const pxW = Math.max(1, Math.round(width * dpr))
+  const pxH = Math.max(1, Math.round(height * dpr))
+  const cols = Math.min(MAX_COLS, Math.ceil(pxW / cellPx))
+  const rows = Math.min(MAX_ROWS, Math.ceil(pxH / cellPx))
+  canvas.width = pxW
+  canvas.height = pxH
 
   const fromFill = spec.from
   const toFill = spec.to === "transparent" ? null : spec.to
@@ -84,22 +90,22 @@ function paintGradient(
       if (toFill) {
         // Two-tone: every cell is painted, the dither decides which colour.
         ctx.fillStyle = rgb(lit ? fromFill : toFill, 1, o)
-        ctx.fillRect(x, y, 1, 1)
+        ctx.fillRect(x * cellPx, y * cellPx, cellPx, cellPx)
       } else {
         // Dissolve to transparent: lit cells carry the ramp, off cells keep a
         // faint tint that also fades out, so the falloff reads smooth.
         const alpha = spec.crisp ? (lit ? o : 0) : (lit ? 0.35 + 0.65 * density : 0.12 * density) * o
         if (alpha <= 0.004) continue
         ctx.fillStyle = rgb(fromFill, 1, alpha)
-        ctx.fillRect(x, y, 1, 1)
+        ctx.fillRect(x * cellPx, y * cellPx, cellPx, cellPx)
       }
     }
   }
 
   const bloomCtx = bloomCanvas?.getContext("2d") ?? null
   if (bloomCanvas && bloomCtx) {
-    bloomCanvas.width = cols
-    bloomCanvas.height = rows
+    bloomCanvas.width = pxW
+    bloomCanvas.height = pxH
     bloomCtx.drawImage(canvas, 0, 0)
   }
 }

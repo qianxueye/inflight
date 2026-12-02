@@ -18,6 +18,8 @@ process.env.INFLIGHT_API_LOG = `${OUT}/meter.jsonl`;
 process.env.INFLIGHT_STATE = `${OUT}/state.json`;
 process.env.INFLIGHT_TRAIN_REPO = "acme/engine";
 process.env.INFLIGHT_ORGS = "Example-Labs, Sample-Tools";
+process.env.INFLIGHT_CLOUD_SECRET = "cl0ud-key";
+process.env.INFLIGHT_CLOUD_PORT = String(52000 + (process.pid % 1000));
 delete process.env.GITHUB_TOKEN;
 delete process.env.INFLIGHT_WEBHOOK_SECRET;
 
@@ -40,6 +42,7 @@ const mints: Record<string, number> = {};
 const jwts: string[] = [];
 const seen: Array<{ path: string; owner: string | null; tokenOwner: string | null }> = [];
 let failNextTools401 = scenario === "all";
+let flakyCalls = 0;
 const realFetch = globalThis.fetch;
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64");
 
@@ -111,6 +114,9 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   }
   if (path === "repositories/123/actions/workflows/9/runs") return jsonRes(200, { workflow_runs: [] });
   if (path.endsWith("/contents/.github/workflows/gate-verification.yml")) return jsonRes(200, { content: b64("x").slice(0, 0) + Buffer.from("jobs:\n  a:\n    name: A\n").toString("base64") });
+  if (path === "repos/acme/flaky") return ++flakyCalls === 1 ? jsonRes(502, { message: "Bad Gateway" }) : jsonRes(200, { ok: true });
+  if (path === "repos/acme/a/actions/runs/77/jobs")
+    return u.searchParams.get("per_page") === "100" ? jsonRes(502, { message: "Server Error" }) : jsonRes(200, { jobs: [{ name: "big" }] });
   if (/\/actions\/runs\/\d+\/jobs$/.test(path)) return jsonRes(200, { jobs: [] });
   if (/\/actions\/runs$/.test(path)) return jsonRes(200, { workflow_runs: [] });
   if (path === "repos/acme/engine/actions/workflows/release.yml/runs")
@@ -145,6 +151,10 @@ if (scenario === "all") {
   check(mints["sample-tools"] === 2, `401 renews once: sample-tools minted ${mints["sample-tools"]} tokens`);
   for (const o of ["acme", "Example-Labs", "Sample-Tools"]) await gh.searchPrs(o, `is:pr is:open ${o === "acme" ? "user" : "org"}:${o}`);
   check(jwts.length > 0 && jwts.every((j) => j.startsWith("eyJ")), `JWT verified with the public key and claims right (${jwts.length} App calls)`);
+  const flaky = await gh.getJson<{ ok: boolean }>("repos/acme/flaky");
+  check(flaky.ok && flakyCalls === 2, `a single GitHub 502 is retried, not reported (${flakyCalls} calls)`);
+  const big = await gh.listJobs("acme/a", 77);
+  check(big.length === 1 && big[0].name === "big", "a jobs list GitHub fails at 100 a page is read at 50");
 }
 if (scenario === "missing") {
   const r = await Promise.allSettled([gh.getJson("repos/acme/a"), gh.getJson("repos/Example-Labs/b"), gh.getJson("repos/Sample-Tools/c")]);
@@ -199,6 +209,16 @@ if (scenario === "oldstate") {
   check((await post({})).status === 403, "upload without a bearer: 403");
   const gz = await realFetch(`${a.base}/api/local`, { method: "POST", headers: { "content-type": "application/json", "content-encoding": "gzip", authorization: "Bearer s3cret-upload" }, body: gzipSync(local(images)) });
   check(gz.status === 200, `a gzip upload is read: ${gz.status}`);
+  const cloudPost = (auth: string | null, repo = "acme/engine") => realFetch(`http://127.0.0.1:${process.env.INFLIGHT_CLOUD_PORT}/api/cloud-agent`, {
+    method: "POST", headers: { "content-type": "application/json", ...(auth ? { authorization: auth } : {}) },
+    body: JSON.stringify({ event: "prompt", session: "cs-9", repo, branch: "feature" }),
+  }).then((r) => r.status);
+  check((await cloudPost(null)) === 401 && (await cloudPost("Bearer wrong")) === 401 && (await cloudPost("Bearer s3cret-upload")) === 401, "a cloud event without the cloud secret is refused, the upload secret included");
+  check((await cloudPost("Bearer cl0ud-key", "stranger/x")) === 422, "a cloud event for an unwatched owner is refused");
+  check((await cloudPost("Bearer cl0ud-key")) === 202, "a cloud event with the cloud secret is taken");
+  const sc = (await (await realFetch(`${a.base}/snapshot.json`)).json()) as Snapshot;
+  check(sc.sessions.some((x) => x.id === "cloud:cs-9" && x.state === "running"), "the cloud session is on the board");
+  check((await realFetch(`http://127.0.0.1:${process.env.INFLIGHT_CLOUD_PORT}/snapshot.json`)).status === 404, "the cloud port serves nothing else");
   const s2 = (await (await realFetch(`${a.base}/snapshot.json`)).json()) as Snapshot;
   const build = s2.registry.builds["c".repeat(40)]?.[0];
   check(build?.digest === images.versions[0].digest && build?.sizeBytes === 12345, `uploaded images join the release: ${JSON.stringify(build && { digest: build.digest.slice(0, 15), size: build.sizeBytes })}`);

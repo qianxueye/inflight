@@ -115,6 +115,9 @@ export interface LocalRun {
   state: CodexRunState;
 }
 
+/** Where a local HEAD commit is: in the default branch, in an open PR's branch, on another remote branch, or only here. */
+export type Published = { where: "main" } | { where: "pr"; pr: number } | { where: "pushed"; branches: string[] } | { where: "local" };
+
 export interface LocalBranch {
   /** The repository as the checkout's origin names it. */
   repo: string;
@@ -129,6 +132,13 @@ export interface LocalBranch {
   agentCommands: AgentCommand[];
   /** Commits on this machine CI has not seen; null when the branch was never pushed. */
   unpushed: number | null;
+  /**
+   * Where HEAD's commit is beyond this machine, read from git, so work pushed under another branch name is not taken
+   * for unpushed. Null or absent when git could not tell.
+   */
+  published?: Published | null;
+  /** When some of the branch's own commits have an equal patch in main or an open PR: how many have one nowhere. */
+  onlyHere?: number | null;
   /** Null when git could not tell. */
   uncommitted: number | null;
   lastCommitAt: string | null;
@@ -268,6 +278,13 @@ export type TrainStatus =
   | { state: "none" }
   | { state: "unknown"; why: string };
 
+/** A committed local round folded into the PR that carries its work. */
+export interface FoldedRun {
+  task: string;
+  branch: string;
+  lastCommitAt: string | null;
+}
+
 export interface Pr {
   key: PrKey;
   rowKey: BranchKey | PrKey;
@@ -316,6 +333,8 @@ export interface Pr {
   demo: DemoStatus | null;
   /** Present when an agent worktree on this machine has the branch checked out. */
   local: LocalBranch | null;
+  /** Local rounds on other branches whose committed work this open PR's branch already carries; their rows fold in here. */
+  foldedRuns?: FoldedRun[];
   /** The master run that shipped this PR, and the other PRs it shipped with. */
   shippedBy: { runId: number; sha: string; url: string; withPrs: PrKey[]; outcome: Outcome } | null;
 }

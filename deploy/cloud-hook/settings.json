@@ -1,0 +1,92 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" = true ] && [ -n \"$INFLIGHT_CLOUD_URL\" ] && node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/inflight-cloud-hook.mjs session-start; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" = true ] && [ -n \"$INFLIGHT_CLOUD_URL\" ] && node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/inflight-cloud-hook.mjs prompt; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" = true ] && [ -n \"$INFLIGHT_CLOUD_URL\" ] && node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/inflight-cloud-hook.mjs tool; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" = true ] && [ -n \"$INFLIGHT_CLOUD_URL\" ] && node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/inflight-cloud-hook.mjs tool; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" = true ] && [ -n \"$INFLIGHT_CLOUD_URL\" ] && node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/inflight-cloud-hook.mjs stop; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" = true ] && [ -n \"$INFLIGHT_CLOUD_URL\" ] && node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/inflight-cloud-hook.mjs subagent-start; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" = true ] && [ -n \"$INFLIGHT_CLOUD_URL\" ] && node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/inflight-cloud-hook.mjs subagent-stop; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" = true ] && [ -n \"$INFLIGHT_CLOUD_URL\" ] && node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/inflight-cloud-hook.mjs session-end; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
