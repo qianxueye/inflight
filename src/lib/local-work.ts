@@ -148,6 +148,7 @@ export function modelHue(model: string | null): string {
   const m = (model ?? "").toLowerCase();
   if (/^(gpt|o\d|codex)/.test(m)) return "var(--agent-codex)";
   if (m.startsWith("deepseek")) return "var(--agent-deepseek)";
+  if (m.startsWith("qwen")) return "var(--agent-qwen)";
   if (m.startsWith("claude")) return "var(--agent-claude)";
   if (m.startsWith("gemini")) return "var(--agent-gemini)";
   return "var(--agent-other)";
