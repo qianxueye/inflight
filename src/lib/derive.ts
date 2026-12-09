@@ -6,7 +6,7 @@ import { TRAIN_REPO, BOARD_PIPELINE, isTrainRepo, pipelineOf, prRef, repoId } fr
 import { t, type PlainKey } from "./i18n.ts";
 import { landsWith, MEDIAN_OF, merged, usualKey } from "./stage.ts";
 import { formatClock, formatDuration, formatEta, formatIn, ms } from "./time.ts";
-import { agentOnBranch, leadSession, TOOL_NAME } from "./tools.ts";
+import { agentOnBranch, leadSession, runningModel, toolName } from "./tools.ts";
 
 export type Tone = "neutral" | "attention" | "ready" | "danger" | "live" | "queue" | "ship" | "committed" | "merged" | "muted";
 
@@ -341,10 +341,11 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
     // A branch row's state is its newest local round's, worded as the round chip words it.
     const run = pr.local?.run;
     const idle = t("status.idleFor", { d: formatDuration(now - lastOn(pr, sessions)) });
-    if (run?.state === "running") return { kind: "working", text: runLabel("running"), fact: t("status.runningFor", { d: formatDuration(now - ms(run.since)) }), next: null, tone: "live" };
+    if (run?.state === "running") return { kind: "working", text: runLabel("running", runningModel(pr.local)), fact: t("status.runningFor", { d: formatDuration(now - ms(run.since)) }), next: null, tone: "live" };
     if (agentOn) return { kind: "working", text: t("status.agentWorking"), fact: t("status.noOpenPr"), next: null, tone: "neutral" };
     if (pr.local?.runs?.at(-1)?.state === "committed") return committedStatus(pr.local.published);
     if (run?.state === "awaiting") return { kind: "open", text: runLabel("awaiting"), fact: idle, next: null, tone: "attention" };
+    if (run?.state === "stopped") return { kind: "open", text: runLabel("stopped"), fact: run.supersededBy ? t("status.supersededBy", { task: run.supersededBy }) : null, next: null, tone: "muted" };
     if (run?.state === "failed") return { kind: "open", text: runLabel("failed"), fact: idle, next: null, tone: "danger" };
     return { kind: "open", text: t("status.noOpenPr"), fact: idle, next: null, tone: "muted" };
   }
@@ -753,7 +754,7 @@ function conversationGroups(rows: Row[], order: OrderBy): Group[] {
       key,
       title: session?.title ?? t("group.noSession"),
       summary: session ? (session.state === "running" ? t("group.workingNow") : t("group.idleSince", { at: formatClock(ms(session.end)) })) : null,
-      explain: session ? t("group.sessionExplain", { tool: TOOL_NAME[session.tool] }) : t("group.noSessionExplain"),
+      explain: session ? t("group.sessionExplain", { tool: toolName(session.tool, session.model) }) : t("group.noSessionExplain"),
       summaryExplain: null,
       tone: session?.state === "running" ? "live" : "muted",
       icon: "working",

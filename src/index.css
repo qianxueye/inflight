@@ -42,11 +42,12 @@
   /* Master's build: turquoise, so it reads apart from the blue deploy that follows it. */
   --build: #2dd4bf;
   --pr-open: #5fc88f;
-  /* Agents by model family: Claude orange, Codex green, Gemini red, DeepSeek blue, any other grey. */
+  /* Agents by model family: Claude orange, Codex green, Gemini red, DeepSeek blue, Qwen violet, any other grey. */
   --agent-claude: #d97757;
   --agent-codex: #3fb984;
   --agent-gemini: #e5484d;
   --agent-deepseek: #4d6bfe;
+  --agent-qwen: #8e5cf7;
   --agent-other: #8b8b95;
   --pr-merged: #d27bff;
   /* Committed on this machine, not yet pushed: lime, away from the reds of a failure and the greens of passed checks. */

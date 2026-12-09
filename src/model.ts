@@ -104,7 +104,7 @@ export interface AgentCommand {
   startedAt: string;
 }
 
-export type CodexRunState = "running" | "ended" | "unknown" | "awaiting" | "committed" | "none" | "failed" | "gone" | "output-not-in-worktree" | "superseded";
+export type CodexRunState = "running" | "ended" | "unknown" | "awaiting" | "committed" | "none" | "failed" | "gone" | "output-not-in-worktree" | "superseded" | "stopped";
 
 export interface LocalRun {
   task: string;
@@ -113,10 +113,26 @@ export interface LocalRun {
   start: string;
   end: string | null;
   state: CodexRunState;
+  /** For a stopped run: the later run that took its place. */
+  supersededBy?: string;
 }
 
 /** Where a local HEAD commit is: in the default branch, in an open PR's branch, on another remote branch, or only here. */
 export type Published = { where: "main" } | { where: "pr"; pr: number } | { where: "pushed"; branches: string[] } | { where: "local" };
+
+/** Work a dispatcher reported to the event spool, joined with what the Mac's scans saw. */
+export interface RegisteredWork {
+  id: string;
+  kind: "codex" | "llm" | "claude-session" | "subagent" | "workflow";
+  title: string | null;
+  /** The dispatching session or role. */
+  parent: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  outcome: "open" | "finished" | "stopped" | "refused";
+  /** "unregistered": a scan saw it with no start event; "lost": a start nothing confirms. */
+  flag: "unregistered" | "lost" | null;
+}
 
 export interface LocalBranch {
   /** The repository as the checkout's origin names it. */
@@ -139,12 +155,16 @@ export interface LocalBranch {
   published?: Published | null;
   /** When some of the branch's own commits have an equal patch in main or an open PR: how many have one nowhere. */
   onlyHere?: number | null;
+  /** The PR the event spool's newest dispatch on this branch named; absent from uploaders older than it. */
+  dispatchedFor?: number | null;
+  /** The open PR branch whose head is in this branch's history and not in main, the nearest when several are. */
+  buildsOn?: string | null;
   /** Null when git could not tell. */
   uncommitted: number | null;
   lastCommitAt: string | null;
   /** The co-author the newest commit names, such as the model that made it; null when it names none. */
   lastCommitBy?: string | null;
-  run: { state: CodexRunState; task: string; since: string; etaSeconds?: number } | null;
+  run: { state: CodexRunState; task: string; since: string; etaSeconds?: number; supersededBy?: string; /** When a stopped run was stopped. */ endedAt?: string } | null;
   runs?: LocalRun[];
   behindMaster: number | null;
   /** Commits on the branch that main does not have; null when git could not tell. */
@@ -382,6 +402,8 @@ export interface Snapshot {
   registry: Registry;
   /** Null until the Mac uploader has read them. */
   owner: OwnerDecisions | null;
+  /** Registered work from the Mac's event spool; null until an uploader that reads it has posted. */
+  work: RegisteredWork[] | null;
   /** Null until an uploader that reads Wheelhouse has posted, or when this Mac has none. */
   wheelhouse: WheelhouseState | null;
   train: { readAt: string; paused: boolean; longestWait: string | null; error: string | null; boardIssue: BoardIssue | null } | null;

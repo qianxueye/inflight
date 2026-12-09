@@ -175,7 +175,7 @@ export function RowLabel({ row, history, showState, agentGrouped = false, stackA
           {!agentGrouped &&
             (lead ? (
               <Hint content={<AgentTip session={lead} pr={pr} now={ms(snap.generatedAt)} />} className={`agent${agentHere ? " live" : ""}`} style={{ "--agent": agentColor(agentFamily(lead)) } as CSSProperties}>
-                <ToolIcon tool={lead.tool} size={16} />
+                <ToolIcon tool={lead.tool} model={lead.model} size={16} />
                 {/* An agent on the branch now has its title shimmer, so it reads apart from one that worked here before. */}
                 <span className={`truncate${agentHere ? " shimmer" : ""}`}>{lead.title}</span>
                 {row.sessions.length > 1 && <span className="more num">+{row.sessions.length - 1}</span>}

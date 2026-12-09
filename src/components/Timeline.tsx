@@ -83,7 +83,7 @@ function SectionTitle({ group }: { group: Group }) {
   return (
     <span className="section-title">
       <span className={`section-icon tone-${group.tone}`}>
-        {group.session ? <ToolIcon tool={group.session.tool} size={18} /> : <StatusIcon kind={group.icon} size={15} />}
+        {group.session ? <ToolIcon tool={group.session.tool} model={group.session.model} size={18} /> : <StatusIcon kind={group.icon} size={15} />}
       </span>
       <Hint content={<Tip title={group.title} lead={group.explain} />} disabled={!group.explain} className="section-name">
         {group.title}

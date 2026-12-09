@@ -2,8 +2,11 @@ import type { CodexRunState, LocalBranch, Pr, Published, Span } from "../model.t
 import type { Row } from "./derive.ts";
 import { t } from "./i18n.ts";
 import { ms } from "./time.ts";
+import { agentName, runningModel } from "./tools.ts";
 
-export const runLabel = (state: CodexRunState): string => t(`run.${state}`);
+/** A run state as a person reads it; a running run names who runs it: Codex, or a pi run's model family. */
+export const runLabel = (state: CodexRunState, model?: string | null): string =>
+  state === "running" ? t("run.running", { name: agentName("codex", model) }) : t(`run.${state}`);
 
 export const WORK_STAGES = ["running", "awaiting", "committed", "pushed", "opened", "checks", "queue", "verify", "deploy"] as const;
 export type WorkStage = (typeof WORK_STAGES)[number];
@@ -58,8 +61,8 @@ export function localChip(pr: Pr): string | null {
   const state = local.run?.state;
   if (state === "committed" && carriedByOwnPr(pr)) return null;
   if (state === "committed" && publishedLabel(local.published)) return publishedLabel(local.published);
-  if (state === "running" || state === "awaiting" || state === "committed" || state === "unknown") return runLabel(state);
-  if (pr.branchOnly) return state && state !== "none" ? runLabel(state) : null;
+  if (state === "running" || state === "awaiting" || state === "committed" || state === "unknown") return runLabel(state, runningModel(local));
+  if (pr.branchOnly) return state && state !== "none" ? runLabel(state, runningModel(local)) : null;
   if (local.unpushed && local.unpushed > 0) return t("local.unpushedChip", { n: local.unpushed });
   if (local.uncommitted && local.uncommitted > 0) return t("local.uncommittedChip", { n: local.uncommitted });
   return null;
@@ -106,7 +109,7 @@ export function localWorkSpan({ pr, sessions }: Row, stage: WorkStage | null, no
   if (stage === "running" && run) {
     eta = localRunEta(run, now);
     end = null;
-    label = runLabel("running");
+    label = runLabel("running", runningModel(local));
   } else if (stage === "awaiting") {
     start = observedEnd ?? since;
     end = null;
@@ -141,14 +144,4 @@ export function branchTag(branch: string): string {
   const segment = branch.slice(branch.lastIndexOf("/") + 1);
   const stripped = segment.replace(/^\d+[-_]/, "");
   return (stripped || segment).slice(0, 8).toLowerCase();
-}
-
-/** The agent colour of the model family: every GPT model is Codex green, DeepSeek blue, and so on. */
-export function modelHue(model: string | null): string {
-  const m = (model ?? "").toLowerCase();
-  if (/^(gpt|o\d|codex)/.test(m)) return "var(--agent-codex)";
-  if (m.startsWith("deepseek")) return "var(--agent-deepseek)";
-  if (m.startsWith("claude")) return "var(--agent-claude)";
-  if (m.startsWith("gemini")) return "var(--agent-gemini)";
-  return "var(--agent-other)";
 }

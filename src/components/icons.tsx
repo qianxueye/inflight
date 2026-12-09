@@ -19,9 +19,12 @@ import {
 } from "@theexperiencecompany/gaia-icons/solid-rounded";
 import type { ComponentType } from "react";
 import claudeCodeSvg from "simple-icons/icons/claudecode.svg?raw";
+import deepseekSvg from "simple-icons/icons/deepseek.svg?raw";
+import qwenSvg from "simple-icons/icons/qwen.svg?raw";
+import { type AgentFamily, agentColor, agentFamily, isPiModel, modelFamily } from "../lib/agents.ts";
 import type { StatusKind } from "../lib/derive.ts";
 import { prStateLabel } from "../lib/explain.ts";
-import { TOOL_NAME, workingTool } from "../lib/tools.ts";
+import { agentName, toolName, workingAgent } from "../lib/tools.ts";
 import type { Row, Tone } from "../lib/derive.ts";
 import { type CommitPlace, commitPlace } from "../lib/local-work.ts";
 import type { Pr, Tool } from "../model.ts";
@@ -89,22 +92,31 @@ export function PrStateIcon({ pr, size = 17 }: { pr: Pr; size?: number }) {
   );
 }
 
-/** Claude Code's mark, read from its own SVG so the whole simple-icons set (12.8 MB) never loads. */
-const CLAUDE_CODE_PATH = /\sd="([^"]+)"/.exec(claudeCodeSvg)?.[1] ?? "";
+/** A mark's path, read from its own SVG so the whole simple-icons set (12.8 MB) never loads. */
+const svgPath = (svg: string): string => /\sd="([^"]+)"/.exec(svg)?.[1] ?? "";
+const CLAUDE_CODE_PATH = svgPath(claudeCodeSvg);
+/** The marks of the model families a pi run can name. */
+const FAMILY_PATH: Partial<Record<AgentFamily, string>> = { deepseek: svgPath(deepseekSvg), qwen: svgPath(qwenSvg) };
 /** Claude Code's brand colour, as simple-icons records it. */
 const CLAUDE_CODE_HEX = "#D97757";
 
 function BrandPath({ path, size, color }: { path: string; size: number; color: string }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill={color} aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" style={{ fill: color }} aria-hidden="true">
       <path d={path} />
     </svg>
   );
 }
 
-export function ToolIcon({ tool, size = 16 }: { tool: Tool; size?: number }) {
+/** A tool's mark; a pi run shows its model family's mark in the family colour, so DeepSeek and Qwen runs read apart from Codex. */
+export function ToolIcon({ tool, model, size = 16 }: { tool: Tool; model?: string | null; size?: number }) {
+  const pi = tool === "codex" && isPiModel(model);
+  const family = pi ? modelFamily(model) : null;
+  const familyPath = family ? FAMILY_PATH[family] : undefined;
   const icon =
-    tool === "conductor" ? (
+    family && familyPath ? (
+      <BrandPath path={familyPath} size={size} color={agentColor(family)} />
+    ) : tool === "conductor" ? (
       <img src="/brand/conductor.png" width={size} height={size} alt="" />
     ) : tool === "claude-code" ? (
       <BrandPath path={CLAUDE_CODE_PATH} size={size} color={CLAUDE_CODE_HEX} />
@@ -114,7 +126,7 @@ export function ToolIcon({ tool, size = 16 }: { tool: Tool; size?: number }) {
       <ComputerTerminal01Icon size={size} />
     );
   return (
-    <span className="tool-icon" title={TOOL_NAME[tool]} style={{ width: size, height: size }}>
+    <span className="tool-icon" title={pi ? [...new Set([toolName(tool, model), agentName(tool, model)])].join(" · ") : toolName(tool)} style={{ width: size, height: size }}>
       {icon}
     </span>
   );
@@ -133,20 +145,18 @@ const TONE_VAR: Record<Tone, string> = {
   muted: "var(--text-3)",
 };
 
-/** The colour of an agent tool's model family. */
-export function toolTone(tool: Tool): string {
-  return tool === "claude-code" ? "var(--agent-claude)" : tool === "codex" ? "var(--agent-codex)" : "var(--agent-other)";
-}
+/** The colour of an agent's model family: from the model id when it names one, else from the tool. */
+export const toolTone = (tool: Tool, model?: string | null): string => agentColor(agentFamily({ tool, model: model ?? null }));
 
 /** The colour a row's end mark takes: the working agent's, else the status tone's. */
 export function rowTone(row: Row): string {
-  const tool = row.status.kind === "working" ? workingTool(row.sessions, row.pr.branchKey, row.pr.local) : null;
-  return tool ? toolTone(tool) : TONE_VAR[row.status.tone];
+  const agent = row.status.kind === "working" ? workingAgent(row.sessions, row.pr.branchKey, row.pr.local) : null;
+  return agent ? toolTone(agent.tool, agent.model) : TONE_VAR[row.status.tone];
 }
 
 /** A row's status icon; when an agent is working it is that agent's own mark. */
 export function RowStatusIcon({ row, size = 16 }: { row: Row; size?: number }) {
-  const tool = row.status.kind === "working" ? workingTool(row.sessions, row.pr.branchKey, row.pr.local) : null;
-  if (tool) return <ToolIcon tool={tool} size={size} />;
+  const agent = row.status.kind === "working" ? workingAgent(row.sessions, row.pr.branchKey, row.pr.local) : null;
+  if (agent) return <ToolIcon tool={agent.tool} model={agent.model} size={size} />;
   return row.status.kind === "committed" ? <PlaceIcon place={commitPlace(row.pr.local?.published)} size={size} /> : <StatusIcon kind={row.status.kind} size={size} />;
 }

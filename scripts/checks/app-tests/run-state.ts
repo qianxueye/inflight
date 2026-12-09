@@ -16,7 +16,7 @@ import { buildRows } from "../../../src/lib/derive.ts";
 import { prStateLabel } from "../../../src/lib/explain.ts";
 import { gapStates } from "../../../src/lib/gap-states.ts";
 import { setLocale } from "../../../src/lib/i18n.ts";
-import { branchTag, localChip, localChipPlace, modelHue } from "../../../src/lib/local-work.ts";
+import { branchTag, localChip, localChipPlace } from "../../../src/lib/local-work.ts";
 import { branchKey } from "../../../src/lib/pipeline.ts";
 import { localize } from "../../../src/lib/snapshot-text.ts";
 import { formatDuration } from "../../../src/lib/time.ts";
@@ -34,6 +34,7 @@ const map: RepoMap = {
   byBranch: new Map([[key, wt]]),
   locate: (path) => path === wt.path ? wt : null,
   named: (name) => name === branch ? [key] : [],
+  checkouts: [],
 };
 
 function git(path: string, args: string[], at = "2026-11-29T11:00:00Z"): string {
@@ -72,6 +73,8 @@ async function check(name: string, fn: () => void | Promise<void>): Promise<void
 }
 
 const stats = { checks: 0, queue: 0, verify: 0, deploy: 0 };
+let uploadedWork: LocalData["work"];
+
 function snapshot(lb: LocalBranch, ...gql: GqlPr[]) {
   const at = new Date(now).toISOString();
   const gh: GithubData = {
@@ -80,7 +83,7 @@ function snapshot(lb: LocalBranch, ...gql: GqlPr[]) {
   };
   const local: LocalData = {
     collectedAt: at, sessions: [], branchesBySession: {}, prsBySession: {}, localEvents: [],
-    branches: { [key]: lb }, train: null, owner: null, demo: null, images: null,
+    branches: { [key]: lb }, train: null, owner: null, demo: null, images: null, work: uploadedWork,
   };
   return assemble(gh, local, null, null);
 }
@@ -111,14 +114,6 @@ try {
   git(temp, ["worktree", "add", "-q", "-b", branch, wt.path]);
   const dead = spawnSync(process.execPath, ["-e", ""]).pid;
 
-  await check("Codex model prefixes have fixed colours", () => {
-    strictEqual(modelHue("gpt-6.2-sol"), "var(--agent-codex)");
-    strictEqual(modelHue("gpt-6.2-astra-2026-11-29"), "var(--agent-codex)");
-    strictEqual(modelHue("deepseek-v4"), "var(--agent-deepseek)");
-    strictEqual(modelHue("gpt-6-luna"), "var(--agent-codex)");
-    strictEqual(modelHue("claude-opus-5-5"), "var(--agent-claude)");
-    strictEqual(modelHue("unknown-model"), "var(--agent-other)");
-  });
   await check("branch tags use the final segment without issue prefixes", () => {
     strictEqual(branchTag("fix/25343-held-crossing-baseline"), "held-cro");
     strictEqual(branchTag("feat/exit-attempts-report"), "exit-att");
@@ -142,6 +137,14 @@ try {
     strictEqual(local.run?.state, "unknown");
     strictEqual(codexSessions(views(r), map)[0].state, "unknown");
     strictEqual(snapshot(local).prs.length, 0);
+  });
+  await check("a run's recent items become agent lines, commands prefixed with $", () => {
+    const r = run({ recent: [{ kind: "agent", text: "reading the diff" }, { kind: "command", text: "pnpm test", at: "2026-11-02T06:01:00Z" }] });
+    const s = codexSessions(views(r), map)[0];
+    deepStrictEqual(s.recent.map((m) => [m.role, m.text]), [["agent", "reading the diff"], ["agent", "$ pnpm test"]]);
+    strictEqual(s.recent[1].at, "2026-11-02T06:01:00.000Z");
+    strictEqual(new Set(s.recent.map((m) => m.at)).size, 2, "each line has its own time, the list key");
+    deepStrictEqual(codexSessions(views(run({})), map)[0].recent, []);
   });
   await check("missing worktree is gone and remains in the agent list", () => {
     const result = views(run({ wt: join(temp, "missing") }));
@@ -260,6 +263,50 @@ try {
     const local = await scan(run({ state: "failed" }));
     strictEqual(local.run?.state, "failed");
     strictEqual(snapshot(local).prs[0].title, "sample-task");
+  });
+
+  await check("a run stopped on purpose is stopped, not failed, and shows no idle time", async () => {
+    const local = await scan(run({ state: "stopped" }));
+    strictEqual(local.run?.state, "stopped");
+    const r = buildRows(snapshot(local), now)[0];
+    deepStrictEqual([r.status.text, r.status.fact, r.status.tone], ["run stopped", null, "muted"]);
+  });
+  await check("registered work in the upload reaches the snapshot; an older uploader leaves it unknown", async () => {
+    const lb = await scan(run());
+    strictEqual(snapshot(lb).work, null);
+    uploadedWork = [{ id: "a1", kind: "subagent", title: "fix", parent: "S1", startedAt: started, endedAt: null, outcome: "open", flag: null }];
+    try {
+      deepStrictEqual(snapshot(lb).work, uploadedWork);
+    } finally {
+      uploadedWork = undefined;
+    }
+  });
+  await check("a stopped run's bar ends at its stop time, not at the time of the read", () => {
+    const stoppedRun = run({ state: "stopped", started: "2026-11-29T11:30:00Z", elapsed_s: 120, updated: "2026-11-29T11:32:00Z", wt: join(temp, "e") });
+    const [view] = codexRunViews([stoppedRun], 0, now + 6 * 3600_000);
+    strictEqual(view.end, Date.parse("2026-11-29T11:32:00Z"));
+  });
+  await check("a stopped run leaves the board after the grace period when replaced or without work, and stays while it holds work", async () => {
+    const base = await scan(run({ state: "stopped" }));
+    const withRun = (endedAt: string, extra: Partial<LocalBranch> = {}, supersededBy?: string): LocalBranch =>
+      ({ ...base, ...extra, run: { ...base.run!, endedAt, ...(supersededBy ? { supersededBy } : {}) } });
+    const old = new Date(now - 2 * 3600_000).toISOString();
+    const rows = (lb: LocalBranch) => snapshot(lb).prs.filter((p) => p.branchOnly).length;
+    strictEqual(rows(withRun(new Date(now - 60_000).toISOString())), 1, "inside the grace period");
+    strictEqual(rows(withRun(old, { unpushed: 0, uncommitted: 0 }, "sample-task-b")), 0, "replaced");
+    strictEqual(rows(withRun(old, { unpushed: 0, uncommitted: 0 })), 0, "no work left");
+    strictEqual(rows(withRun(old, { unpushed: 2 })), 1, "unpushed commits keep it");
+  });
+  await check("a stopped run names the later run that replaced it, by task stem or by branch", () => {
+    const at = (m: number) => `2026-11-29T11:${String(m).padStart(2, "0")}:00.000Z`;
+    const stopped = run({ task: "4369-land-main", state: "stopped", branch: "fix/a-m", wt: join(temp, "a"), started: at(30) });
+    const byStem = run({ task: "4369-land-main-b", state: "done", branch: "fix/a-mb", wt: join(temp, "b"), started: at(36) });
+    const byBranch = run({ task: "land-4303-fix3", state: "stopped", branch: "land/4303", wt: join(temp, "c"), started: at(10) });
+    const later = run({ task: "land-4303-main", state: "done", branch: "land/4303", wt: join(temp, "d"), started: at(40) });
+    const views = codexRunViews([stopped, byStem, byBranch, later], 0, now);
+    strictEqual(views.find((v) => v.run === stopped)?.supersededBy, "4369-land-main-b");
+    strictEqual(views.find((v) => v.run === byBranch)?.supersededBy, "land-4303-main");
+    strictEqual(views.find((v) => v.run === byStem)?.supersededBy, undefined);
   });
 
   await check("a committed round git finds in an open PR folds into that PR's row, and one in main has no row", async () => {
@@ -712,6 +759,33 @@ try {
     const local: LocalData = { collectedAt: at, sessions: [], branchesBySession: {}, prsBySession: {}, localEvents: [], branches: {}, train: null, owner: null, demo: null, images: null };
     const row = assemble(gh, withCloud(local, records, now), null, null).prs.find((p) => p.number === 1);
     deepStrictEqual(row?.sessionIds, ["cloud:cs-1"]);
+  });
+  await check("a fold round on its own branch shows on the PR its dispatch named or whose head it builds on", () => {
+    const at = new Date(now).toISOString();
+    const fold = branchKey(repo, "fix/x-r1");
+    const host = { ...pullRequest("OPEN"), number: 7, headRefName: "feat/x" };
+    const gh: GithubData = {
+      sinceMs: since, gql: [host], runs: [], jobsByRun: {}, stats: { medians: stats, p90: stats }, workflows: {}, runErrors: {},
+      fetchedAt: at, registry: { builds: {}, live: [], readAt: at }, releases: [], releaseError: null, readErrors: {},
+    };
+    const codex = { ...run(), id: "codex:x-r1", tool: "codex", state: "running", branch: fold, branchActivity: { [fold]: [[started, at]] } } as unknown as Session;
+    const round = (patch: Partial<LocalBranch>, own: Record<string, LocalBranch> = {}) => assemble(gh, {
+      collectedAt: at, sessions: [codex], branchesBySession: { [codex.id]: [fold] }, prsBySession: {}, localEvents: [],
+      branches: { ...own, [fold]: { ...committed, branch: "fix/x-r1", run: { state: "running", task: "x-r1", since: started }, ...patch } },
+      train: null, owner: null, demo: null, images: null,
+    }, null, null);
+    // With the PR's own branch here too, the newer round's place is its own branch's, not the PR head's.
+    const pushed = { ...committed, branch: "feat/x", unpushed: 0, published: { where: "pushed" as const, branches: ["feat/x"] }, run: { state: "committed" as const, task: "x", since: "2026-11-29T09:00:00.000Z" } };
+    const mixed = round({ buildsOn: "feat/x", published: { where: "local" }, run: { state: "committed", task: "x-r1", since: started } }, { [branchKey(repo, "feat/x")]: pushed }).prs.find((p) => p.number === 7)!;
+    deepStrictEqual([mixed.local?.branch, localChipPlace(mixed), mixed.local?.runs?.length], ["fix/x-r1", "committed", 2]);
+    for (const [why, patch] of [["dispatch", { dispatchedFor: 7 }], ["head", { buildsOn: "feat/x" }]] as const) {
+      const snap = round(patch);
+      const row = snap.prs.find((p) => p.number === 7)!;
+      strictEqual(snap.prs.some((p) => p.branchOnly), false, `${why}: no row of its own`);
+      deepStrictEqual([row.local?.branch, row.local?.run?.state, row.sessionIds], ["fix/x-r1", "running", [codex.id]], why);
+      deepStrictEqual(Object.keys(snap.sessions[0].branchActivity), [branchKey(repo, "feat/x")], `${why}: its agent line is on the PR's rail`);
+    }
+    strictEqual(round({ dispatchedFor: 8 }).prs.find((p) => p.branchOnly)?.branch, "fix/x-r1", "a PR that is not open keeps the round on its own row");
   });
   await check("a proxy's HTML error page shows as its title, a JSON error body as it is", () => {
     const page = "<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body><center><h1>502 Bad Gateway</h1></center></body></html>";

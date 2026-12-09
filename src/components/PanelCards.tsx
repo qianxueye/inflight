@@ -10,7 +10,7 @@ import {
 import { type ReactNode, useEffect, useRef } from "react";
 import { t } from "../lib/i18n.ts";
 import { formatDuration, ms } from "../lib/time.ts";
-import { TOOL_NAME, workingOn } from "../lib/tools.ts";
+import { TOOL_NAME, toolName, workingOn } from "../lib/tools.ts";
 import type { LocalBranch, Session } from "../model.ts";
 import { ToolIcon } from "./icons.tsx";
 import { tokens } from "../lib/text.ts";
@@ -34,7 +34,7 @@ export function AgentCard({ session, branch, now }: { session: Session; branch: 
   return (
     <div className="card">
       <div className="card-head">
-        <ToolIcon tool={session.tool} size={20} />
+        <ToolIcon tool={session.tool} model={session.model} size={20} />
         <Truncate text={session.title} className="card-title" />
         <span className={`pill tone-${state.tone}`}>
           {state.tone === "live" && <span className="pulse" />}
@@ -52,7 +52,7 @@ export function AgentCard({ session, branch, now }: { session: Session; branch: 
         )
       )}
       <div className="card-meta num">
-        <span>{TOOL_NAME[session.tool]}</span>
+        <span>{toolName(session.tool, session.model)}</span>
         <span>{session.folder}</span>
         {session.model && <span>{session.model}</span>}
         {session.costUsd !== null && <span>${session.costUsd.toFixed(2)}</span>}
@@ -105,7 +105,7 @@ function Conversation({ session, now }: { session: Session; now: number }) {
       {session.recent.map((m) => (
         <div key={`${m.at}-${m.role}`} className={`msg msg-${m.role}`}>
           <div className="msg-head">
-            {m.role === "agent" ? <ToolIcon tool={session.tool} size={13} /> : null}
+            {m.role === "agent" ? <ToolIcon tool={session.tool} model={session.model} size={13} /> : null}
             <span className="msg-who">{m.role === "agent" ? "Agent" : "You"}</span>
             <span className="msg-at num">{formatDuration(now - ms(m.at))} ago</span>
           </div>

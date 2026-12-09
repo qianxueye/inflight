@@ -5,7 +5,8 @@ import type { Freshness } from "../lib/freshness.ts";
 import { type PlainKey, t } from "../lib/i18n.ts";
 import { BUCKET_FILL, bucketLabel, bucketShort, type TimeSplit } from "../lib/time-split.ts";
 import { formatClock, formatDuration } from "../lib/time.ts";
-import type { Accuracy, AccuracyScore, OwnerDecisions, WheelhouseState } from "../model.ts";
+import type { Accuracy, AccuracyScore, OwnerDecisions, RegisteredWork, WheelhouseState } from "../model.ts";
+import { openWork, workStatusKey } from "../lib/registered-work.ts";
 import { BOARD_PIPELINE } from "../lib/pipeline.ts";
 
 const pct = (share: number) => `${Math.round(share * 100)}%`;
@@ -136,6 +137,31 @@ export function OwnerChip({ owner }: { owner: OwnerDecisions | null }) {
       <span className="tb-n num">{n ?? "?"}</span>
       <span className="tb-label">{t("stats.forYou")}</span>
       {owner && owner.confirm.length > 0 && <span className="tb-sub">{t("stats.confirmCount", { n: owner.confirm.length })}</span>}
+    </Hint>
+  );
+}
+
+/** Work dispatchers reported at creation: what is open or flagged, with who sent it and how it stands. */
+export function WorkChip({ work }: { work: RegisteredWork[] | null }) {
+  const open = openWork(work);
+  const flagged = open.filter((w) => w.flag).length;
+  const lines = [...open, ...(work ?? []).filter((w) => !open.includes(w)).slice(-5)].map((w) => (
+    <div key={`${w.kind}:${w.id}`} className="tip-decision">
+      <span className="tip-dim">{t(`work.kind.${w.kind}`)}</span>
+      <span className="truncate">{w.title ?? w.id}</span>
+      <span className={w.flag || w.outcome === "refused" ? "tone-danger" : "tip-dim"}>{t(workStatusKey(w))}</span>
+      {w.parent && <span className="tip-dim truncate">{t("work.by", { parent: w.parent })}</span>}
+      {w.startedAt && <span className="num tip-dim">{t("work.since", { at: formatClock(Date.parse(w.startedAt)) })}</span>}
+    </div>
+  ));
+  return (
+    <Hint
+      className={`tb-block tb-needs${flagged ? "" : " calm"}`}
+      content={<Tip wide title={work === null ? t("stats.workUnread") : open.length ? t("stats.workTitle", { n: open.length }) : t("stats.noWork")} lead={t("stats.workLead")} list={lines.length ? lines : undefined} />}
+    >
+      <span className="tb-n num">{work === null ? "?" : open.length}</span>
+      <span className="tb-label">{t("stats.work")}</span>
+      {flagged > 0 && <span className="tb-sub">{t("stats.workFlagged", { n: flagged })}</span>}
     </Hint>
   );
 }

@@ -24,7 +24,7 @@ pnpm install --frozen-lockfile
 | Tests | `pnpm test` |
 | Type check, lint and tests together | `pnpm check` |
 
-- Tests are four standalone scripts in `scripts/checks/app-tests/`, each exits 0 on success: `app-mode.ts`, `review-fixes.ts`, `run-state.ts`, `target.ts`. Run one with `node <file>`. There is no test runner; a new test script must be added to the `test` script in `package.json`.
+- Tests are six standalone scripts in `scripts/checks/app-tests/`, each exits 0 on success: `app-mode.ts`, `review-fixes.ts`, `run-state.ts`, `target.ts`, `worklist.ts`, `spool.ts`. Run one with `node <file>`. There is no test runner; a new test script must be added to the `test` script in `package.json`.
 - `scripts/checks/app-tests/mac-probe.ts` and `scripts/checks/sections.ts` are tools that take arguments and read live data. They are not tests.
 - `pnpm lint` exits 0 with 7 warnings today. Do not add new ones.
 - `pnpm dev` binds `127.0.0.1:5173` with `strictPort`, opens a webhook listener on 5198, and reads GitHub with the `gh` token. To try it beside a running board, set `INFLIGHT_PORT`, `INFLIGHT_WEBHOOK_PORT` and `INFLIGHT_STATE` to spare values. `/?demo` shows fixture data.

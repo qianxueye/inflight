@@ -7,7 +7,7 @@
     "dev": "vp dev",
     "build": "tsc -b && vp build",
     "lint": "vp lint",
-    "test": "node scripts/checks/app-tests/run-state.ts && node scripts/checks/app-tests/app-mode.ts && node scripts/checks/app-tests/review-fixes.ts && node scripts/checks/app-tests/target.ts",
+    "test": "node scripts/checks/app-tests/run-state.ts && node scripts/checks/app-tests/app-mode.ts && node scripts/checks/app-tests/review-fixes.ts && node scripts/checks/app-tests/target.ts && node scripts/checks/app-tests/worklist.ts && node scripts/checks/app-tests/spool.ts",
     "check": "tsc -b && vp lint && pnpm test",
     "preview": "vp preview",
     "collect": "node collector/snapshot.ts",

@@ -2,7 +2,7 @@ import type { CodexRunState, Pr, Published, Session, Span, Tool } from "../model
 import { type CommitPlace, publishedTail } from "./local-work.ts";
 import { HOLD_REASONS, type Status } from "./derive.ts";
 import { t } from "./i18n.ts";
-import { AGENT_NAME, TOOL_NAME } from "./tools.ts";
+import { agentName, toolName } from "./tools.ts";
 import { formatSpan, ms } from "./time.ts";
 
 const GAP_MERGE_DISTANCE_MS = 90_000;
@@ -80,6 +80,7 @@ const LOCAL_TAIL: Record<Exclude<CodexRunState, "running" | "superseded">, (p: {
     publishedTail(published) ?? { label: t("gap.local.committed", { by }), why: t("gap.local.committedWhy", { by }), kind: "committed" },
   none: ({ name }) => ({ label: t("gap.local.none"), why: t("gap.local.noneWhy", { name }) }),
   failed: ({ name }) => ({ label: t("gap.local.failed"), why: t("gap.local.failedWhy", { name }) }),
+  stopped: ({ name }) => ({ label: t("gap.local.stopped"), why: t("gap.local.stoppedWhy", { name }) }),
   ended: () => ({ label: t("gap.local.ended"), why: t("gap.local.endedWhy") }),
   unknown: () => ({ label: t("gap.local.unknown"), why: t("gap.local.unknownWhy") }),
   gone: () => ({ label: t("gap.local.gone"), why: t("gap.local.goneWhy") }),
@@ -121,7 +122,7 @@ function lessAgentWork(start: number, end: number, waiting: Pick<GapState, "labe
     const from = Math.max(b.start, cursor);
     const to = Math.min(b.end, end);
     push({ start: cursor, end: from, ...waiting });
-    push({ start: from, end: to, label: t("gap.local.agentWorked", { name: AGENT_NAME[b.tool] }), why: t("gap.why.agentWorked"), kind: "agent", tool: b.tool, session: b.session });
+    push({ start: from, end: to, label: t("gap.local.agentWorked", { name: agentName(b.tool, b.session.model) }), why: t("gap.why.agentWorked"), kind: "agent", tool: b.tool, session: b.session });
     cursor = to;
   }
   push({ start: cursor, end, ...waiting });
@@ -136,11 +137,11 @@ function localGaps(pr: Pr, now: number, sessions: Session[]): GapState[] {
   if (!all.length && bursts.length) {
     return lessAgentWork(bursts[0].start, now, { label: t("gap.waitNext"), why: t("gap.why.activityEnded") }, bursts);
   }
-  // Local rounds are Codex dispatcher runs.
-  const name = TOOL_NAME.codex;
   const by = pr.local?.lastCommitBy ?? null;
   for (const [i, run] of all.entries()) {
     if (!run.end) continue;
+    // Local rounds are Codex dispatcher runs; pi drives the ones on other providers' models.
+    const name = toolName("codex", run.model);
     const next = all[i + 1];
     const start = ms(run.end!);
     const end = next ? ms(next.start) : now;
@@ -195,12 +196,20 @@ export function gapStates(pr: Pr, now: number, status?: Pick<Status, "kind" | "t
   }
   if (coveredUntil < end) addGap({ start: coveredUntil, end, prev });
 
-  return gaps.map((gap) => {
+  // An agent working on the branch now reads as its own pill at the end of the rail, as on a branch row.
+  const working = pr.state === "open" ? agentBursts(sessions, pr.branchKey, now).findLast((b) => b.end >= now) : undefined;
+  return gaps.flatMap((gap): GapState[] => {
     const live = pr.state === "open" && gap.end === now;
     const { label, why, kind } = describeGap(gap, live ? pr.unresolvedThreads : 0);
-    if (live && status && (status.kind === "held" || status.kind === "threads" || status.kind === "failed" || status.kind === "ejected")) {
-      return { start: gap.start, end: gap.end, label: status.text, why: status.fact ?? why };
-    }
-    return kind ? { start: gap.start, end: gap.end, label, why, kind } : { start: gap.start, end: gap.end, label, why };
+    const waiting: GapState = live && status && (status.kind === "held" || status.kind === "threads" || status.kind === "failed" || status.kind === "ejected")
+      ? { start: gap.start, end: gap.end, label: status.text, why: status.fact ?? why }
+      : kind ? { start: gap.start, end: gap.end, label, why, kind } : { start: gap.start, end: gap.end, label, why };
+    if (!live || !working || working.start >= gap.end) return [waiting];
+    const from = Math.max(gap.start, working.start);
+    const agent: GapState = {
+      start: from, end: gap.end, label: t("gap.local.agentWorked", { name: agentName(working.tool, working.session.model) }),
+      why: t("gap.why.agentWorked"), kind: "agent", tool: working.tool, session: working.session,
+    };
+    return from - gap.start >= GAP_MERGE_DISTANCE_MS ? [{ ...waiting, end: from }, agent] : [agent];
   });
 }
