@@ -412,6 +412,8 @@ function buildPr(
     // Several workflows start on one push; it is one push mark.
     if (!pushed.has(r.head_sha)) markers.push({ kind: "push", at: r.created_at, ...labelled(textRef("snap.pushed", { sha: r.head_sha.slice(0, 7) })), ok: true });
     pushed.add(r.head_sha);
+    // A run GitHub skipped whole never ran; the push mark says all there is to say.
+    if (r.status === "completed" && r.conclusion === "skipped") continue;
     // A batch PR's own run is the train's gate, so it reads as the queue stage.
     spans.push(isBatchPr ? runSpan("queue", r, jobs(r), textRef("snap.batchGate")) : runSpan("checks", r, jobs(r), pipeline.mergeTrain ? textRef("snap.prChecks") : (r.name ?? textRef("snap.prChecks"))));
   }
