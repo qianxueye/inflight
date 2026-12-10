@@ -4,7 +4,7 @@ import { deployWindow, type GithubData, quantile } from "./assemble.ts";
 import { type GhJob, type GhRun, type GqlPr, listCiRuns, listJobs, listPrRuns, pool, searchPrs } from "./github.ts";
 import type { Progress } from "./refresh-progress.ts";
 import { collectReleases, type CommitCache } from "./releases.ts";
-import { TRAIN_REPO, CI_WORKFLOW_FILE, historyKey, isTrainRepo, pipelineOf, prKey, repoId, WATCHED_OWNERS } from "../src/lib/pipeline.ts";
+import { TRAIN_REPO, CI_WORKFLOW_FILE, historyKey, isBatchGateRun, isTrainRepo, pipelineOf, prKey, repoId, WATCHED_OWNERS } from "../src/lib/pipeline.ts";
 import { fetchWorkflow } from "./workflow.ts";
 
 const MEDIAN_DAYS = 7;
@@ -68,7 +68,7 @@ async function stageStats(jobsOf: (r: GhRun) => Promise<GhJob[]>): Promise<{ med
   const secs = (r: GhRun) => (Date.parse(r.updated_at) - Date.parse(r.run_started_at)) / 1000;
   const batchPrefix = pipelineOf(TRAIN_REPO).batchPrefix!;
   // A batch PR's run is the train's full gate, the queue stage; a member PR's own run is its checks.
-  const isBatch = (r: GhRun) => r.event === "pull_request" && r.head_branch.startsWith(batchPrefix);
+  const isBatch = (r: GhRun) => isBatchGateRun(r, batchPrefix);
   const checks = runs.flatMap((r) => (r.event === "pull_request" && !isBatch(r) ? [secs(r)] : []));
   const queue = runs.flatMap((r) => (r.event === "merge_group" || isBatch(r) ? [secs(r)] : []));
   const master = runs.filter((r) => r.event === "push" && r.head_branch === TRAIN_DEFAULT_BRANCH).slice(0, 25);

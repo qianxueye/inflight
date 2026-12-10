@@ -4,7 +4,7 @@ import { type EstimateLog, track } from "./accuracy.ts";
 import { LOCAL_STALE_MS } from "../src/lib/freshness.ts";
 import type { BoardState, BranchKey, DemoState, FoldedRun, DemoStatus, ImageVersion, Lane, LiveImage, LocalBranch, Marker, NeedsYou, Outcome, OwnerDecisions, Pr, PrKey, Registry, RegisteredWork, Release, ReleaseStatus, Session, Snapshot, Span, StageMedians, TextRef, TrainState, TrainStatus, WheelhouseState, WorkflowJob } from "../src/model.ts";
 import type { GhJob, GhRun, GqlPr } from "./github.ts";
-import { branchKey, branchRowKey, historyKey, isTrainRepo, pipelineOf, prKey, repoId, repoShort, TRAIN_REPO } from "../src/lib/pipeline.ts";
+import { branchKey, branchRowKey, historyKey, isBatchGateRun, isTrainRepo, pipelineOf, prKey, repoId, repoShort, TRAIN_REPO } from "../src/lib/pipeline.ts";
 import { lastCiOf } from "../src/lib/derive.ts";
 import { english, textRef } from "../src/lib/i18n.ts";
 import type { LocalEvent } from "./sessions.ts";
@@ -299,7 +299,7 @@ function trainSpans(g: GqlPr, runs: GhRun[], jobsByRun: Record<number, GhJob[]>,
   const markers: Marker[] = [];
   for (const b of train?.batches ?? []) {
     if (!b.members.includes(g.number)) continue;
-    const gate = runs.filter((r) => r.event === "pull_request" && r.head_branch === `${batchPrefix}${b.id}`);
+    const gate = runs.filter((r) => isBatchGateRun(r, batchPrefix) && r.head_branch === `${batchPrefix}${b.id}`);
     for (const r of gate) spans.push(runSpan("queue", r, jobsByRun[r.id] ?? [], textRef("snap.batch", { n: b.pr })));
     const joined = created.get(b.pr) ?? gate.map((r) => r.created_at).sort()[0];
     if (joined) markers.push({ kind: "enqueued", at: joined, ...labelled(textRef("snap.batchJoined", { n: b.pr })), ok: true });
@@ -405,7 +405,7 @@ function buildPr(
 
   const isBatchPr = pipeline.batchPrefix !== null && g.headRefName.startsWith(pipeline.batchPrefix);
   const prRuns = runs
-    .filter((r) => r.event === "pull_request" && r.head_branch === g.headRefName)
+    .filter((r) => (isBatchPr ? isBatchGateRun(r, pipeline.batchPrefix!) : r.event === "pull_request") && r.head_branch === g.headRefName)
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
   const pushed = new Set<string>();
   for (const r of prRuns) {
