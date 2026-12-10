@@ -31,7 +31,8 @@ export function runProgressSections(span: Span, snap: Snapshot, now: number): Ar
     return flow.nodes.filter((n) => wanted.has(n.status));
   };
   const usual = (n: FlowNode) => (n.usual !== null ? t("sheet.usually", { d: formatDuration(n.usual * 1000) }) : "");
-  const running = by(["running", "queued"]).toSorted((a, b) => (a.start ?? now) - (b.start ?? now));
+  const running = by(["running"]).toSorted((a, b) => (a.start ?? now) - (b.start ?? now));
+  const queued = by(["queued"]).toSorted((a, b) => (a.start ?? now) - (b.start ?? now));
   const next = by(["pending"]).toSorted((a, b) => a.layer - b.layer);
   const failed = by(["failure"]);
   const done = by(["success", "cancelled"]).toSorted((a, b) => (b.end ?? 0) - (b.start ?? 0) - ((a.end ?? 0) - (a.start ?? 0)));
@@ -49,6 +50,11 @@ export function runProgressSections(span: Span, snap: Snapshot, now: number): Ar
         }),
         running.length,
       ),
+    });
+  if (queued.length)
+    sections.push({
+      title: t("progress.queued", { n: queued.length }),
+      body: capped(queued.slice(0, PROGRESS_SHOWN).map((n) => progressLine(n, t("status.queuedFor", { d: formatDuration(now - (n.start ?? now)) }), "tone-attention")), queued.length),
     });
   if (next.length)
     sections.push({

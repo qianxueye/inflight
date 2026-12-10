@@ -434,6 +434,9 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
   const idle = !pr.spans.length && !agentOn && !pr.markers.some((m) => now - ms(m.at) < IDLE_AFTER_MS);
   const rollup = trainHolds || idle ? null : rollupOf(pr);
   if (rollup === "pending") return { kind: "checks", text: t("status.checks"), fact: null, next: null, tone: "neutral" };
+  // A run still waiting for a runner has started nothing; it is not running, however long it has waited.
+  if (live?.kind === "checks" && !rollup && live.outcome === "queued")
+    return { kind: "checks", text: t("status.checksQueued"), fact: t("status.waitingRunner", { d: since(live.start) }), next: null, tone: "attention" };
   if (live?.kind === "checks" && !rollup) {
     const end = f.segments[0]?.end;
     return {
@@ -516,7 +519,7 @@ export function status(pr: Pr, sessions: Session[], f: Forecast, now: number, pa
   const st = withReview(statusOf(pr, sessions, f, now, parent, ahead), pr, now);
   const live = runningSpan(pr);
   if (st.kind === "queued") return { ...st, brief: st.text };
-  if (st.kind === "checks" && live) return { ...st, brief: t("status.runningFor", { d: formatDuration(now - ms(live.start)) }) };
+  if (st.kind === "checks" && live) return { ...st, brief: t(live.outcome === "queued" ? "status.queuedFor" : "status.runningFor", { d: formatDuration(now - ms(live.start)) }) };
   // A merged PR still waiting for master's run says why; a running build says which job it is on.
   if (st.kind === "building" || st.kind === "deploying") return { ...st, brief: st.text === merged() ? t("status.waitingMain") : st.text };
   return { ...st, brief: st.fact === st.next ? null : st.fact };
