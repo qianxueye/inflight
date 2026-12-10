@@ -40,6 +40,8 @@ export interface CodexRun {
   effort: string | null;
   last_kind?: string | null;
   last_agent_message?: string | null;
+  /** The run's last items, oldest first; absent from an older dispatcher. */
+  recent?: Array<{ kind: "agent" | "command"; text: string; at?: string }>;
   /** Set on a run its dispatcher reported, until a status read confirms it. */
   reported?: boolean;
 }
@@ -50,6 +52,8 @@ export interface CodexRunView {
   state: CodexRunState;
   end: number;
   etaSeconds?: number;
+  /** For a stopped run: the task of the later run that took its place. */
+  supersededBy?: string;
 }
 
 let runs: CodexRun[] | null = null;
@@ -89,6 +93,8 @@ export function worktreePath(path: string): string {
 }
 
 function observedState(r: CodexRun, path: string | null): CodexRunState {
+  // A run stopped on purpose stays stopped, whether or not its worktree is still there.
+  if (r.state === "stopped") return "stopped";
   if (r.state === "running" && r.host && (r.host_state !== "ok" || r.host_fresh !== true)) return "unknown";
   // A node run's worktree lives on the node; this Mac may never have had it.
   // A reported start may come before its launcher has made the worktree.
@@ -104,9 +110,19 @@ function observedState(r: CodexRun, path: string | null): CodexRunState {
   }
 }
 
-export function historicalRunState(run: CodexRun): "none" | "ended" | "failed" {
+export function historicalRunState(run: CodexRun): "none" | "ended" | "failed" | "stopped" {
   if (run.state === "done" || run.state === "setup") return "none";
+  if (run.state === "stopped") return "stopped";
   return run.state === "running" ? "ended" : "failed";
+}
+
+/** The first later run that replaced a stopped one: its task named `<task>-b` or `<task>-r<N>`, or it works the same branch. */
+function successorOf(run: CodexRun, all: CodexRun[]): string | undefined {
+  const start = Date.parse(run.started);
+  const stem = new RegExp(`^${run.task.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-(?:b|r\\d+)$`);
+  return all
+    .filter((o) => o !== run && Date.parse(o.started) > start && (stem.test(o.task) || (run.branch !== null && o.branch === run.branch)))
+    .sort((a, b) => Date.parse(a.started) - Date.parse(b.started))[0]?.task;
 }
 
 export function codexRunViews(input: CodexRun[], sinceMs: number, now: number): CodexRunView[] {
@@ -120,8 +136,9 @@ export function codexRunViews(input: CodexRun[], sinceMs: number, now: number): 
     if (worktree) seen.add(worktree);
     const end = state === "running" ? now : Math.max(start + (run.elapsed_s ?? 0) * 1000, Date.parse(run.updated ?? "") || start);
     if (end < sinceMs) return [];
+    const supersededBy = run.state === "stopped" ? successorOf(run, input) : undefined;
     const etaSeconds = state === "running" ? etaForRunning(input, run.model, run.effort, now, (now - start) / 1000) : null;
-    return [{ run, worktree, state, end, ...(etaSeconds === null ? {} : { etaSeconds }) }];
+    return [{ run, worktree, state, end, ...(etaSeconds === null ? {} : { etaSeconds }), ...(supersededBy ? { supersededBy } : {}) }];
   });
 }
 
@@ -155,6 +172,16 @@ export function runRepo(r: CodexRun, map: RepoMap): string | undefined {
   return (r.wt ? map.locate(r.wt)?.repo : undefined) ?? (TRAIN_TASK_KEY && r.repo === TRAIN_TASK_KEY && TRAIN_REPO ? TRAIN_REPO : undefined);
 }
 
+/** A run's recent items as agent lines; items carry no time, so each sits a millisecond before the next, which the card's list key needs. */
+function recentLines(r: CodexRun, fallbackAt: string): Session["recent"] {
+  const items = (r.recent ?? []).filter((item) => item.text.trim());
+  return items.map((item, i) => {
+    const text = item.kind === "command" ? `$ ${item.text}` : item.text;
+    const at = new Date(Date.parse(item.at ?? r.updated ?? fallbackAt) - (items.length - 1 - i)).toISOString();
+    return { role: "agent", text: text.length > MESSAGE_CHARS ? `${text.slice(0, MESSAGE_CHARS)}…` : text, at };
+  });
+}
+
 export function codexSessions(views: CodexRunView[], map: RepoMap): Session[] {
   return views.map(({ run: r, state, end }): Session => {
     const repo = runRepo(r, map);
@@ -171,7 +198,7 @@ export function codexSessions(views: CodexRunView[], map: RepoMap): Session[] {
       ...(title && { titleText: title }),
       ...(folder && { folderText: folder }),
       branch,
-      state: state === "running" || state === "ended" || state === "unknown" ? state : state === "gone" || state === "superseded" ? "ended" : "idle",
+      state: state === "running" || state === "ended" || state === "unknown" ? state : state === "gone" || state === "superseded" || state === "stopped" ? "ended" : "idle",
       runState: state,
       model: [r.model, r.effort].filter(Boolean).join(" ") || null,
       start: span[0],
@@ -179,7 +206,7 @@ export function codexSessions(views: CodexRunView[], map: RepoMap): Session[] {
       activity: [span],
       branchActivity: branch ? { [branch]: [span] } : {},
       lastWords: said ? { text: said.length > MESSAGE_CHARS ? `${said.slice(0, MESSAGE_CHARS)}…` : said, at: r.updated ?? span[1] } : null,
-      recent: [],
+      recent: recentLines(r, span[1]),
       activity_state: state === "running" ? (r.last_kind === "reasoning" ? "talking" : "tool") : null,
       costUsd: null,
       tokens: null,

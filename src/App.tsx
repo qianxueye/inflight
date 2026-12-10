@@ -192,6 +192,7 @@ function Board({ snap, stream, refresh, loadError, onRefresh }: { snap: Snapshot
         refresh={refresh}
         registry={snap.registry}
         owner={snap.owner}
+        work={snap.work ?? null}
         wheelhouse={snap.wheelhouse ?? null}
         demoNote={snap.demo?.error ?? null}
         trainPaused={snap.train?.paused ?? false}

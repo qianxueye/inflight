@@ -2,9 +2,9 @@ import { calibration, errorBand, samples } from "../src/lib/backtest.ts";
 import { agentOnBranch } from "../src/lib/tools.ts";
 import { type EstimateLog, track } from "./accuracy.ts";
 import { LOCAL_STALE_MS } from "../src/lib/freshness.ts";
-import type { BoardState, BranchKey, DemoState, FoldedRun, DemoStatus, ImageVersion, Lane, LiveImage, LocalBranch, Marker, NeedsYou, Outcome, OwnerDecisions, Pr, PrKey, Registry, Release, ReleaseStatus, Session, Snapshot, Span, StageMedians, TextRef, TrainState, TrainStatus, WheelhouseState, WorkflowJob } from "../src/model.ts";
+import type { BoardState, BranchKey, DemoState, FoldedRun, DemoStatus, ImageVersion, Lane, LiveImage, LocalBranch, Marker, NeedsYou, Outcome, OwnerDecisions, Pr, PrKey, Registry, RegisteredWork, Release, ReleaseStatus, Session, Snapshot, Span, StageMedians, TextRef, TrainState, TrainStatus, WheelhouseState, WorkflowJob } from "../src/model.ts";
 import type { GhJob, GhRun, GqlPr } from "./github.ts";
-import { branchKey, branchRowKey, historyKey, isTrainRepo, pipelineOf, prKey, repoId, repoShort, TRAIN_REPO } from "../src/lib/pipeline.ts";
+import { branchKey, branchRowKey, historyKey, isBatchGateRun, isTrainRepo, pipelineOf, prKey, repoId, repoShort, TRAIN_REPO } from "../src/lib/pipeline.ts";
 import { lastCiOf } from "../src/lib/derive.ts";
 import { english, textRef } from "../src/lib/i18n.ts";
 import type { LocalEvent } from "./sessions.ts";
@@ -64,6 +64,8 @@ export interface LocalData {
   /** Null until an uploader that reads the merge train has posted. */
   train: TrainState | null;
   owner: OwnerDecisions | null;
+  /** Absent from uploaders older than the event spool. */
+  work?: RegisteredWork[] | null;
   /** Why Codex runs are missing, when they are. */
   codexError?: string | null;
   demo: DemoState | null;
@@ -140,7 +142,7 @@ export function releaseStatus(g: GqlPr, releases: Release[], error: string | nul
 
 /** A timeline row for work on a branch without a visible PR. */
 /** A pushed HEAD named by the open PR whose branch contains it, a PR of its own before a merge batch that carries it. */
-export function inOpenPr(lb: LocalBranch, open: Pr[]): LocalBranch["published"] {
+export function inOpenPr(lb: LocalBranch, open: Array<Pick<Pr, "branchKey" | "branch" | "number">>): LocalBranch["published"] {
   const p = lb.published;
   if (p?.where !== "pushed") return p;
   const batch = pipelineOf(lb.repo).batchPrefix;
@@ -148,6 +150,67 @@ export function inOpenPr(lb: LocalBranch, open: Pr[]): LocalBranch["published"] 
   const carrying = open.filter((pr) => keys.has(pr.branchKey));
   const pr = carrying.find((c) => !batch || !c.branch.startsWith(batch)) ?? carrying[0];
   return pr ? { where: "pr", pr: pr.number } : p;
+}
+
+/** As many rounds as one branch shows. Plain configuration. */
+const RUNS_SHOWN = 12;
+
+/**
+ * A PR's local state with other branches' rounds folded in. The branch with the newest round speaks for the row with
+ * all of its git facts, since the board reads a round's state together with where its commit is; else the PR's own.
+ */
+export function withFolded(own: LocalBranch | undefined, folded: LocalBranch[]): LocalBranch {
+  const all = own ? [own, ...folded] : folded;
+  const newest = all.filter((b) => b.run).sort((a, b) => a.run!.since.localeCompare(b.run!.since)).at(-1);
+  return {
+    ...(newest ?? own ?? folded[0]),
+    agentCommands: all.flatMap((b) => b.agentCommands),
+    runs: all.flatMap((b) => b.runs ?? []).sort((a, b) => a.start.localeCompare(b.start)).slice(-RUNS_SHOWN),
+  };
+}
+
+/**
+ * Work on a branch with no PR of its own, moved to the open PR it is for: the PR its dispatch named, else the one whose
+ * head it builds on. Its rounds, sessions and local events then read as that PR's. A finished round the PR or main
+ * already carries is left alone; it shows as the PR's folded-round badge or not at all.
+ */
+export function foldIntoPrs(gql: GqlPr[], local: LocalData): LocalData {
+  const heads = new Set(gql.map((g) => branchKey(g.repository.nameWithOwner, g.headRefName)));
+  const open = gql.filter((g) => g.state === "OPEN");
+  const openHeads = open.map((g) => ({ branchKey: branchKey(g.repository.nameWithOwner, g.headRefName), branch: g.headRefName, number: g.number }));
+  const hosts = open.filter((g) => !g.headRefName.startsWith(RELEASE_BRANCH_PREFIX));
+  const moved = new Map<BranchKey, BranchKey>();
+  for (const [key, lb] of Object.entries(local.branches)) {
+    if (heads.has(key)) continue;
+    const published = inOpenPr(lb, openHeads);
+    if (lb.run?.state === "committed" && (published?.where === "main" || published?.where === "pr")) continue;
+    const ofRepo = hosts.filter((g) => repoId(g.repository.nameWithOwner) === repoId(lb.repo));
+    const host = ofRepo.find((g) => g.number === lb.dispatchedFor) ?? ofRepo.find((g) => g.headRefName === lb.buildsOn);
+    if (host) moved.set(key, branchKey(host.repository.nameWithOwner, host.headRefName));
+  }
+  if (!moved.size) return local;
+  const to = (k: BranchKey): BranchKey => moved.get(k) ?? k;
+  const branches: Record<BranchKey, LocalBranch> = {};
+  const into = new Map<BranchKey, LocalBranch[]>();
+  for (const [key, lb] of Object.entries(local.branches)) {
+    if (moved.has(key)) into.set(to(key), [...(into.get(to(key)) ?? []), lb]);
+    else branches[key] = lb;
+  }
+  for (const [key, folded] of into) branches[key] = withFolded(local.branches[key], folded);
+  const sessions = local.sessions.map((s) => {
+    const keys = Object.keys(s.branchActivity);
+    if (!keys.some((k) => moved.has(k)) && !(s.branch && moved.has(s.branch))) return s;
+    const activity: Session["branchActivity"] = {};
+    for (const k of keys) activity[to(k)] = [...(activity[to(k)] ?? []), ...s.branchActivity[k]].sort((a, b) => a[0].localeCompare(b[0]));
+    return { ...s, branch: s.branch && to(s.branch), branchActivity: activity };
+  });
+  return {
+    ...local,
+    branches,
+    sessions,
+    branchesBySession: Object.fromEntries(Object.entries(local.branchesBySession).map(([id, keys]) => [id, [...new Set(keys.map(to))]])),
+    localEvents: local.localEvents.map((e) => (e.branch && moved.has(e.branch) ? { ...e, branch: to(e.branch) } : e)),
+  };
 }
 
 function branchRow(key: BranchKey, local: LocalData, lb: LocalBranch): Pr {
@@ -236,7 +299,7 @@ function trainSpans(g: GqlPr, runs: GhRun[], jobsByRun: Record<number, GhJob[]>,
   const markers: Marker[] = [];
   for (const b of train?.batches ?? []) {
     if (!b.members.includes(g.number)) continue;
-    const gate = runs.filter((r) => r.event === "pull_request" && r.head_branch === `${batchPrefix}${b.id}`);
+    const gate = runs.filter((r) => isBatchGateRun(r, batchPrefix) && r.head_branch === `${batchPrefix}${b.id}`);
     for (const r of gate) spans.push(runSpan("queue", r, jobsByRun[r.id] ?? [], textRef("snap.batch", { n: b.pr })));
     const joined = created.get(b.pr) ?? gate.map((r) => r.created_at).sort()[0];
     if (joined) markers.push({ kind: "enqueued", at: joined, ...labelled(textRef("snap.batchJoined", { n: b.pr })), ok: true });
@@ -342,13 +405,15 @@ function buildPr(
 
   const isBatchPr = pipeline.batchPrefix !== null && g.headRefName.startsWith(pipeline.batchPrefix);
   const prRuns = runs
-    .filter((r) => r.event === "pull_request" && r.head_branch === g.headRefName)
+    .filter((r) => (isBatchPr ? isBatchGateRun(r, pipeline.batchPrefix!) : r.event === "pull_request") && r.head_branch === g.headRefName)
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
   const pushed = new Set<string>();
   for (const r of prRuns) {
     // Several workflows start on one push; it is one push mark.
     if (!pushed.has(r.head_sha)) markers.push({ kind: "push", at: r.created_at, ...labelled(textRef("snap.pushed", { sha: r.head_sha.slice(0, 7) })), ok: true });
     pushed.add(r.head_sha);
+    // A run GitHub skipped whole never ran; the push mark says all there is to say.
+    if (r.status === "completed" && r.conclusion === "skipped") continue;
     // A batch PR's own run is the train's gate, so it reads as the queue stage.
     spans.push(isBatchPr ? runSpan("queue", r, jobs(r), textRef("snap.batchGate")) : runSpan("checks", r, jobs(r), pipeline.mergeTrain ? textRef("snap.prChecks") : (r.name ?? textRef("snap.prChecks"))));
   }
@@ -604,7 +669,11 @@ function readErrorText(errors: Record<string, string> | undefined): string | nul
 }
 
 /** One snapshot from the two halves: GitHub's runs and PRs, and this Mac's agents and worktrees. */
-export function assemble(server: GithubData, local: LocalData, githubError: string | null, log: EstimateLog | null): Snapshot {
+/** A stopped run's row stays this long after the stop, then leaves the board if it was replaced or left no work. Plain configuration. */
+const STOPPED_GRACE_MS = 30 * 60_000;
+
+export function assemble(server: GithubData, uploaded: LocalData, githubError: string | null, log: EstimateLog | null): Snapshot {
+  const local = foldIntoPrs(server.gql, uploaded);
   const gh: GithubData = { ...server, releases: withImages(server.releases ?? [], local.images ?? null) };
   const since = new Date(gh.sinceMs).toISOString();
   const runsByRepo = new Map<string, GhRun[]>();
@@ -648,8 +717,10 @@ export function assemble(server: GithubData, local: LocalData, githubError: stri
     }
     const row = branchRow(key, local, { ...lb, published });
     const live = local.sessions.some((s) => row.sessionIds.includes(s.id) && s.state === "running" && s.branch === key);
+    const stoppedAway = lb.run?.state === "stopped" && Date.parse(local.collectedAt) - Date.parse(lb.run.endedAt ?? lb.run.since) > STOPPED_GRACE_MS
+      && (Boolean(lb.run.supersededBy) || (!unpushed && !((lb.uncommitted ?? 0) > 0)));
     const work = lb.run
-      ? ["running", "awaiting", "committed", "failed"].includes(lb.run.state)
+      ? ["running", "awaiting", "committed", "failed", "stopped"].includes(lb.run.state) && !stoppedAway
       : (lb.uncommitted ?? 0) > 0 || unpushed || (row.sessionIds.length > 0 && ((lb.aheadMain ?? 0) > 0 || live));
     if (prBranches.has(key) ? unpushed : work) prs.push(row);
   }
@@ -688,6 +759,7 @@ export function assemble(server: GithubData, local: LocalData, githubError: stri
     demo: local.demo ? { readAt: local.demo.readAt, error: view.demo.why && english(view.demo.why), ...(view.demo.why && { errorText: view.demo.why }) } : null,
     releaseError: gh.releaseError ?? null,
     owner: local.owner,
+    work: local.work ?? null,
     wheelhouse: local.wheelhouse ?? null,
     train: local.train ? { readAt: local.train.readAt, paused: local.train.paused ?? false, longestWait: local.train.longestWait, error: local.train.error, boardIssue: local.train.boardIssue ?? null } : null,
   };

@@ -5,7 +5,7 @@ import type { Row } from "../lib/derive.ts";
 import { agentAbsence, statusMeaning, waitingOn } from "../lib/explain.ts";
 import { t } from "../lib/i18n.ts";
 import { formatClock, formatDuration, ms } from "../lib/time.ts";
-import { agentOnBranch, TOOL_NAME, workingOn } from "../lib/tools.ts";
+import { agentOnBranch, toolName, workingOn } from "../lib/tools.ts";
 import { prRef } from "../lib/pipeline.ts";
 import type { AgentCommand, Pr, PrKey, Session } from "../model.ts";
 import { ToolIcon } from "./icons.tsx";
@@ -29,7 +29,7 @@ function AgentLine({ session, pr }: { session: Session; pr: Pr }) {
   const here = workingOn(session, pr.branchKey);
   return (
     <div className="tip-agent">
-      <ToolIcon tool={session.tool} size={14} />
+      <ToolIcon tool={session.tool} model={session.model} size={14} />
       <span className="truncate">{session.title}</span>
       <span className="tip-dim num">{here ? t("group.workingNow") : t("group.idleSince", { at: formatClock(ms(session.end)) })}</span>
     </div>
@@ -81,7 +81,7 @@ export function AgentTip({ session, pr, now }: { session: Session; pr: Pr; now: 
     <Tip
       title={session.title}
       state={here ? t("group.workingNow") : session.state === "running" ? t("rowtip.elsewhere") : t("group.idleSince", { at: formatClock(ms(session.end)) })}
-      lead={t(here ? "rowtip.sessionHere" : "rowtip.sessionEarlier", { tool: TOOL_NAME[session.tool] })}
+      lead={t(here ? "rowtip.sessionHere" : "rowtip.sessionEarlier", { tool: toolName(session.tool, session.model) })}
       facts={facts}
       hint={t("rowtip.conversationHint")}
     />

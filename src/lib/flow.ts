@@ -248,10 +248,13 @@ export function buildFlow(span: Span, workflow: WorkflowJob[], jobDurations: Rec
 export interface Progress {
   done: number;
   running: number;
+  /** Groups whose jobs are all waiting for a runner; nothing in them has started. */
+  queued: number;
   left: number;
   failed: number;
   total: number;
   runningNames: string[];
+  queuedNames: string[];
   leftNames: string[];
   failedNames: string[];
 }
@@ -261,16 +264,19 @@ export function progressOf(flow: Flow): Progress {
     const wanted = new Set(s);
     return flow.nodes.filter((n) => wanted.has(n.status));
   };
-  const running = by(["running", "queued"]);
+  const running = by(["running"]);
+  const queued = by(["queued"]);
   const left = by(["pending"]);
   const failed = by(["failure"]);
   return {
     done: by(["success", "cancelled"]).length,
     running: running.length,
+    queued: queued.length,
     left: left.length,
     failed: failed.length,
     total: flow.nodes.length,
     runningNames: running.map((n) => n.label),
+    queuedNames: queued.map((n) => n.label),
     leftNames: left.map((n) => n.label),
     failedNames: failed.map((n) => n.label),
   };

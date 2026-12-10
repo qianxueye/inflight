@@ -25,6 +25,10 @@ export const WATCHED_OWNERS = [
 /** The workflow whose runs are the train repository's checks. */
 export const CI_WORKFLOW_FILE = "gate-verification.yml";
 
+/** A batch's full gate: a push to its `batch/` branch now, a pull_request run on the batch PR before that. */
+export const isBatchGateRun = (r: { event: string; head_branch: string }, batchPrefix: string): boolean =>
+  r.head_branch.startsWith(batchPrefix) && (r.event === "push" || r.event === "pull_request");
+
 /** The stages one repository's path to production really has; absent stages are never drawn or forecast. */
 export interface Pipeline {
   /** A default-branch build and deploy after each merge. Off: no push trigger; the train repository deploys go by version tag. */

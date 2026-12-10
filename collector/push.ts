@@ -6,6 +6,7 @@ import { headerToken } from "./auth.ts";
 import { collectLocal } from "./local-state.ts";
 import { watchReports } from "./reported.ts";
 import { uploadRefusal } from "./upload-target.ts";
+import { writeWorklist } from "./worklist-feed.ts";
 
 const SERVER = process.env.INFLIGHT_SERVER ?? "http://127.0.0.1:5173";
 const SECRET = process.env.INFLIGHT_UPLOAD_SECRET ? headerToken("INFLIGHT_UPLOAD_SECRET", process.env.INFLIGHT_UPLOAD_SECRET) : undefined;
@@ -33,6 +34,8 @@ for (;;) {
   const started = Date.now();
   try {
     const data = await collectLocal(Date.now() - WINDOW_HOURS * 3600_000, branches);
+    // The worklist is a local file and never delays or fails an upload.
+    void writeWorklist().catch((e) => console.error(`[inflight worklist] ${new Date().toISOString()} ${String(e)}`));
     // A redirect could carry the upload past the pinned target, so none is followed.
     const res = await fetch(`${SERVER}/api/local`, {
       method: "POST",

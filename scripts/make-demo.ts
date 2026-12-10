@@ -329,6 +329,7 @@ const localStates: Record<CodexRunState, [string, number, Partial<LocalBranch>?]
   gone: ["Update deploy records", 42],
   "output-not-in-worktree": ["Fix keyboard navigation", 45],
   superseded: ["Adjust session grouping", 48],
+  stopped: ["Retry the merge check", 50],
 };
 const cards = Object.entries(localStates).map(([state, [task, since, git]]) => card(worktree(`demo/local-${state}`, state as CodexRunState, task, since, git)));
 cards.push(card(worktree("demo/local-running-no-eta", "running", "Check cache reads", 7)));
@@ -497,6 +498,7 @@ const demo: Snapshot = {
   etaFactor: { [DEMO_TRAIN_REPO]: fixture.etaFactor[DEMO_TRAIN_REPO] },
   etaBand: { [DEMO_TRAIN_REPO]: fixture.etaBand[DEMO_TRAIN_REPO] },
   owner: null,
+  work: null,
   wheelhouse: null,
   train: null,
   demo: null,

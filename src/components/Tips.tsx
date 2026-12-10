@@ -9,7 +9,7 @@ import { t } from "../lib/i18n.ts";
 import { handedLabel, outcomeLabel, STAGE_INK, stageLabel, usualKey } from "../lib/stage.ts";
 import { CI_WORKFLOW_FILE, pipelineOf, prRef } from "../lib/pipeline.ts";
 import { formatClock, formatDuration, formatEta, ms } from "../lib/time.ts";
-import { TOOL_NAME } from "../lib/tools.ts";
+import { toolName } from "../lib/tools.ts";
 import type { Lane, Marker, Outcome, Pr, Session, Snapshot, Span } from "../model.ts";
 import type { KeyMark } from "../lib/key.ts";
 import { BuiltImages } from "./ImageList.tsx";
@@ -215,7 +215,7 @@ export function ActivityTip({ session, burst, pr }: { session: Session; burst: [
     }, []);
   const said = session.recent.filter((m) => within(m.at)).slice(-SAID_SHOWN);
   const now = session.state === "running" && session.branch === pr.branchKey && burst[1] === session.end;
-  const facts: Array<[string, ReactNode]> = [["Agent", `${TOOL_NAME[session.tool]} · ${session.folder}`]];
+  const facts: Array<[string, ReactNode]> = [["Agent", `${toolName(session.tool, session.model)} · ${session.folder}`]];
   if (session.model) facts.push([t("tip.model"), session.model]);
   if (session.costUsd !== null) facts.push([t("tip.spent"), t("tip.spentSession", { usd: session.costUsd.toFixed(2) })]);
   if (session.contextPct !== null) facts.push([t("tip.context"), t("tip.contextFull", { pct: Math.round(session.contextPct) })]);

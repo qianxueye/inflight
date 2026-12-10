@@ -6,7 +6,7 @@ import { TRAIN_REPO, BOARD_PIPELINE, isTrainRepo, pipelineOf, prRef, repoId } fr
 import { t, type PlainKey } from "./i18n.ts";
 import { landsWith, MEDIAN_OF, merged, usualKey } from "./stage.ts";
 import { formatClock, formatDuration, formatEta, formatIn, ms } from "./time.ts";
-import { agentOnBranch, leadSession, TOOL_NAME } from "./tools.ts";
+import { agentOnBranch, leadSession, runningModel, toolName } from "./tools.ts";
 
 export type Tone = "neutral" | "attention" | "ready" | "danger" | "live" | "queue" | "ship" | "committed" | "merged" | "muted";
 
@@ -341,10 +341,11 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
     // A branch row's state is its newest local round's, worded as the round chip words it.
     const run = pr.local?.run;
     const idle = t("status.idleFor", { d: formatDuration(now - lastOn(pr, sessions)) });
-    if (run?.state === "running") return { kind: "working", text: runLabel("running"), fact: t("status.runningFor", { d: formatDuration(now - ms(run.since)) }), next: null, tone: "live" };
+    if (run?.state === "running") return { kind: "working", text: runLabel("running", runningModel(pr.local)), fact: t("status.runningFor", { d: formatDuration(now - ms(run.since)) }), next: null, tone: "live" };
     if (agentOn) return { kind: "working", text: t("status.agentWorking"), fact: t("status.noOpenPr"), next: null, tone: "neutral" };
     if (pr.local?.runs?.at(-1)?.state === "committed") return committedStatus(pr.local.published);
     if (run?.state === "awaiting") return { kind: "open", text: runLabel("awaiting"), fact: idle, next: null, tone: "attention" };
+    if (run?.state === "stopped") return { kind: "open", text: runLabel("stopped"), fact: run.supersededBy ? t("status.supersededBy", { task: run.supersededBy }) : null, next: null, tone: "muted" };
     if (run?.state === "failed") return { kind: "open", text: runLabel("failed"), fact: idle, next: null, tone: "danger" };
     return { kind: "open", text: t("status.noOpenPr"), fact: idle, next: null, tone: "muted" };
   }
@@ -433,6 +434,9 @@ function statusOf(pr: Pr, sessions: Session[], f: Forecast, now: number, parent:
   const idle = !pr.spans.length && !agentOn && !pr.markers.some((m) => now - ms(m.at) < IDLE_AFTER_MS);
   const rollup = trainHolds || idle ? null : rollupOf(pr);
   if (rollup === "pending") return { kind: "checks", text: t("status.checks"), fact: null, next: null, tone: "neutral" };
+  // A run still waiting for a runner has started nothing; it is not running, however long it has waited.
+  if (live?.kind === "checks" && !rollup && live.outcome === "queued")
+    return { kind: "checks", text: t("status.checksQueued"), fact: t("status.waitingRunner", { d: since(live.start) }), next: null, tone: "attention" };
   if (live?.kind === "checks" && !rollup) {
     const end = f.segments[0]?.end;
     return {
@@ -515,7 +519,7 @@ export function status(pr: Pr, sessions: Session[], f: Forecast, now: number, pa
   const st = withReview(statusOf(pr, sessions, f, now, parent, ahead), pr, now);
   const live = runningSpan(pr);
   if (st.kind === "queued") return { ...st, brief: st.text };
-  if (st.kind === "checks" && live) return { ...st, brief: t("status.runningFor", { d: formatDuration(now - ms(live.start)) }) };
+  if (st.kind === "checks" && live) return { ...st, brief: t(live.outcome === "queued" ? "status.queuedFor" : "status.runningFor", { d: formatDuration(now - ms(live.start)) }) };
   // A merged PR still waiting for master's run says why; a running build says which job it is on.
   if (st.kind === "building" || st.kind === "deploying") return { ...st, brief: st.text === merged() ? t("status.waitingMain") : st.text };
   return { ...st, brief: st.fact === st.next ? null : st.fact };
@@ -753,7 +757,7 @@ function conversationGroups(rows: Row[], order: OrderBy): Group[] {
       key,
       title: session?.title ?? t("group.noSession"),
       summary: session ? (session.state === "running" ? t("group.workingNow") : t("group.idleSince", { at: formatClock(ms(session.end)) })) : null,
-      explain: session ? t("group.sessionExplain", { tool: TOOL_NAME[session.tool] }) : t("group.noSessionExplain"),
+      explain: session ? t("group.sessionExplain", { tool: toolName(session.tool, session.model) }) : t("group.noSessionExplain"),
       summaryExplain: null,
       tone: session?.state === "running" ? "live" : "muted",
       icon: "working",

@@ -38,7 +38,7 @@ function RunTip({ p, span }: { p: Progress; span: Span }) {
       wide
       title={t("rowlabel.runProgress")}
       state={t("rowlabel.doneOf", { done: p.done, total: p.total })}
-      lead={t("rowlabel.runLead", { done: p.done, running: p.running, left: p.left, failed: p.failed })}
+      lead={t("rowlabel.runLead", { done: p.done, running: p.running, queued: p.queued, left: p.left, failed: p.failed })}
       sections={runProgressSections(span, snap, ms(snap.generatedAt))}
     />
   );
@@ -47,7 +47,7 @@ function RunTip({ p, span }: { p: Progress; span: Span }) {
 /** What the bar's text says, in the same counts the tooltip lists: failed, running, and not started yet. */
 function runSummary(p: Progress): string {
   if (p.failed) return t("rowlabel.failed", { n: p.failed });
-  const parts = [p.running && t("rowlabel.running", { n: p.running }), p.left && t("rowlabel.next", { n: p.left })].filter(Boolean);
+  const parts = [p.running && t("rowlabel.running", { n: p.running }), p.queued && t("rowlabel.queued", { n: p.queued }), p.left && t("rowlabel.next", { n: p.left })].filter(Boolean);
   // Every group finished but the run is not closed yet: "done" would claim more than GitHub does.
   return parts.length ? parts.join(t("join.list")) : t("rowlabel.ending");
 }
@@ -68,7 +68,7 @@ function RunBar({ p, span }: { p: Progress; span: Span }) {
 /** The second line of the right column says the thing that matters for this stage, and nothing the section already says. */
 function StageDetail({ row, showState }: { row: Row; showState: boolean }) {
   const { status, progress } = row;
-  const live = status.kind === "checks" || status.kind === "building" || (status.kind === "queued" && progress && progress.left + progress.running > 0);
+  const live = status.kind === "checks" || status.kind === "building" || (status.kind === "queued" && progress && progress.left + progress.running + progress.queued > 0);
   const run = runningSpan(row.pr);
   if (live && progress && run) return <RunBar p={progress} span={run} />;
   // A held PR or one with open threads that an agent is working on says so, as a failing one does.
@@ -175,7 +175,7 @@ export function RowLabel({ row, history, showState, agentGrouped = false, stackA
           {!agentGrouped &&
             (lead ? (
               <Hint content={<AgentTip session={lead} pr={pr} now={ms(snap.generatedAt)} />} className={`agent${agentHere ? " live" : ""}`} style={{ "--agent": agentColor(agentFamily(lead)) } as CSSProperties}>
-                <ToolIcon tool={lead.tool} size={16} />
+                <ToolIcon tool={lead.tool} model={lead.model} size={16} />
                 {/* An agent on the branch now has its title shimmer, so it reads apart from one that worked here before. */}
                 <span className={`truncate${agentHere ? " shimmer" : ""}`}>{lead.title}</span>
                 {row.sessions.length > 1 && <span className="more num">+{row.sessions.length - 1}</span>}

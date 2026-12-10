@@ -173,6 +173,7 @@ export function livePlugin(): Plugin {
   // Saved before the merge train was read: unknown until the Mac's next upload.
   local.train ??= null;
   local.owner ??= null;
+  local.work ??= null;
   local.demo ??= null;
   // Saved before the Mac read images: none known until its next upload.
   local.images ??= null;

@@ -22,7 +22,8 @@ export function meaning(mark: KeyMark): string {
     if (mark.outcome === "failure") return t(mark.stage === "queue" ? "key.failedQueue" : "key.failedRun");
     if (mark.outcome === "cancelled") return t("key.cancelled");
     const said = stageMeaning(mark.stage, mark.plain);
-    if (mark.outcome === "running" || mark.outcome === "queued") return t("key.running", { said });
+    if (mark.outcome === "queued") return t("key.queued", { said });
+    if (mark.outcome === "running") return t("key.running", { said });
     return said;
   }
   if (mark.kind === "projection") return t(mark.overdue ? "key.projectionOverdue" : "key.projection");

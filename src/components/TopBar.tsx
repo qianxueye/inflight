@@ -7,12 +7,12 @@ import { getLocale, type Locale, setLocale, t } from "../lib/i18n.ts";
 import type { TimeSplit } from "../lib/time-split.ts";
 import { BOARD_PIPELINE, TRAIN_REPO, repoId } from "../lib/pipeline.ts";
 import { formatClock, formatEta, formatIn } from "../lib/time.ts";
-import type { Accuracy, BoardIssue, OwnerDecisions, PrKey, RefreshState, Registry, WheelhouseState } from "../model.ts";
+import type { Accuracy, BoardIssue, OwnerDecisions, PrKey, RefreshState, Registry, RegisteredWork, WheelhouseState } from "../model.ts";
 import { LiveImages } from "./ImageList.tsx";
 import { RefreshButton } from "./RefreshButton.tsx";
 import { Hint } from "./Text.tsx";
 import { Tip } from "./Tips.tsx";
-import { AccuracyChip, FreshnessStamp, OwnerChip, PrList, TimeSplitChip, WheelhouseChip } from "./TopBarStats.tsx";
+import { AccuracyChip, FreshnessStamp, OwnerChip, PrList, TimeSplitChip, WheelhouseChip, WorkChip } from "./TopBarStats.tsx";
 import "./TopBar.css";
 
 const NEXT_SHOWN = 3;
@@ -50,6 +50,7 @@ interface Props {
   refresh: RefreshState | null;
   registry: Registry;
   owner: OwnerDecisions | null;
+  work: RegisteredWork[] | null;
   wheelhouse: WheelhouseState | null;
   /** Why the Demo host could not be read, when it could not. */
   demoNote: string | null;
@@ -107,7 +108,7 @@ function Choice<T extends string>({ label, value, options, onChange, bare = fals
   );
 }
 
-export function TopBar({ summary, now, wall, refresh, registry, owner, wheelhouse, demoNote, trainPaused, boardIssue, split, accuracy, fresh, group, order, onGroup, onOrder, onZoom, onNow, onJump, project, projects, onProject, train, onRefresh }: Props) {
+export function TopBar({ summary, now, wall, refresh, registry, owner, work, wheelhouse, demoNote, trainPaused, boardIssue, split, accuracy, fresh, group, order, onGroup, onOrder, onZoom, onNow, onJump, project, projects, onProject, train, onRefresh }: Props) {
   return (
     <header className="topbar">
       {train && <NeedsChip needs={summary.needYou} label={t("topbar.coordinator")} title={(n) => t("topbar.coordinatorTitle", { n })} none={t("topbar.coordinatorNone")} lead={t("topbar.coordinatorLead")} />}
@@ -124,6 +125,7 @@ export function TopBar({ summary, now, wall, refresh, registry, owner, wheelhous
 
       {/* Without a deploy after merge nothing is ever on its way live; only the checks estimates' score is left. */}
       {train && <OwnerChip owner={owner} />}
+      <WorkChip work={work} />
       <WheelhouseChip wheelhouse={wheelhouse} />
 
       {train && boardIssue && (

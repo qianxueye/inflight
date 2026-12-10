@@ -11,7 +11,7 @@ import { pool } from "./github.ts";
 
 const run = promisify(execFile);
 
-async function git(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<{ out: string; code: number }> {
+export async function git(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<{ out: string; code: number }> {
   try {
     // Agents commit in these worktrees while this runs; an optional index refresh could collide with their index.lock.
     const { stdout } = await run("git", ["--no-optional-locks", "-C", cwd, ...args], { env, maxBuffer: 16 * 1024 * 1024 });
@@ -74,6 +74,15 @@ export interface RepoMap {
   locate(path: string): Worktree | null;
   /** Worktree branch keys of every repository with a branch of this name. */
   named(branch: string): BranchKey[];
+  /** Every watched checkout with all its worktrees, whether or not a branch is checked out in them. */
+  checkouts: Checkout[];
+}
+
+export interface Checkout {
+  path: string;
+  repo: string;
+  defaultBranch: string | null;
+  worktrees: Array<{ path: string; branch: string | null }>;
 }
 
 /** Paths as git and the transcripts print them differ in /tmp versus /private/tmp; both spellings are tried. */
@@ -136,7 +145,7 @@ export async function repoMap(workspace: string, extra: string[]): Promise<RepoM
     return named?.wt ?? null;
   };
   const named = (branch: string) => [...byBranch].flatMap(([key, wt]) => (wt.branch === branch ? [key] : []));
-  const value: RepoMap = { byBranch, locate, named };
+  const value: RepoMap = { byBranch, locate, named, checkouts: checkouts.flatMap((c) => (c ? [c] : [])) };
   repoMapCache = { at: Date.now(), key: cacheKey, value };
   return value;
 }
@@ -200,16 +209,36 @@ async function commitsSinceRun(path: string, run: CodexRun): Promise<boolean | n
 /** Remote branches listed at most for one commit; enough to find the PR that carries it. Plain configuration. */
 const MAX_CONTAINING = 50;
 
-/** Where HEAD's commit already is: inside the default branch, inside some remote branches, or only on this machine. */
-async function publishedHead(path: string, master: string | null): Promise<Published | null> {
+/** Where a ref's commit (HEAD by default) already is: inside the default branch, inside some remote branches, or only on this machine. */
+async function publishedHead(path: string, master: string | null, ref = "HEAD"): Promise<Published | null> {
   if (!master) return null;
-  const inMain = await git(path, ["merge-base", "--is-ancestor", "HEAD", master]);
+  const inMain = await git(path, ["merge-base", "--is-ancestor", ref, master]);
   if (inMain.code === 0) return { where: "main" };
   if (inMain.code !== 1) return null;
-  const refs = await git(path, ["for-each-ref", "--contains", "HEAD", "--format=%(refname:short)", "refs/remotes/origin/"]);
+  const refs = await git(path, ["for-each-ref", "--contains", ref, "--format=%(refname:short)", "refs/remotes/origin/"]);
   if (refs.code !== 0) return null;
   const branches = refs.out.split("\n").filter((r) => r.startsWith("origin/") && r !== "origin/HEAD").map((r) => r.slice("origin/".length));
   return branches.length ? { where: "pushed", branches: branches.slice(0, MAX_CONTAINING) } : { where: "local" };
+}
+
+/**
+ * The open PR branch whose origin tip is in `ref`'s history and not in main: a fold round branched from a PR's head
+ * builds on it. Of several, the one nearest `ref`; null when none is, when two are equally near, or when git failed.
+ */
+export async function prHeadBelow(path: string, master: string, ref: string, openBranches: string[], own: string): Promise<string | null> {
+  const open = new Set(openBranches.filter((b) => b !== own));
+  if (!open.size) return null;
+  const merged = await git(path, ["for-each-ref", "--merged", ref, "--no-merged", master, "--format=%(refname:lstrip=3)%09%(objectname)", "refs/remotes/origin/"]);
+  if (merged.code !== 0) return null;
+  const tips = merged.out.split("\n").flatMap((line) => {
+    const [branch, oid] = line.split("\t");
+    return branch && oid && open.has(branch) ? [{ branch, oid }] : [];
+  });
+  if (tips.length <= 1) return tips[0]?.branch ?? null;
+  const near = await Promise.all(tips.map(async (tip) => ({ ...tip, count: await git(path, ["rev-list", "--count", `${tip.oid}..${ref}`]) })));
+  if (near.some((n) => n.count.code !== 0)) return null;
+  const sorted = near.map((n) => ({ branch: n.branch, count: Number(n.count.out) })).sort((a, b) => a.count - b.count);
+  return sorted[0].count < sorted[1].count ? sorted[0].branch : null;
 }
 
 /** Each non-merge commit's `git patch-id --stable` over a range, by commit; null when git failed. */
@@ -245,13 +274,13 @@ async function branchPatches(path: string, master: string, branch: string): Prom
 }
 
 /**
- * HEAD's own commits matched by patch content: whether main has an equal patch for each, which open PR branches carry
+ * A ref's (HEAD by default) own commits matched by patch content: whether main has an equal patch for each, which open PR branches carry
  * all the rest, and how many have an equal patch nowhere. A cherry-picked commit is the same work under another id.
  */
-async function copiesOf(path: string, master: string, openBranches: string[]): Promise<{ commits: number; unmatched: number; allInMain: boolean; carriers: string[] } | null> {
-  const own = await patchIds(path, `${master}..HEAD`);
+export async function copiesOf(path: string, master: string, openBranches: string[], ref = "HEAD"): Promise<{ commits: number; unmatched: number; allInMain: boolean; carriers: string[] } | null> {
+  const own = await patchIds(path, `${master}..${ref}`);
   if (!own?.size) return null;
-  const cherry = await git(path, ["cherry", master, "HEAD"]);
+  const cherry = await git(path, ["cherry", master, ref]);
   if (cherry.code !== 0) return null;
   const inMain = new Set(cherry.out.split("\n").flatMap((l) => (l.startsWith("- ") ? [l.slice(2)] : [])));
   const sets = await pool(openBranches, 4, async (b) => [b, await branchPatches(path, master, b)] as const);
@@ -276,7 +305,7 @@ export async function localBranch(wt: Worktree & { branch: string }, running: Ma
   const MASTER = wt.defaultBranch ? `origin/${wt.defaultBranch}` : null;
   const unknown = Promise.resolve({ out: "", code: 128 });
   const hasUpstream = (await git(path, ["rev-parse", "--verify", "--quiet", upstream])).code === 0;
-  const [ahead, dirty, behind, merge, own, head, committed, published] = await Promise.all([
+  const [ahead, dirty, behind, merge, own, head, committed, published, buildsOn] = await Promise.all([
     hasUpstream ? git(path, ["rev-list", "--count", `${upstream}..HEAD`]) : Promise.resolve({ out: "", code: 1 }),
     git(path, ["status", "--porcelain"]),
     MASTER ? git(path, ["rev-list", "--count", `HEAD..${MASTER}`]) : unknown,
@@ -285,6 +314,7 @@ export async function localBranch(wt: Worktree & { branch: string }, running: Ma
     git(path, ["log", "-1", "--format=%ct%n%(trailers:key=Co-Authored-By,valueonly)", "HEAD", "--"]),
     latest?.state === "none" && latest.run.state === "done" ? commitsSinceRun(path, latest.run) : null,
     publishedHead(path, MASTER),
+    MASTER ? prHeadBelow(path, MASTER, "HEAD", openBranches, branch) : null,
   ]);
   // merge-tree prints the tree id first, then one conflicted path per line.
   const conflicts = merge.code === 1 ? merge.out.split("\n").slice(1).filter(Boolean) : [];
@@ -315,6 +345,7 @@ export async function localBranch(wt: Worktree & { branch: string }, running: Ma
     unpushed: ahead.code === 0 ? Number(ahead.out) : null,
     published: where,
     onlyHere,
+    buildsOn,
     uncommitted,
     lastCommitAt: head.code === 0 && head.out ? new Date(Number(head.out.split("\n")[0]) * 1000).toISOString() : null,
     lastCommitBy: head.code === 0 ? head.out.split("\n")[1]?.replace(/<[^>]*>/, "").trim() || null : null,
@@ -369,6 +400,7 @@ function runFields(views: CodexRunView[], state: CodexRunState | undefined): Pic
       task: latest.run.task,
       since: new Date(latest.run.started).toISOString(),
       ...(state === "running" && latest.etaSeconds !== undefined ? { etaSeconds: latest.etaSeconds } : {}),
+      ...(state === "stopped" ? { endedAt: new Date(latest.end).toISOString(), ...(latest.supersededBy ? { supersededBy: latest.supersededBy } : {}) } : {}),
     } : null,
     runs: views.slice(0, 12).map((view, i) => {
       const runState = i === 0 && state ? state : historicalRunState(view.run);
@@ -379,6 +411,7 @@ function runFields(views: CodexRunView[], state: CodexRunState | undefined): Pic
         start: new Date(view.run.started).toISOString(),
         end: runState === "running" ? null : new Date(view.end).toISOString(),
         state: runState,
+        ...(runState === "stopped" && view.supersededBy ? { supersededBy: view.supersededBy } : {}),
       };
     }).reverse(),
   };

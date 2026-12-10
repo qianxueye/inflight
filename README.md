@@ -20,6 +20,7 @@ Click a row to see its path to production and the agent conversation. Click a ru
 - **Markers** for opened, added to and ejected from the queue, merged, and deployed; globes on the time axis for each production deploy. Only now and the day boundary run down the board as lines.
 - **Stacks** drawn as a thin line in the stack's colour joining the PR icons, numbered bottom first; a PR higher up says it lands with its stack.
 - **Agents**: the session on each PR (tool icon and tab title), a shimmering title when an agent is on the branch right now, and where a linked agent is otherwise (idle, waiting for you, on another branch). An agent counts as on a branch when its session runs on that branch, or when a command it started (a test stack, a CI watch) is still running in the branch's worktree, which catches background agents whose transcripts go quiet during a long command.
+- **Fold rounds**: a round on a branch of its own that is for an open PR shows on that PR's row, with its sessions: the PR its dispatcher named (`pr` in its spool events), else the open PR whose head the branch builds on (the nearest of a stack). A branch that is a PR head itself keeps its own row.
 - **Shipped rows** stay compact; hovering the title shows the state and every agent that worked on it. A PR whose master run was cancelled by a newer push reads as shipped by the run that deployed it.
 
 ### Every mark explains itself
@@ -93,10 +94,20 @@ Mac uploader ── POST /api/local every 10s ──▶  Vite dev server + live 
 | `INFLIGHT_UPLOAD_SECRET` | server, uploader | shared secret for `/api/local`; required by the uploader for remote uploads |
 | `INFLIGHT_PUSH_MS` | uploader | upload interval (default 10s) |
 | `INFLIGHT_REPO_ROOT` | uploader | path to the checkout whose worktrees agents use |
+| `INFLIGHT_QUEUE_TASK` | uploader | records task whose `[wait #N] {pr=#M}` lines mark draft PRs as waiting; unset, no draft waits |
+| `INFLIGHT_WORKLIST` | uploader | where the worklist is written each cycle (default `~/.local/state/inflight/worklist.json`) |
 | `INFLIGHT_EVENTS_DIR` | uploader, dispatchers | folder for run reports (default `~/.cache/inflight/events`) |
 | `INFLIGHT_CLOUD_SECRET` | server | bearer key for cloud session events; unset, the cloud route is not opened |
 | `INFLIGHT_CLOUD_PORT` | server | port of the cloud route (default 5199, 127.0.0.1 only) |
 | `INFLIGHT_CLOUD_URL` | cloud environment | where the cloud hook posts |
+
+### Worklist
+
+Each cycle the uploader also writes `worklist.json`, which nothing uploads: a verdict for every local branch with commits on no origin ref (`in-use`, `in-main`, `stale-copy`, `carried`, `split`, `unique`, `unknown`) and for every open draft PR (`conflict`, `threads`, `waits #N`, `deferred-theme`, `idle`). `unknown` means git or the open PR list could not answer. A branch's `pr` is the number its name carries, else the open PR its newest dispatch named, else the open PR whose head it builds on. Readers treat the file as stale after its `stale_after_ms` (15 minutes). Deferred PRs are listed in `collector/worklist-deferred.json`.
+
+#### Event spool
+
+Dispatchers report work to `~/.local/state/inflight/events.jsonl` (`INFLIGHT_SPOOL`), one JSON line per event: `at`, `event` (`start`, `finish`, `handoff`, `collect`, `stop`), `kind` (`codex`, `llm`, `claude-session`, `subagent`, `workflow`), `id`, and optionally `parent`, `host`, `model`, `effort`, `title`, `pr`, `branch`. Append with `node collector/emit.ts <event> <kind> <id> [--title ...]`, or from Python with `inflight_spool.emit`. The uploader reads new lines each cycle and puts the tasks under `work` in `worklist.json`. A scanned Codex run or Claude session with no `start` event is flagged `unregistered`; a `start` that no scan and no end event confirms after `LOST_GRACE_MS` (10 minutes) is flagged `lost`. Subagents and workflows have no scan, so they are never called lost.
 
 #### Repository and remote features
 
