@@ -29,7 +29,8 @@
   top: var(--rail-top);
   height: var(--rail-h);
   border-radius: 8px;
-  overflow: hidden;
+  /* clip, not hidden: hidden makes the segment its own scroll container, which stops .seg-label from sticking to the visible edge. */
+  overflow: clip;
   display: flex;
   align-items: center;
   transition: filter 150ms var(--ease);

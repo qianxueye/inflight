@@ -686,9 +686,16 @@ export function assemble(server: GithubData, uploaded: LocalData, githubError: s
   // Batch member numbers refer to PRs in the train repository.
   const trainRepoPrs = gh.gql.filter((g) => isTrainRepo(g.repository.nameWithOwner));
   const prState = new Map(trainRepoPrs.map((g) => [g.number, g]));
+  const batchPrefix = pipelineOf(TRAIN_REPO).batchPrefix ?? "";
   const view: TrainView = {
-    // A batch is open while its batch PR is; the members it opened with are in it unless dropped since.
-    openBatch: (n) => local.train?.batches.findLast((b) => b.members.includes(n) && prState.get(b.pr)?.state === "OPEN"),
+    // A batch is open while its batch PR is; the members it opened with are in it unless dropped since. The PR list is
+    // polled and a run arrives by webhook, so a gate still going on the batch branch keeps its batch open until the PR is read.
+    openBatch: (n) =>
+      local.train?.batches.findLast((b) => {
+        if (!b.members.includes(n)) return false;
+        const state = prState.get(b.pr)?.state;
+        return state === "OPEN" || (state === undefined && gh.runs.some((r) => isTrainRepo(r.repo) && isBatchGateRun(r, batchPrefix) && r.head_branch === `${batchPrefix}${b.id}` && r.status !== "completed"));
+      }),
     created: new Map(trainRepoPrs.map((g) => [g.number, g.createdAt])),
     board: Date.now() - Date.parse(local.collectedAt) > LOCAL_STALE_MS ? null : (local.train?.board ?? null),
     releases: gh.releases ?? [],

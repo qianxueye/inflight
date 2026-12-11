@@ -290,7 +290,9 @@ export const Track = memo(function Track({ row, stage, scale, now, history, onOp
         if (eta !== null) facts.push([t("track.expectedEnd"), formatClock(eta)]);
         // In a pill the elapsed label may use the whole pill, less the room its remaining-time label takes at the end.
         const localLive = local !== null && pill;
-        const label = fit(local && !pill ? [s.label] : localLive ? [t("track.soFarNamed", { name: s.label, d: formatSpan(now - ms(s.start)) }), ...labels(s, pr, now)] : labels(s, pr, now), style.width - (pill ? labelRoom(remaining) : 0) - (localLive ? 12 : 0));
+        // A running stage's label sits in its solid part: the dithered rest is the forecast, and its end icon covers the last 10px.
+        const room = pill && !local ? Math.min(doneWidth, style.width - labelRoom(remaining) - 10) : style.width - (pill ? labelRoom(remaining) : 0) - (localLive ? 12 : 0);
+        const label = fit(local && !pill ? [s.label] : localLive ? [t("track.soFarNamed", { name: s.label, d: formatSpan(now - ms(s.start)) }), ...labels(s, pr, now)] : labels(s, pr, now), room);
         const openable = Boolean(s.lanes?.length);
         return (
           <Fragment key={local ? "local-work" : `${s.kind}-${s.start}`}>
